@@ -1,0 +1,33 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: locallife-server
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:3306/locallife?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ll
+    password: ll123456
+    hikari:
+      pool-name: LocalLifePool
+      maximum-pool-size: 10
+      minimum-idle: 10
+      connection-timeout: 3000
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+jwt:
+  secret: locallife-dev-secret-key-change-in-production-2026
+  expire-minutes: 720
+
+logging:
+  level:
+    com.locallife: debug

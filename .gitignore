@@ -1,6 +1,5 @@
 # 构建产物
 target/
-!.mvn/wrapper/maven-wrapper.jar
 *.class
 *.jar
 *.war
@@ -9,22 +8,24 @@ target/
 .idea/
 *.iml
 .vscode/
-.settings/
-.project
-.classpath
 
-# 日志与临时文件
+# 前端
+node_modules/
+dist/
+
+# 日志
 logs/
 *.log
-*.log.*
-nohup.out
 
 # 系统
 .DS_Store
 Thumbs.db
 
-# 本地覆盖配置（密码、密钥不进仓库）
+# 本地配置
 src/main/resources/application-local.yml
 
-# Docker 数据卷（compose 用的是命名卷，这里兜底）
+# 文档不进仓库
+docs/
+
+# Docker 数据
 data/

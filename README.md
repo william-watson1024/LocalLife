@@ -1,30 +1,44 @@
 # 本地生活智能消费平台
 
-> 当前只有环境。代码、表、文档均已清空。
-
-## 启动中间件
+## 跑起来
 
 ```powershell
-docker compose up -d
-docker compose ps
+docker compose up -d          # MySQL / Redis / RocketMQ
+.\run.ps1                     # 后端 :8080（自动找 JDK 21）
+cd web; npm install; npm run dev   # 前端 :5173
 ```
 
-| 服务 | 端口 | 账号 |
-| --- | --- | --- |
-| MySQL | 3306 | ll / ll123456，空库 `locallife` |
-| Redis | 6379 | 无密码 |
-| RocketMQ NameServer | 9876 | — |
-| RocketMQ Broker | 10909 / 10911 | — |
-| RocketMQ 控制台 | http://127.0.0.1:8180 | 无登录 |
+- Swagger: http://127.0.0.1:8080/swagger-ui.html
+- 前端: http://127.0.0.1:5173 （已配 /api 代理到 8080）
 
-## 停止
+## 表
+
+`db/init/schema.sql` / `seed.sql` 只在数据卷为空时自动执行。手工执行：
 
 ```powershell
-docker compose down       # 保留数据
-docker compose down -v    # 连数据一起清
+docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoint-initdb.d/schema.sql"
+docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoint-initdb.d/seed.sql"
 ```
 
-## JDK
+## 已完成
 
-`run.ps1` 会自动定位 JDK 21（本机在 `C:\Users\Redamancy\.jdks\openjdk-21.0.2`）。
-当前没有可执行的 jar，脚本要等代码重写后才能用。
+注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、Vue 单页。
+
+## 留给你的三块（TODO 在代码里标了）
+
+| 位置 | 任务 |
+| --- | --- |
+| `CouponTemplateMapper.deductIssuedCount` | 现在是**故意写错**的版本，并发下会超发。改 SQL，跑 `CouponConcurrencyTest` |
+| `OrderService.create` | 未实现。锁顺序、金额计算、事务边界 |
+| 支付回调 / 超时关单 | 未实现 |
+
+## 端口
+
+| 服务 | 端口 |
+| --- | --- |
+| 后端 | 8080 |
+| 前端 | 5173 |
+| MySQL | 3306 |
+| Redis | 6379 |
+| RocketMQ NameServer | 9876 |
+| RocketMQ 控制台 | 8180 |

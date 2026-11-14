@@ -1,0 +1,118 @@
+SET NAMES utf8mb4;
+USE locallife;
+
+CREATE TABLE IF NOT EXISTS `user` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `phone`         VARCHAR(20)  NOT NULL,
+  `nickname`      VARCHAR(32)  NOT NULL DEFAULT '',
+  `password_hash` VARCHAR(100) NOT NULL,
+  `status`        TINYINT      NOT NULL DEFAULT 0,
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_phone` (`phone`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户';
+
+CREATE TABLE IF NOT EXISTS `merchant` (
+  `id`               BIGINT        NOT NULL AUTO_INCREMENT,
+  `name`             VARCHAR(64)   NOT NULL,
+  `category`         VARCHAR(32)   NOT NULL,
+  `address`          VARCHAR(255)  NOT NULL,
+  `avg_price`        DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `rating`           DECIMAL(2,1)  NOT NULL DEFAULT 5.0,
+  `has_private_room` TINYINT       NOT NULL DEFAULT 0,
+  `metro_distance_m` INT           NOT NULL DEFAULT 0,
+  `spicy_level`      TINYINT       NOT NULL DEFAULT 0,
+  `status`           TINYINT       NOT NULL DEFAULT 1,
+  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_category_status` (`category`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家';
+
+CREATE TABLE IF NOT EXISTS `product` (
+  `id`             BIGINT        NOT NULL AUTO_INCREMENT,
+  `merchant_id`    BIGINT        NOT NULL,
+  `title`          VARCHAR(64)   NOT NULL,
+  `description`    VARCHAR(255)  NOT NULL DEFAULT '',
+  `original_price` DECIMAL(10,2) NOT NULL,
+  `sale_price`     DECIMAL(10,2) NOT NULL,
+  `stock`          INT           NOT NULL DEFAULT 0,
+  `sold_count`     INT           NOT NULL DEFAULT 0,
+  `status`         TINYINT       NOT NULL DEFAULT 1,
+  `created_at`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_merchant` (`merchant_id`),
+  KEY `idx_status_price` (`status`, `sale_price`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='套餐';
+
+CREATE TABLE IF NOT EXISTS `coupon_template` (
+  `id`               BIGINT        NOT NULL AUTO_INCREMENT,
+  `merchant_id`      BIGINT        NULL,
+  `title`            VARCHAR(64)   NOT NULL,
+  `threshold_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `discount_amount`  DECIMAL(10,2) NOT NULL,
+  `total_count`      INT           NOT NULL,
+  `issued_count`     INT           NOT NULL DEFAULT 0,
+  `per_user_limit`   INT           NOT NULL DEFAULT 1,
+  `valid_days`       INT           NOT NULL DEFAULT 7,
+  `status`           TINYINT       NOT NULL DEFAULT 1,
+  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='券模板';
+
+CREATE TABLE IF NOT EXISTS `user_coupon` (
+  `id`               BIGINT        NOT NULL AUTO_INCREMENT,
+  `user_id`          BIGINT        NOT NULL,
+  `template_id`      BIGINT        NOT NULL,
+  `merchant_id`      BIGINT        NULL,
+  `threshold_amount` DECIMAL(10,2) NOT NULL,
+  `discount_amount`  DECIMAL(10,2) NOT NULL,
+  `status`           TINYINT       NOT NULL DEFAULT 0 COMMENT '0未使用 1已锁定 2已使用 3已过期',
+  `order_no`         VARCHAR(32)   NULL,
+  `expire_at`        DATETIME      NOT NULL,
+  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `used_at`          DATETIME      NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_template` (`user_id`, `template_id`),
+  KEY `idx_status_expire` (`status`, `expire_at`),
+  KEY `idx_order_no` (`order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户券';
+
+CREATE TABLE IF NOT EXISTS `orders` (
+  `id`              BIGINT        NOT NULL AUTO_INCREMENT,
+  `order_no`        VARCHAR(32)   NOT NULL,
+  `user_id`         BIGINT        NOT NULL,
+  `merchant_id`     BIGINT        NOT NULL,
+  `product_id`      BIGINT        NOT NULL,
+  `product_title`   VARCHAR(64)   NOT NULL,
+  `quantity`        INT           NOT NULL DEFAULT 1,
+  `original_amount` DECIMAL(10,2) NOT NULL,
+  `discount_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `pay_amount`      DECIMAL(10,2) NOT NULL,
+  `user_coupon_id`  BIGINT        NULL,
+  `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常',
+  `pay_deadline`    DATETIME      NOT NULL,
+  `paid_at`         DATETIME      NULL,
+  `closed_at`       DATETIME      NULL,
+  `created_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order_no` (`order_no`),
+  KEY `idx_user_created` (`user_id`, `created_at`),
+  KEY `idx_status_deadline` (`status`, `pay_deadline`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单';
+
+CREATE TABLE IF NOT EXISTS `payment_record` (
+  `id`               BIGINT        NOT NULL AUTO_INCREMENT,
+  `order_no`         VARCHAR(32)   NOT NULL,
+  `channel`          VARCHAR(16)   NOT NULL DEFAULT 'MOCK',
+  `channel_trade_no` VARCHAR(64)   NOT NULL,
+  `amount`           DECIMAL(10,2) NOT NULL,
+  `status`           TINYINT       NOT NULL DEFAULT 1,
+  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_channel_trade` (`channel`, `channel_trade_no`),
+  KEY `idx_order_no` (`order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='支付流水';
