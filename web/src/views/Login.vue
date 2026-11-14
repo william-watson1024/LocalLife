@@ -13,24 +13,19 @@ const form = ref({ phone: '13800000009', password: '123456', nickname: '' })
 const loading = ref(false)
 
 async function submit() {
-  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) {
-    ElMessage.warning('请输入正确的手机号')
-    return
-  }
-  if (!form.value.password || form.value.password.length < 6) {
-    ElMessage.warning('密码至少 6 位')
-    return
-  }
+  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
+  if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
+
   loading.value = true
   try {
     const data = mode.value === 'login'
       ? await api.login({ phone: form.value.phone, password: form.value.password })
       : await api.register(form.value)
     auth.login(data)
-    ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功')
+    ElMessage.success(mode.value === 'login' ? '欢迎回来' : '注册成功')
     router.replace(route.query.redirect || '/merchants')
   } catch (e) {
-    // 错误提示已在 api 层统一处理
+    /* 提示已在 api 层处理 */
   } finally {
     loading.value = false
   }
@@ -38,31 +33,59 @@ async function submit() {
 </script>
 
 <template>
-  <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#eef2ff,#f5f7fa)">
-    <el-card style="width:380px" shadow="always">
-      <div style="text-align:center;margin-bottom:24px">
-        <div style="font-size:22px;font-weight:700">本地生活</div>
-        <div class="muted" style="margin-top:6px">{{ mode === 'login' ? '登录后即可领券下单' : '注册新账号' }}</div>
+  <div class="login-screen">
+    <section class="login-visual">
+      <div class="ornament"></div>
+      <div class="ornament ornament-sm"></div>
+
+      <div class="login-copy">
+        <p class="eyebrow">Est. 2026 · Curated Local Life</p>
+        <h1 class="login-quote">
+          城市里的<br />
+          <span class="gold-text">好去处</span>
+        </h1>
+        <div class="rule"></div>
+        <p class="login-note">
+          甄选本地餐饮、咖啡与聚会之所。<br />
+          领券、下单、核销，一条链路走完。
+        </p>
+
+        <ul class="login-points">
+          <li><span class="dot"></span>明码标价，库存实时</li>
+          <li><span class="dot"></span>优惠直抵，结算自动核销</li>
+          <li><span class="dot"></span>每一笔订单全程留痕</li>
+        </ul>
       </div>
-      <el-form label-position="top" @submit.prevent="submit">
-        <el-form-item label="手机号">
-          <el-input v-model="form.phone" placeholder="11 位手机号" maxlength="11" />
-        </el-form-item>
-        <el-form-item label="密码">
-          <el-input v-model="form.password" type="password" show-password placeholder="至少 6 位" @keyup.enter="submit" />
-        </el-form-item>
-        <el-form-item v-if="mode === 'register'" label="昵称（选填）">
-          <el-input v-model="form.nickname" placeholder="怎么称呼你" maxlength="16" />
-        </el-form-item>
-        <el-button type="primary" style="width:100%" :loading="loading" @click="submit">
-          {{ mode === 'login' ? '登录' : '注册并登录' }}
-        </el-button>
-      </el-form>
-      <div style="text-align:center;margin-top:16px">
-        <el-button text type="primary" @click="mode = mode === 'login' ? 'register' : 'login'">
-          {{ mode === 'login' ? '没有账号？去注册' : '已有账号？去登录' }}
-        </el-button>
+    </section>
+
+    <section class="login-form">
+      <div class="login-card">
+        <div class="login-tabs">
+          <div class="login-tab" :class="{ on: mode === 'login' }" @click="mode = 'login'">登录</div>
+          <div class="login-tab" :class="{ on: mode === 'register' }" @click="mode = 'register'">注册</div>
+        </div>
+
+        <el-form label-position="top" @submit.prevent="submit">
+          <el-form-item label="手机号">
+            <el-input v-model="form.phone" placeholder="11 位手机号" maxlength="11" size="large" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="form.password" type="password" show-password placeholder="至少 6 位"
+                      size="large" @keyup.enter="submit" />
+          </el-form-item>
+          <el-form-item v-if="mode === 'register'" label="昵称（选填）">
+            <el-input v-model="form.nickname" placeholder="怎么称呼你" maxlength="16" size="large" />
+          </el-form-item>
+        </el-form>
+
+        <button class="btn-gold" style="width:100%;margin-top:10px;padding:13px 22px" :disabled="loading" @click="submit">
+          {{ loading ? '处理中…' : (mode === 'login' ? '进 入' : '注 册') }}
+        </button>
+
+        <p class="dim" style="text-align:center;margin-top:26px;letter-spacing:.16em">
+          体验账号 · 13800000009 · 123456
+        </p>
       </div>
-    </el-card>
+    </section>
   </div>
 </template>

@@ -7,9 +7,12 @@ defineProps({
 </script>
 
 <template>
-  <div v-if="loading">
+  <div v-if="loading" class="panel" style="padding:28px">
     <el-skeleton :rows="4" animated />
   </div>
-  <el-empty v-else-if="empty" :description="emptyText" />
+  <div v-else-if="empty" style="padding:64px 0;text-align:center">
+    <div style="font-size:34px;opacity:.35">◇</div>
+    <p style="margin-top:14px;color:var(--text-3);letter-spacing:.16em;font-size:12px">{{ emptyText }}</p>
+  </div>
   <slot v-else />
 </template>

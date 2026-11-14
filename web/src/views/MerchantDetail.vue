@@ -11,7 +11,6 @@ const products = ref([])
 const loading = ref(true)
 
 onMounted(async () => {
-  loading.value = true
   try {
     const id = route.params.id
     const [m, p] = await Promise.all([api.merchant(id), api.merchantProducts(id)])
@@ -25,40 +24,63 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <el-page-header content="商家详情" @back="router.back()" style="margin-bottom:16px" />
-    <PageState :loading="loading" :empty="!merchant">
-      <el-card v-if="merchant" shadow="never" style="margin-bottom:16px">
-        <div style="display:flex;justify-content:space-between;align-items:start;flex-wrap:wrap;gap:12px">
-          <div>
-            <div style="font-size:20px;font-weight:700">{{ merchant.name }}</div>
-            <div class="muted" style="margin-top:8px">{{ merchant.category }} · 人均 ¥{{ merchant.avgPrice }}</div>
-            <div class="muted" style="margin-top:4px">{{ merchant.address }}</div>
-          </div>
-          <el-tag type="warning" size="large">{{ merchant.rating }} 分</el-tag>
-        </div>
-        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-          <el-tag v-if="merchant.hasPrivateRoom === 1" type="success">有包间</el-tag>
-          <el-tag v-if="merchant.metroDistanceM">距地铁 {{ merchant.metroDistanceM }} 米</el-tag>
-          <el-tag v-if="merchant.spicyLevel" type="danger">辣度 {{ merchant.spicyLevel }}/3</el-tag>
-        </div>
-      </el-card>
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px">
+      <button class="btn-ghost" @click="router.back()">返回</button>
+      <span class="dim">商家详情</span>
+    </div>
 
-      <div class="page-title">套餐</div>
-      <PageState :loading="false" :empty="!products.length" empty-text="该商家暂无套餐">
-        <div class="grid">
-          <el-card v-for="p in products" :key="p.id" shadow="hover">
-            <div style="display:flex;justify-content:space-between;align-items:start">
-              <div style="font-weight:600">{{ p.title }}</div>
-              <el-tag size="small" :type="p.stock > 0 ? 'success' : 'info'">{{ p.stock > 0 ? '库存 ' + p.stock : '售罄' }}</el-tag>
-            </div>
-            <div class="muted" style="margin-top:8px;min-height:36px">{{ p.description }}</div>
-            <div style="margin-top:12px;display:flex;align-items:baseline">
-              <span class="price">¥{{ p.salePrice }}</span>
-              <span class="strike">¥{{ p.originalPrice }}</span>
-            </div>
-          </el-card>
+    <PageState :loading="loading" :empty="!merchant">
+      <section v-if="merchant" class="panel" style="padding:34px;position:relative;overflow:hidden">
+        <div style="position:absolute;right:-80px;top:-120px;width:360px;height:360px;
+                    background:radial-gradient(closest-side,rgba(201,162,39,.14),transparent 70%)"></div>
+        <p class="eyebrow">{{ merchant.category }}</p>
+        <h1 style="font-size:34px;margin:12px 0 0">{{ merchant.name }}</h1>
+        <p class="muted" style="margin-top:12px">{{ merchant.address }}</p>
+        <div class="hero-stats" style="margin-top:28px">
+          <div>
+            <div class="stat-num gold-text">{{ merchant.rating }}</div>
+            <div class="stat-label">评分</div>
+          </div>
+          <div>
+            <div class="stat-num gold-text">¥{{ merchant.avgPrice }}</div>
+            <div class="stat-label">人均</div>
+          </div>
+          <div v-if="merchant.metroDistanceM">
+            <div class="stat-num gold-text">{{ merchant.metroDistanceM }}m</div>
+            <div class="stat-label">距地铁</div>
+          </div>
         </div>
-      </PageState>
+        <div style="display:flex;gap:8px;margin-top:26px;flex-wrap:wrap">
+          <span v-if="merchant.hasPrivateRoom === 1" class="chip">有包间</span>
+          <span v-if="merchant.spicyLevel" class="chip chip-plain">辣度 {{ merchant.spicyLevel }}/3</span>
+        </div>
+      </section>
+
+      <div class="section">
+        <p class="eyebrow">Packages</p>
+        <h2 style="font-size:24px;margin:10px 0 22px">在售套餐</h2>
+
+        <PageState :loading="false" :empty="!products.length" empty-text="该商家暂无套餐">
+          <div class="m-grid">
+            <article v-for="p in products" :key="p.id" class="p-card">
+              <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+                <h3 class="p-title">{{ p.title }}</h3>
+                <span class="chip" :class="{ 'chip-plain': p.stock <= 0 }">
+                  {{ p.stock > 0 ? '余 ' + p.stock : '售罄' }}
+                </span>
+              </div>
+              <p class="p-desc">{{ p.description }}</p>
+              <div class="p-foot">
+                <div>
+                  <span class="p-price"><small>¥</small>{{ p.salePrice }}</span>
+                  <span class="p-origin">¥{{ p.originalPrice }}</span>
+                </div>
+                <span class="dim">已售 {{ p.soldCount }}</span>
+              </div>
+            </article>
+          </div>
+        </PageState>
+      </div>
     </PageState>
   </div>
 </template>

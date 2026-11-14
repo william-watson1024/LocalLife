@@ -32,35 +32,43 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-title">套餐</div>
-    <div class="toolbar">
-      <el-input v-model="keyword" placeholder="搜套餐名称" clearable style="width:240px" @keyup.enter="load" @clear="load" />
-      <el-button type="primary" @click="load">搜索</el-button>
-      <el-select v-model="sort" style="width:150px">
-        <el-option label="价格从低到高" value="price-asc" />
-        <el-option label="价格从高到低" value="price-desc" />
-        <el-option label="库存从多到少" value="stock" />
+    <section style="padding:40px 0 30px">
+      <p class="eyebrow">Packages</p>
+      <h1 class="hero-title" style="font-size:clamp(30px,4vw,46px);margin-top:14px">
+        精选<span class="gold-text">套餐</span>
+      </h1>
+      <p class="hero-sub">明码标价，库存实时。所见即所得。</p>
+    </section>
+
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:26px">
+      <el-input v-model="keyword" placeholder="搜套餐" clearable style="max-width:280px" size="large"
+                @keyup.enter="load" @clear="load" />
+      <el-select v-model="sort" size="large" style="width:170px">
+        <el-option label="价格 · 由低到高" value="price-asc" />
+        <el-option label="价格 · 由高到低" value="price-desc" />
+        <el-option label="库存 · 优先" value="stock" />
       </el-select>
-      <span class="muted">共 {{ list.length }} 个</span>
+      <button class="btn-ghost" @click="load">刷新</button>
+      <span class="dim" style="margin-left:auto">共 {{ list.length }} 个套餐</span>
     </div>
 
     <PageState :loading="loading" :empty="!sorted.length" empty-text="没有找到套餐">
-      <div class="grid">
-        <el-card v-for="p in sorted" :key="p.id" shadow="hover" class="card-click"
+      <div class="m-grid">
+        <article v-for="p in sorted" :key="p.id" class="p-card" style="cursor:pointer"
                  @click="router.push('/merchants/' + p.merchantId)">
-          <div style="display:flex;justify-content:space-between;align-items:start">
-            <div style="font-weight:600">{{ p.title }}</div>
-            <el-tag size="small" :type="p.stock > 0 ? 'success' : 'info'">{{ p.stock > 0 ? '有货' : '售罄' }}</el-tag>
+          <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+            <h3 class="p-title">{{ p.title }}</h3>
+            <span class="chip" :class="{ 'chip-plain': p.stock <= 0 }">{{ p.stock > 0 ? '有货' : '售罄' }}</span>
           </div>
-          <div class="muted" style="margin-top:8px;min-height:36px">{{ p.description }}</div>
-          <div style="margin-top:12px;display:flex;align-items:baseline;justify-content:space-between">
+          <p class="p-desc">{{ p.description }}</p>
+          <div class="p-foot">
             <div>
-              <span class="price">¥{{ p.salePrice }}</span>
-              <span class="strike">¥{{ p.originalPrice }}</span>
+              <span class="p-price"><small>¥</small>{{ p.salePrice }}</span>
+              <span class="p-origin">¥{{ p.originalPrice }}</span>
             </div>
-            <span class="muted">已售 {{ p.soldCount }}</span>
+            <span class="dim">已售 {{ p.soldCount }}</span>
           </div>
-        </el-card>
+        </article>
       </div>
     </PageState>
   </div>

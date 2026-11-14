@@ -29,3 +29,7 @@ docs/
 
 # Docker 数据
 data/
+
+# 本地预览截图
+web/shot-*.png
+web/public/seed.html
