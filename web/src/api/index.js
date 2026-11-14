@@ -1,0 +1,64 @@
+import { ElMessage } from 'element-plus'
+import { auth } from '../store/auth'
+
+const BASE = '/api'
+
+async function request(path, { method = 'GET', body, silent = false } = {}) {
+  const headers = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (auth.token) headers.Authorization = 'Bearer ' + auth.token
+
+  let res
+  try {
+    res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+  } catch (e) {
+    if (!silent) ElMessage.error('网络异常')
+    throw new Error('network error')
+  }
+
+  let payload = null
+  try { payload = await res.json() } catch { /* ignore */ }
+
+  if (!payload) {
+    if (!silent) ElMessage.error('服务端返回异常')
+    throw new Error('bad response')
+  }
+  if (payload.code === 401) {
+    auth.logout()
+    if (!silent) ElMessage.warning('登录已过期')
+    throw new Error('unauthorized')
+  }
+  if (payload.code !== 0) {
+    if (!silent) ElMessage.warning(payload.message || '请求失败')
+    throw new Error(payload.message || 'request failed')
+  }
+  return payload.data
+}
+
+export const api = {
+  register: (d) => request('/auth/register', { method: 'POST', body: d }),
+  login: (d) => request('/auth/login', { method: 'POST', body: d }),
+
+  merchants: (params) => request('/merchants?' + new URLSearchParams(clean(params))),
+  merchant: (id) => request('/merchants/' + id),
+  merchantProducts: (id) => request('/merchants/' + id + '/products'),
+
+  products: (params) => request('/products?' + new URLSearchParams(clean(params))),
+  product: (id) => request('/products/' + id),
+
+  couponTemplates: () => request('/coupons/templates'),
+  myCoupons: () => request('/coupons/mine'),
+  receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
+
+  myOrders: (status) => request('/orders/mine' + (status ? '?status=' + status : '')),
+  order: (no) => request('/orders/' + no),
+  cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' })
+}
+
+function clean(obj) {
+  const out = {}
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') out[k] = v
+  })
+  return out
+}
