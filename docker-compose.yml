@@ -1,0 +1,138 @@
+# 本地生活平台 · 本地开发环境
+# 用法：
+#   docker compose up -d        启动
+#   docker compose ps           查看状态
+#   docker compose logs -f rmqbroker
+#   docker compose down         停止（保留数据）
+#   docker compose down -v      停止并清空数据
+#
+# 注意：本机若已装 MySQL/Redis，端口会冲突，改左侧端口即可，同时改 application.yml。
+
+name: locallife
+
+services:
+  # ---------- MySQL 8.0 ----------
+  mysql:
+    image: mysql:8.0
+    container_name: ll-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: locallife
+      MYSQL_USER: ll
+      MYSQL_PASSWORD: ll123456
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+08:00
+      - --slow-query-log=1
+      - --long-query-time=0.2
+      - --max-connections=500
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot123"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  # ---------- Redis 7.2 ----------
+  redis:
+    image: redis:7.2-alpine
+    container_name: ll-redis
+    restart: unless-stopped
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- RocketMQ 5.x ----------
+  # 组成：NameServer（路由）+ Broker（存储）+ Dashboard（控制台）
+  # 内存约 1.3G，Docker Desktop 建议分配 >= 4G
+
+  rmqnamesrv:
+    image: apache/rocketmq:5.3.1
+    container_name: ll-rmq-namesrv
+    restart: unless-stopped
+    command: sh mqnamesrv
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m -Xmn128m"
+    ports:
+      - "9876:9876"
+    volumes:
+      - rmq-namesrv-logs:/home/rocketmq/logs
+    healthcheck:
+      test: ["CMD-SHELL", "sh mqadmin clusterList -n 127.0.0.1:9876 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  # 坑：镜像里 broker 以 rocketmq(uid 3000) 运行，而 Docker 新建的命名卷属主是 root。
+  # broker 写不进 /home/rocketmq/store 就会启动失败，且异常被 shutdown 时的
+  # NullPointerException 盖住，日志里看不到真实原因。这个一次性容器负责改属主。
+  rmqinit:
+    image: apache/rocketmq:5.3.1
+    container_name: ll-rmq-init
+    user: root
+    command: sh -c "chown -R 3000:3000 /home/rocketmq/store /home/rocketmq/logs && echo init-done"
+    volumes:
+      - rmq-broker-store:/home/rocketmq/store
+      - rmq-broker-logs:/home/rocketmq/logs
+
+  rmqbroker:
+    image: apache/rocketmq:5.3.1
+    container_name: ll-rmq-broker
+    restart: unless-stopped
+    depends_on:
+      rmqnamesrv:
+        condition: service_started
+      rmqinit:
+        condition: service_completed_successfully
+    command: sh mqbroker -n rmqnamesrv:9876 -c /home/rocketmq/conf/broker.conf
+    environment:
+      JAVA_OPT_EXT: "-Xms512m -Xmx512m -Xmn128m"
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+    volumes:
+      - ./docker/rocketmq/broker.conf:/home/rocketmq/conf/broker.conf:ro
+      - rmq-broker-store:/home/rocketmq/store
+      - rmq-broker-logs:/home/rocketmq/logs
+    healthcheck:
+      test: ["CMD-SHELL", "sh mqadmin clusterList -n rmqnamesrv:9876 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  rmqdashboard:
+    image: apacherocketmq/rocketmq-dashboard:latest
+    container_name: ll-rmq-dashboard
+    restart: unless-stopped
+    depends_on:
+      rmqnamesrv:
+        condition: service_started
+    environment:
+      JAVA_OPTS: "-Drocketmq.namesrv.addr=rmqnamesrv:9876 -Xms256m -Xmx256m"
+    ports:
+      # 控制台容器内监听 8082（旧版本是 8080），宿主机走 8180，避开应用的 8080
+      - "8180:8082"
+
+volumes:
+  mysql-data:
+  redis-data:
+  rmq-namesrv-logs:
+  rmq-broker-store:
+  rmq-broker-logs:
