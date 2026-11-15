@@ -42,10 +42,9 @@ const pieceStyle = computed(() => {
   return {
     width: w + "px",
     height: h + "px",
-    // 白色薄纱 + 底图：拼图块和背景同源，不加这层就完全隐形
-    backgroundImage: 'linear-gradient(rgba(255,255,255,.18), rgba(255,255,255,.18)), url("' + bgUrl + '")',
-    backgroundSize: '100% 100%, ' + displayWidth.value + "px " + h + "px",
-    backgroundPosition: '0 0, ' + (-offset.value) + "px 0px",
+    backgroundImage: 'url("' + bgUrl + '")',
+    backgroundSize: displayWidth.value + "px " + h + "px",
+    backgroundPosition: -offset.value + "px 0px",
     WebkitMaskImage: 'url("' + maskUrl + '")',
     maskImage: 'url("' + maskUrl + '")',
     WebkitMaskSize: w + "px " + h + "px",
@@ -143,7 +142,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
     <div ref="wrap" class="sc-stage" :style="{ aspectRatio: data ? data.bgWidth + '/' + data.bgHeight : '5/3' }">
       <template v-if="data">
         <img class="sc-bg" :src="data.backgroundImage" alt="" draggable="false" />
-        <div class="sc-piece" :style="pieceStyle"></div>
+        <div class="sc-shade" :class="{ gone: passed }"></div>
+        <div class="sc-piece" :class="{ landed: passed }" :style="pieceStyle"></div>
       </template>
       <div v-else class="sc-placeholder">加载中…</div>
 
@@ -184,15 +184,27 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   border: 1px solid rgba(196, 158, 58, .25);
   user-select: none;
 }
-.sc-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.sc-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 0; }
+/* 背景压暗一层：拼图块保持原图，自然就“亮”出来了；拼上之后遮罩淡出，画面无缝 */
+.sc-shade {
+  position: absolute; inset: 0; z-index: 1;
+  background: rgba(0, 0, 0, .34);
+  transition: opacity .35s ease;
+  pointer-events: none;
+}
+.sc-shade.gone { opacity: 0; }
 .sc-piece {
-  position: absolute; top: 0; left: 0;
+  position: absolute; top: 0; left: 0; z-index: 2;
   will-change: transform;
+  /* 内容保持原图，只靠外发光和提亮做高亮；拼上之后把高亮去掉，画面才无缝 */
   filter:
-    drop-shadow(0 0 1.5px rgba(255, 246, 214, .95))
-    drop-shadow(0 0 4px rgba(217, 182, 78, .85))
-    drop-shadow(0 4px 10px rgba(0, 0, 0, .8))
-    brightness(1.12) contrast(1.05);
+    drop-shadow(0 0 2px rgba(255, 250, 225, 1))
+    drop-shadow(0 0 2px rgba(255, 250, 225, 1))
+    drop-shadow(0 0 2px rgba(255, 236, 170, 1))
+    drop-shadow(0 0 4px rgba(224, 190, 90, .95))
+    drop-shadow(0 6px 14px rgba(0, 0, 0, .9))
+    brightness(1.16) saturate(1.08);
+  transition: filter .25s ease;
 }
 .sc-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -220,6 +232,9 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   background: linear-gradient(135deg, #d9b64e, #f0d98b 50%, #b8922a);
   color: #241c05; font-weight: 700; font-size: 16px;
   box-shadow: 0 4px 14px rgba(201, 162, 39, .35);
+}
+.sc-piece.landed {
+  filter: none;
 }
 .sc-bar.done .sc-thumb { background: linear-gradient(135deg, #7fae6a, #a8cf93); cursor: default; }
 .sc-tip {
