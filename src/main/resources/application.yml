@@ -30,7 +30,6 @@ login:
   ip-limit: 20
   ip-hour-limit: 60
   account-captcha-threshold: 5
-  account-lock-threshold: 10
   account-window-seconds: 900
 
 register:

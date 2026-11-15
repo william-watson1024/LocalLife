@@ -32,7 +32,6 @@ public class AuthRateLimiter {
     @Value("${login.ip-hour-limit:60}") private int ipHourLimit;
 
     @Value("${login.account-captcha-threshold:5}") private int captchaThreshold;
-    @Value("${login.account-lock-threshold:10}") private int lockThreshold;
     @Value("${login.account-window-seconds:900}") private long accountWindow;
 
     @Value("${register.ip-hour-limit:10}") private int registerIpLimit;
@@ -45,17 +44,16 @@ public class AuthRateLimiter {
                 "本网络登录尝试过于频繁，请 %d 秒后再试");
     }
 
-    /** 该账号是否需要先过滑块 */
+    /**
+     * 该账号是否需要先过滑块。
+     * <p>
+     * 只提高门槛、永不锁定：锁定会被攻击者用来把别人关在门外，
+     * 而滑块在攻击者那边同样有成本，防爆破的效果并不比锁定差。
+     */
     public boolean captchaRequired(String phone) {
         String fails = redis.opsForValue().get("login:fail:" + phone);
         if (fails == null) return false;
-        long n = parse(fails);
-        if (n >= lockThreshold) {
-            Long ttl = redis.getExpire("login:fail:" + phone, TimeUnit.SECONDS);
-            throw new BizException(ResultCode.TOO_MANY_REQUESTS,
-                    "该账号尝试次数过多，请 " + (ttl == null ? accountWindow : ttl) + " 秒后再试");
-        }
-        return n >= captchaThreshold;
+        return parse(fails) >= captchaThreshold;
     }
 
     public void onLoginSuccess(String phone) {

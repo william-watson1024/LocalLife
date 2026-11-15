@@ -175,8 +175,8 @@ class AuthHardeningTest {
     }
 
     @Test
-    @DisplayName("登录限流：账号失败 5 次后要求滑块，10 次后临时拒绝")
-    void accountRequiresCaptchaThenRejects() {
+    @DisplayName("登录限流：账号失败 5 次后要求滑块，且永不锁定")
+    void accountRequiresCaptchaButNeverLocks() {
         String phone = "13902" + (100000 + (int) (Math.random() * 899999));
         String ip = "10.2.2." + (1 + (int) (Math.random() * 200));
         redis.delete("login:fail:" + phone);
@@ -189,10 +189,10 @@ class AuthHardeningTest {
         authRateLimiter.onLoginFailure(phone, ip);
         assertTrue(authRateLimiter.captchaRequired(phone), "5 次失败后要求滑块");
 
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 15; i++) {
             authRateLimiter.onLoginFailure(phone, ip);
         }
-        assertThrows(BizException.class, () -> authRateLimiter.captchaRequired(phone), "10 次后临时拒绝");
+        assertTrue(authRateLimiter.captchaRequired(phone), "失败 20 次仍然只要求滑块，不锁定");
 
         authRateLimiter.onLoginSuccess(phone);
         assertFalse(authRateLimiter.captchaRequired(phone), "登录成功后清零");
