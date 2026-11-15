@@ -35,6 +35,9 @@ sms:
   max-attempts: 5
   captcha-ttl-seconds: 120
   captcha-ip-limit: 30
+  pass-token-ttl-seconds: 300
+  # 演示用：把模拟短信验证码回显给前端，生产必须 false
+  mock-expose: true
 
 mybatis-plus:
   configuration:

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import { auth } from '../store/auth'
+import SliderCaptcha from '../components/SliderCaptcha.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -12,40 +13,39 @@ const mode = ref(route.query.mode === 'register' ? 'register' : 'login')
 const form = ref({ phone: '13800000009', password: '123456', nickname: '' })
 const loading = ref(false)
 
-// 验证码相关
-const captcha = ref({ id: '', image: '' })
-const captchaInput = ref('')
+const sliderRef = ref(null)
+const passToken = ref('')
 const smsCode = ref('')
+const mockCode = ref('')
 const countdown = ref(0)
 const sending = ref(false)
 let timer = null
 
-async function refreshCaptcha() {
-  captchaInput.value = ''
-  try {
-    const data = await api.captcha()
-    captcha.value = { id: data.captchaId, image: data.image }
-  } catch (e) {
-    /* 已提示 */
-  }
+function onSliderPass(token) {
+  passToken.value = token
+  ElMessage.success('验证通过，可以获取验证码了')
 }
 
 async function sendCode() {
   if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
-  if (!captchaInput.value) return ElMessage.warning('请输入图形验证码')
+  if (!passToken.value) return ElMessage.warning('请先完成滑块验证')
 
   sending.value = true
   try {
-    await api.sendSms({
-      phone: form.value.phone,
-      captchaId: captcha.value.id,
-      captchaCode: captchaInput.value
-    })
-    ElMessage.success('验证码已发送（模拟，见后端日志）')
+    const res = await api.sendSms({ phone: form.value.phone, passToken: passToken.value })
+    if (res && res.mockCode) {
+      mockCode.value = res.mockCode
+      smsCode.value = res.mockCode          // 演示环境自动填入
+      ElMessage.success('验证码已发送（演示环境已自动填入）')
+    } else {
+      ElMessage.success('验证码已发送')
+    }
     startCountdown(60)
-    await refreshCaptcha()
+    passToken.value = ''
+    sliderRef.value?.reset()
   } catch (e) {
-    await refreshCaptcha()
+    passToken.value = ''
+    sliderRef.value?.reset()
   } finally {
     sending.value = false
   }
@@ -63,9 +63,8 @@ function startCountdown(sec) {
 async function submit() {
   if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
   if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
-
-  if (mode.value === 'register') {
-    if (!/^\d{6}$/.test(smsCode.value)) return ElMessage.warning('请输入 6 位短信验证码')
+  if (mode.value === 'register' && !/^\d{6}$/.test(smsCode.value)) {
+    return ElMessage.warning('请输入 6 位短信验证码')
   }
 
   loading.value = true
@@ -82,18 +81,19 @@ async function submit() {
     ElMessage.success(mode.value === 'login' ? '欢迎回来' : '注册成功')
     router.replace(route.query.redirect || '/merchants')
   } catch (e) {
-    if (mode.value === 'register') await refreshCaptcha()
+    passToken.value = ''
+    sliderRef.value?.reset()
   } finally {
     loading.value = false
   }
 }
 
 watch(mode, (m) => {
-  if (m === 'register') refreshCaptcha()
+  if (m === 'register') sliderRef.value?.reset()
 })
 
 onMounted(() => {
-  if (mode.value === 'register') refreshCaptcha()
+  if (mode.value === 'register') sliderRef.value?.reset()
 })
 </script>
 
@@ -136,12 +136,8 @@ onMounted(() => {
           </el-form-item>
 
           <template v-if="mode === 'register'">
-            <el-form-item label="图形验证码">
-              <div style="display:flex;gap:10px;width:100%">
-                <el-input v-model="captchaInput" placeholder="右侧字符" maxlength="4" size="large" style="flex:1" />
-                <img :src="captcha.image" alt="captcha" title="点击刷新" @click="refreshCaptcha"
-                     style="height:40px;width:120px;border-radius:8px;cursor:pointer;border:1px solid rgba(196,158,58,.25)" />
-              </div>
+            <el-form-item label="安全验证">
+              <SliderCaptcha ref="sliderRef" @success="onSliderPass" />
             </el-form-item>
 
             <el-form-item label="短信验证码">
@@ -151,6 +147,9 @@ onMounted(() => {
                         :disabled="countdown > 0 || sending" @click="sendCode">
                   {{ countdown > 0 ? countdown + 's 后重发' : sending ? '发送中…' : '获取验证码' }}
                 </button>
+              </div>
+              <div v-if="mockCode" class="mock-code">
+                模拟验证码 <b>{{ mockCode }}</b> · 已自动填入
               </div>
             </el-form-item>
           </template>
@@ -176,3 +175,17 @@ onMounted(() => {
     </section>
   </div>
 </template>
+
+<style scoped>
+.mock-code {
+  margin-top: 8px;
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: #f0d98b;
+  background: rgba(217, 182, 78, .1);
+  border: 1px solid rgba(217, 182, 78, .3);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.mock-code b { font-size: 14px; letter-spacing: .18em; }
+</style>

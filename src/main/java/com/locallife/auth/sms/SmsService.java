@@ -1,6 +1,6 @@
 package com.locallife.auth.sms;
 
-import com.locallife.auth.captcha.CaptchaService;
+import com.locallife.auth.captcha.SliderCaptchaService;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -26,7 +26,7 @@ public class SmsService {
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
     private final SmsSender smsSender;
-    private final CaptchaService captchaService;
+    private final SliderCaptchaService sliderCaptchaService;
 
     @Value("${sms.code-ttl-seconds:300}") private long codeTtl;
     @Value("${sms.cooldown-seconds:60}") private long cooldown;
@@ -35,13 +35,14 @@ public class SmsService {
     @Value("${sms.ip-hour-limit:20}") private int ipHourLimit;
     @Value("${sms.daily-budget:5000}") private int dailyBudget;
     @Value("${sms.max-attempts:5}") private int maxAttempts;
+    @Value("${sms.mock-expose:false}") private boolean mockExpose;
 
     /**
-     * 四道闸，顺序不能乱：
-     * 图形码（最便宜的拒绝）→ 冷却 → 配额 → 全站预算。
+     * 四道闸：滑块通行证 → 冷却 → 配额 → 全站预算。
+     * 返回值为 null 表示不回显（生产模式）；非空时是模拟验证码，供前端展示。
      */
-    public void send(String phone, String ip, String captchaId, String captchaCode) {
-        captchaService.verify(captchaId, captchaCode);
+    public String send(String phone, String ip, String passToken) {
+        sliderCaptchaService.consumePassToken(passToken, ip);
 
         String cdKey = "sms:cd:" + phone;
         Boolean acquired = redis.opsForValue().setIfAbsent(cdKey, "1", Duration.ofSeconds(cooldown));
@@ -59,6 +60,8 @@ public class SmsService {
         String code = String.format("%06d", RND.nextInt(1_000_000));
         redis.opsForValue().set("sms:code:" + phone, code, Duration.ofSeconds(codeTtl));
         smsSender.send(phone, code);
+
+        return mockExpose ? code : null;
     }
 
     public void verifyCode(String phone, String code) {

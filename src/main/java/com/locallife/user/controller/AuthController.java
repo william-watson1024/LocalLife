@@ -1,16 +1,23 @@
 package com.locallife.user.controller;
 
-import com.locallife.auth.captcha.CaptchaService;
+import cloud.tianai.captcha.validator.common.model.dto.ImageCaptchaTrack;
+import com.locallife.auth.captcha.SliderCaptchaService;
 import com.locallife.auth.sms.SmsService;
 import com.locallife.common.api.R;
 import com.locallife.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -19,7 +26,7 @@ public class AuthController {
 
     private final UserService userService;
     private final SmsService smsService;
-    private final CaptchaService captchaService;
+    private final SliderCaptchaService sliderCaptchaService;
 
     public record LoginReq(@NotBlank String phone, @NotBlank String password) {}
 
@@ -31,18 +38,61 @@ public class AuthController {
 
     public record SendSmsReq(
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
-            @NotBlank String captchaId,
-            @NotBlank String captchaCode) {}
+            @NotBlank String passToken) {}
 
-    @GetMapping("/captcha")
-    public R<CaptchaService.Captcha> captcha(HttpServletRequest request) {
-        return R.ok(captchaService.generate(clientIp(request)));
+    public record TrackPoint(@NotNull Float x, Float y, Float t) {}
+
+    /**
+     * 关键：必须带 trackList。
+     * 库里的校验算的是 (末点x − 首点x) / 底图宽，不是直接读 left。
+     */
+    public record SliderVerifyReq(
+            @NotBlank String captchaId,
+            @NotEmpty(message = "缺少滑动轨迹") java.util.List<TrackPoint> trackList,
+            @NotNull Integer bgImageWidth,
+            @NotNull Integer bgImageHeight,
+            @NotNull Integer templateImageWidth,
+            @NotNull Integer templateImageHeight) {}
+
+    @GetMapping("/captcha/slider")
+    public R<SliderCaptchaService.Slider> slider(HttpServletRequest request) {
+        return R.ok(sliderCaptchaService.generate(clientIp(request)));
+    }
+
+    @PostMapping("/captcha/slider/verify")
+    public R<Map<String, String>> verifySlider(@RequestBody @Valid SliderVerifyReq req,
+                                               HttpServletRequest request) {
+        ImageCaptchaTrack track = new ImageCaptchaTrack();
+        track.setBgImageWidth(req.bgImageWidth());
+        track.setBgImageHeight(req.bgImageHeight());
+        track.setTemplateImageWidth(req.templateImageWidth());
+        track.setTemplateImageHeight(req.templateImageHeight());
+        track.setStartTime(new Date(System.currentTimeMillis() - 1500));
+        track.setStopTime(new Date());
+
+        java.util.List<ImageCaptchaTrack.Track> points = new java.util.ArrayList<>();
+        for (TrackPoint p : req.trackList()) {
+            ImageCaptchaTrack.Track t = new ImageCaptchaTrack.Track();
+            t.setX(p.x());
+            t.setY(p.y() == null ? 0f : p.y());
+            t.setT(p.t() == null ? 0f : p.t());
+            t.setType("move");
+            points.add(t);
+        }
+        track.setTrackList(points);
+
+        String passToken = sliderCaptchaService.verify(clientIp(request), track, req.captchaId());
+        Map<String, String> data = new LinkedHashMap<>();
+        data.put("passToken", passToken);
+        return R.ok(data);
     }
 
     @PostMapping("/sms/send")
-    public R<Void> sendSms(@RequestBody @Valid SendSmsReq req, HttpServletRequest request) {
-        smsService.send(req.phone(), clientIp(request), req.captchaId(), req.captchaCode());
-        return R.ok();
+    public R<Map<String, Object>> sendSms(@RequestBody @Valid SendSmsReq req, HttpServletRequest request) {
+        String mockCode = smsService.send(req.phone(), clientIp(request), req.passToken());
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (mockCode != null) data.put("mockCode", mockCode);
+        return R.ok(data);
     }
 
     @PostMapping("/register")
@@ -55,7 +105,6 @@ public class AuthController {
         return R.ok(userService.login(req.phone(), req.password()));
     }
 
-    /** 反向代理下要取 X-Forwarded-For，否则所有人共用一个 IP，限流会误伤 */
     private String clientIp(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
