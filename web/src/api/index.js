@@ -60,7 +60,11 @@ export const api = {
   myOrders: (status) => request('/orders/mine' + (status ? '?status=' + status : '')),
   order: (no) => request('/orders/' + no),
   createOrder: (d) => request('/orders', { method: 'POST', body: d }),
-  cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' })
+  cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' }),
+
+  prepay: (no) => request('/payments/' + no + '/prepay', { method: 'POST' }),
+  mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),
+  paymentState: (no) => request('/payments/' + no)
 }
 
 function clean(obj) {

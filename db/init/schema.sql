@@ -116,3 +116,20 @@ CREATE TABLE IF NOT EXISTS `payment_record` (
   UNIQUE KEY `uk_channel_trade` (`channel`, `channel_trade_no`),
   KEY `idx_order_no` (`order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='支付流水';
+
+-- 待退款：钱已到账但订单不允许收货（已关闭 / 已经付过）。
+-- uk_payment 保证一笔流水只能生成一条退款单，回调重试不会退两次。
+CREATE TABLE IF NOT EXISTS `payment_refund` (
+  `id`         BIGINT        NOT NULL AUTO_INCREMENT,
+  `order_no`   VARCHAR(32)   NOT NULL,
+  `payment_id` BIGINT        NOT NULL COMMENT '对应 payment_record.id',
+  `channel`    VARCHAR(16)   NOT NULL,
+  `amount`     DECIMAL(10,2) NOT NULL,
+  `reason`     VARCHAR(32)   NOT NULL COMMENT 'ORDER_CLOSED / DUPLICATE_PAY',
+  `status`     TINYINT       NOT NULL DEFAULT 0 COMMENT '0待退款 1已退款 2退款失败',
+  `created_at` DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_payment` (`payment_id`),
+  KEY `idx_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='退款单';

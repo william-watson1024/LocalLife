@@ -67,6 +67,13 @@ rocketmq:
   # false 时只关消息不关库（写单测或没有 broker 的机器上用）
   publish-enabled: true
 
+payment:
+  # mock 渠道的签名密钥：仅本地开发用，上线必须换掉
+  mock-secret: dev-only-mock-pay-secret-change-in-production
+  # 回调时间戳的容差，超出即视为重放
+  callback-window-seconds: 300
+  default-channel: MOCK
+
 sms:
   code-ttl-seconds: 300
   cooldown-seconds: 60

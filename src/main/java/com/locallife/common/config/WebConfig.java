@@ -17,7 +17,8 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/**", "/api/health",
+                // 支付回调由渠道调用，没有我们的 token，靠报文签名自证身份
+                .excludePathPatterns("/api/auth/**", "/api/payments/callback/**", "/api/health",
                         "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
     }
 

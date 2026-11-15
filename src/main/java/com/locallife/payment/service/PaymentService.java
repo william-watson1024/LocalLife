@@ -1,0 +1,89 @@
+package com.locallife.payment.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.locallife.common.api.ResultCode;
+import com.locallife.common.exception.BizException;
+import com.locallife.order.entity.Order;
+import com.locallife.order.mapper.OrderMapper;
+import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.payment.gateway.MockPaymentGateway;
+import com.locallife.payment.gateway.PaymentGateway;
+import com.locallife.payment.gateway.PrepayResult;
+import com.locallife.payment.mapper.PaymentRefundMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 面向用户的支付操作：发起支付、mock 收银台确认、查询支付状态。
+ * <p>
+ * 真正入账的 {@link PaymentCallbackService#handle} 是单独一个 bean，
+ * 这样从 mock 确认里调过去仍然走事务代理。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PaymentService {
+
+    private final List<PaymentGateway> gateways;
+    private final MockPaymentGateway mockGateway;
+    private final OrderMapper orderMapper;
+    private final PaymentRefundMapper refundMapper;
+    private final PaymentCallbackService callbackService;
+
+    @Value("${payment.default-channel:MOCK}")
+    private String defaultChannel;
+
+    public PrepayResult prepay(Long userId, String orderNo) {
+        Order order = requireOwnOrder(userId, orderNo);
+        if (order.getStatus() == null || order.getStatus() != Order.WAIT_PAY) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单当前状态不能支付");
+        }
+        if (order.getPayDeadline() != null && LocalDateTime.now().isAfter(order.getPayDeadline())) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单已超时，请重新下单");
+        }
+        return gateway(defaultChannel).prepay(order);
+    }
+
+    /**
+     * mock 收银台的「确认支付」：由后端伪造一条已签名的渠道回调，
+     * 再走一遍真实的 {@link PaymentCallbackService#handle}。
+     * 这样验签、幂等、状态分支在这里都被真实执行，不是另一条捷径。
+     */
+    public boolean mockConfirm(Long userId, String orderNo) {
+        Order order = requireOwnOrder(userId, orderNo);
+        MockPaymentGateway.SignedCallback callback = mockGateway.buildCallback(order);
+        return callbackService.handle(MockPaymentGateway.CHANNEL, callback.body(), callback.headers());
+    }
+
+    public PaymentState state(Long userId, String orderNo) {
+        Order order = requireOwnOrder(userId, orderNo);
+        long pendingRefunds = refundMapper.selectCount(new LambdaQueryWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, orderNo)
+                .eq(PaymentRefund::getStatus, PaymentRefund.WAIT));
+        return new PaymentState(order.getOrderNo(), order.getStatus(), order.getPaidAt(), pendingRefunds > 0);
+    }
+
+    private Order requireOwnOrder(Long userId, String orderNo) {
+        Order order = orderMapper.selectOne(
+                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+        if (order == null || !order.getUserId().equals(userId)) {
+            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
+        }
+        return order;
+    }
+
+    private PaymentGateway gateway(String channel) {
+        return gateways.stream()
+                .filter(g -> g.channel().equalsIgnoreCase(channel))
+                .findFirst()
+                .orElseThrow(() -> new BizException(ResultCode.BIZ_ERROR, "支付渠道未配置：" + channel));
+    }
+
+    public record PaymentState(String orderNo, Integer orderStatus, LocalDateTime paidAt, boolean refundPending) {
+    }
+}

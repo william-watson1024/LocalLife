@@ -1,0 +1,150 @@
+package com.locallife.payment.gateway;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.locallife.common.api.ResultCode;
+import com.locallife.common.exception.BizException;
+import com.locallife.order.entity.Order;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 假支付渠道。
+ * <p>
+ * 它存在的意义不是「省掉对接」，而是让回调处理的全部逻辑（验签、幂等、状态分支）
+ * 在本地就能被真实执行一遍。接微信/支付宝时是新增一个 {@link PaymentGateway} 实现，
+ * 这里一行都不用改。
+ * <p>
+ * 签名：{@code HMAC-SHA256(secret, timestamp + "." + body)}，
+ * 时间戳放在 header 里，超过窗口直接拒——防止报文被截下来重放。
+ */
+@Slf4j
+@Component
+public class MockPaymentGateway implements PaymentGateway {
+
+    public static final String CHANNEL = "MOCK";
+    public static final String HEADER_TIMESTAMP = "X-Pay-Timestamp";
+    public static final String HEADER_SIGNATURE = "X-Pay-Signature";
+
+    private final ObjectMapper objectMapper;
+    private final String secret;
+    private final long windowSeconds;
+
+    public MockPaymentGateway(ObjectMapper objectMapper,
+                              @Value("${payment.mock-secret}") String secret,
+                              @Value("${payment.callback-window-seconds:300}") long windowSeconds) {
+        this.objectMapper = objectMapper;
+        this.secret = secret;
+        this.windowSeconds = windowSeconds;
+    }
+
+    @Override
+    public String channel() {
+        return CHANNEL;
+    }
+
+    @Override
+    public PrepayResult prepay(Order order) {
+        return new PrepayResult(CHANNEL, "/pay/" + order.getOrderNo(), order.getPayDeadline());
+    }
+
+    @Override
+    public CallbackMessage parseAndVerify(String body, Map<String, String> headers) {
+        String timestamp = header(headers, HEADER_TIMESTAMP);
+        String signature = header(headers, HEADER_SIGNATURE);
+        if (timestamp == null || signature == null) {
+            throw new BizException(ResultCode.PARAM_ERROR, "缺少签名头");
+        }
+
+        long epochMillis;
+        try {
+            epochMillis = Long.parseLong(timestamp);
+        } catch (NumberFormatException e) {
+            throw new BizException(ResultCode.PARAM_ERROR, "时间戳格式错误");
+        }
+        if (Math.abs(System.currentTimeMillis() - epochMillis) / 1000 > windowSeconds) {
+            throw new BizException(ResultCode.PARAM_ERROR, "签名已过期");
+        }
+        if (!MessageDigest.isEqual(signature.getBytes(StandardCharsets.UTF_8),
+                sign(body, epochMillis).getBytes(StandardCharsets.UTF_8))) {
+            throw new BizException(ResultCode.PARAM_ERROR, "验签失败");
+        }
+
+        try {
+            Map<String, Object> raw = objectMapper.readValue(body, new TypeReference<>() {
+            });
+            return new CallbackMessage(
+                    String.valueOf(raw.get("orderNo")),
+                    String.valueOf(raw.get("channelTradeNo")),
+                    new BigDecimal(String.valueOf(raw.get("amount"))),
+                    LocalDateTime.parse(String.valueOf(raw.get("paidAt"))));
+        } catch (Exception e) {
+            throw new BizException(ResultCode.PARAM_ERROR, "回调报文格式错误");
+        }
+    }
+
+    /**
+     * 伪造一条已签名的回调，供收银台和测试使用。
+     * <p>
+     * 默认流水号按订单号固定生成：用户双击「确认支付」时两次是同一笔，
+     * 会撞唯一键走幂等分支，而不是误产生一张退款单。
+     */
+    public SignedCallback buildCallback(Order order) {
+        return buildCallback(order, "MOCK-" + order.getOrderNo());
+    }
+
+    public SignedCallback buildCallback(Order order, String channelTradeNo) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderNo", order.getOrderNo());
+        payload.put("channelTradeNo", channelTradeNo);
+        payload.put("amount", order.getPayAmount().toPlainString());
+        payload.put("paidAt", LocalDateTime.now().toString());
+
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(payload);
+        } catch (Exception e) {
+            throw new IllegalStateException("序列化 mock 回调失败", e);
+        }
+        long timestamp = System.currentTimeMillis();
+        return new SignedCallback(body, Map.of(
+                HEADER_TIMESTAMP, String.valueOf(timestamp),
+                HEADER_SIGNATURE, sign(body, timestamp)));
+    }
+
+    /** 计算签名，测试里手改报文时也要用它重新签 */
+    public String sign(String body, long timestamp) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal((timestamp + "." + body).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (Exception e) {
+            throw new IllegalStateException("计算回调签名失败", e);
+        }
+    }
+
+    private String header(Map<String, String> headers, String name) {
+        if (headers == null) return null;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    public record SignedCallback(String body, Map<String, String> headers) {
+    }
+}

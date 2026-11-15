@@ -1,9 +1,11 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
 
+const router = useRouter()
 const list = ref([])
 const loading = ref(true)
 const status = ref('')
@@ -30,6 +32,13 @@ async function load() {
 async function openDetail(o) {
   detail.value = await api.order(o.orderNo)
   drawer.value = true
+}
+
+async function goPay(o) {
+  try {
+    const res = await api.prepay(o.orderNo)
+    router.push(res.payUrl)
+  } catch { /* 已提示：状态不允许或已超时 */ }
 }
 
 async function cancel(o) {
@@ -97,9 +106,10 @@ onMounted(load)
           <el-table-column label="下单时间" width="180">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="200" fixed="right">
             <template #default="{ row }">
               <el-button size="small" text type="primary" @click="openDetail(row)">详情</el-button>
+              <el-button v-if="row.status === 10" size="small" text type="success" @click="goPay(row)">去支付</el-button>
               <el-button v-if="row.status === 10" size="small" text type="danger" @click="cancel(row)">取消</el-button>
             </template>
           </el-table-column>
@@ -124,13 +134,10 @@ onMounted(load)
         <el-descriptions-item label="支付截止">{{ fmt(detail.payDeadline) }}</el-descriptions-item>
       </el-descriptions>
 
-      <div v-if="detail && detail.status === 10" style="margin-top:22px">
-        <button class="btn-gold" style="width:100%" @click="cancel(detail)">取消订单</button>
+      <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
+        <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
+        <button class="btn-ghost" style="flex:1" @click="cancel(detail)">取消订单</button>
       </div>
-
-      <p class="dim" style="margin-top:26px;line-height:1.9">
-        下单 / 支付 / 超时关单尚未实现，当前仅演示查询与取消。
-      </p>
     </el-drawer>
   </div>
 </template>

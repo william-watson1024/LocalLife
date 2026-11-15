@@ -1,7 +1,7 @@
-package com.locallife.order.mapper;
+package com.locallife.payment.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.locallife.order.entity.PaymentRecord;
+import com.locallife.payment.entity.PaymentRecord;
 import org.apache.ibatis.annotations.Mapper;
 
 @Mapper
