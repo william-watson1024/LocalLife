@@ -40,18 +40,25 @@ public class SmsService {
     @Value("${sms.mock-expose:false}") private boolean mockExpose;
 
     /**
-     * 四道闸：滑块通行证 → 冷却 → 配额 → 全站预算。
+     * 五道闸：冷却预检 → 滑块通行证 → 冷却占用 → 配额 → 全站预算。
      * 返回值为 null 表示不回显（生产模式）；非空时是模拟验证码，供前端展示。
      */
     public String send(String phone, String ip, String passToken) {
+        String cdKey = "sms:cd:" + phone;
+
+        // 冷却的只读预检必须排在消费通行证之前。
+        // 反过来的话：用户连点两次，第二次带着刚拖出来的新 passToken 撞上冷却，
+        // 凭证被烧掉、短信也没发出去，等于让人白拖一次滑块。
+        assertNotCoolingDown(cdKey);
+
         sliderCaptchaService.consumePassToken(passToken, ip);
 
-        String cdKey = "sms:cd:" + phone;
+        // 预检到 SETNX 之间还有窗口，所以这步才是真正占用冷却位，以它的结果为准。
         Boolean acquired = redis.opsForValue().setIfAbsent(cdKey, "1", Duration.ofSeconds(cooldown));
         if (!Boolean.TRUE.equals(acquired)) {
             Long left = redis.getExpire(cdKey, TimeUnit.SECONDS);
-            throw new BizException(ResultCode.BIZ_ERROR,
-                    "请求过于频繁，请 " + (left == null ? cooldown : left) + " 秒后再试");
+            throw new BizException(ResultCode.TOO_MANY_REQUESTS,
+                    "请求过于频繁，请 " + (left == null || left < 0 ? cooldown : left) + " 秒后再试");
         }
 
         limit("sms:hour:" + phone, 3600, hourLimit, "该手机号请求过于频繁");
@@ -98,6 +105,15 @@ public class SmsService {
             throw new BizException(ResultCode.BIZ_ERROR, "错误次数过多，验证码已失效，请重新获取");
         }
         throw new BizException(ResultCode.BIZ_ERROR, "验证码错误，还可尝试 " + left + " 次");
+    }
+
+    /** 只读判断冷却是否还没过：不写任何东西，所以失败的请求不占额度、也不烧凭证。 */
+    private void assertNotCoolingDown(String cdKey) {
+        Long ttl = redis.getExpire(cdKey, TimeUnit.SECONDS);
+        if (ttl == null || ttl == -2) return;                  // -2：key 根本不存在
+        long wait = ttl == -1 ? cooldown : Math.max(1, ttl);   // -1：存在但没设过期，按满冷却算
+        // 用 429 而不是 1000：前端据此区分「等一会儿这张凭证还能用」和「凭证本身已经失效」
+        throw new BizException(ResultCode.TOO_MANY_REQUESTS, "请求过于频繁，请 " + wait + " 秒后再试");
     }
 
     private void limit(String key, long ttlSeconds, int max, String message) {

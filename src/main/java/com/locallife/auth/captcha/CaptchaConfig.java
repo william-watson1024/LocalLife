@@ -3,7 +3,7 @@ package com.locallife.auth.captcha;
 import cloud.tianai.captcha.application.DefaultImageCaptchaApplication;
 import cloud.tianai.captcha.application.ImageCaptchaApplication;
 import cloud.tianai.captcha.application.ImageCaptchaProperties;
-import cloud.tianai.captcha.cache.impl.LocalCacheStore;
+
 import cloud.tianai.captcha.generator.impl.StandardSliderImageCaptchaGenerator;
 import cloud.tianai.captcha.interceptor.EmptyCaptchaInterceptor;
 import cloud.tianai.captcha.resource.ResourceProviders;
@@ -34,7 +34,7 @@ public class CaptchaConfig {
     private static final String CP = ClassPathResourceProvider.NAME;
 
     @Bean
-    public ImageCaptchaApplication imageCaptchaApplication() {
+    public ImageCaptchaApplication imageCaptchaApplication(RedisCacheStore cacheStore) {
         ResourceProviders providers = new ResourceProviders();
         providers.registerResourceProvider(new ClassPathResourceProvider());
 
@@ -46,8 +46,6 @@ public class CaptchaConfig {
                 new StandardSliderImageCaptchaGenerator(resourceManager);
 
         SimpleImageCaptchaValidator validator = new SimpleImageCaptchaValidator();
-        LocalCacheStore cacheStore = new LocalCacheStore();
-
         ImageCaptchaProperties properties = new ImageCaptchaProperties();
         properties.setPrefix("ll-captcha");
         Map<String, Long> expire = new HashMap<>();

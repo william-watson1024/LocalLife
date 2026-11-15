@@ -162,6 +162,22 @@ class AuthHardeningTest {
     }
 
     @Test
+    @DisplayName("短信冷却：冷却期内的请求不消耗通行证")
+    void cooldownDoesNotBurnPassToken() {
+        String phone = "13904" + (100000 + (int) (Math.random() * 899999));
+        redis.opsForValue().set("sms:cd:" + phone, "1", Duration.ofSeconds(60));
+
+        String token = issuePassToken();
+
+        assertThrows(BizException.class, () -> smsService.send(phone, IP, token), "冷却命中应直接拒绝");
+        // 关键断言：被冷却拒掉的那次请求不能把通行证烧掉，否则用户要重拖一次滑块
+        assertDoesNotThrow(() -> sliderCaptchaService.consumePassToken(token, IP),
+                "冷却拒绝不能消耗 passToken");
+
+        redis.delete("sms:cd:" + phone);
+    }
+
+    @Test
     @DisplayName("登录限流：同 IP 失败达阈值后被拒")
     void loginIpLimited() {
         String ip = "10.1.1." + (1 + (int) (Math.random() * 200));

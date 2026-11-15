@@ -64,7 +64,9 @@ async function doSend() {
     startCountdown(60)
     passToken.value = ''
   } catch (e) {
-    passToken.value = ''
+    // 429 是冷却：服务端没有消费通行证，留着等冷却过去还能继续用；
+    // 其它错误说明凭证本身已经失效（过期 / IP 不匹配 / 已被用过），清掉重拖才是对的。
+    if (e.code !== 429) passToken.value = ''
   } finally {
     sending.value = false
   }

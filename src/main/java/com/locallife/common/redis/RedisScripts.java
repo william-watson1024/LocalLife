@@ -20,6 +20,12 @@ public class RedisScripts {
         return script("lua/incr_with_ttl.lua", Long.class);
     }
 
+    /** INCRBY + 首次设置过期，供验证码计数使用 */
+    @Bean
+    public RedisScript<Long> incrByWithTtl() {
+        return script("lua/incrby_with_ttl.lua", Long.class);
+    }
+
     /** 通行证「校验 + 删除」原子化，堵住并发重复消费 */
     @Bean
     public RedisScript<Long> sliderConsume() {

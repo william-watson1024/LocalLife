@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.Date;
 
@@ -22,6 +23,9 @@ class SliderCaptchaTest {
 
     @Autowired
     ImageCaptchaApplication captchaApplication;
+
+    @Autowired
+    StringRedisTemplate redis;
 
     private ImageCaptchaTrack trackFor(SliderCaptchaService.Slider s, int left) {
         ImageCaptchaTrack t = new ImageCaptchaTrack();
@@ -52,6 +56,19 @@ class SliderCaptchaTest {
         AnyMap cache = captchaApplication.getCacheStore().getCache("ll-captcha:" + s.captchaId());
         Float pct = (Float) cache.get("percentage");
         return Math.round(pct * s.bgWidth());
+    }
+
+    @Test
+    @DisplayName("滑块答案存放在 Redis，带 TTL")
+    void answerStoredInRedis() {
+        SliderCaptchaService.Slider s = sliderCaptchaService.generate("127.0.0.1");
+        String key = "captcha:store:ll-captcha:" + s.captchaId();
+
+        assertTrue(redis.hasKey(key), "答案必须在 Redis 里，而不是进程内存");
+        Long ttl = redis.getExpire(key, java.util.concurrent.TimeUnit.SECONDS);
+        assertNotNull(ttl);
+        assertTrue(ttl > 0 && ttl <= 120, "TTL 应在 120 秒内，实际=" + ttl);
+        System.out.printf("%n[Redis] key=%s ttl=%ss%n", key, ttl);
     }
 
     @Test

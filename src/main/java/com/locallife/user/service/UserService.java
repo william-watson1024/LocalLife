@@ -48,6 +48,11 @@ public class UserService {
             // 不能用 401：前端把 401 当作会话过期，会清掉本地 token 并提示「登录已过期」。
             throw new BizException(ResultCode.LOGIN_FAILED, "手机号或密码错误");
         }
+        // 状态校验放在密码校验之后：密码不对的人只会看到「手机号或密码错误」，
+        // 知道密码的人（本人）才配得到「已被禁用」这个更具体的提示。
+        if (u.getStatus() == null || u.getStatus() != 0) {
+            throw new BizException(ResultCode.LOGIN_FAILED, "账号已被禁用，请联系管理员");
+        }
         return toResult(u);
     }
 

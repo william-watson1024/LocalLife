@@ -34,7 +34,15 @@ public class AuthController {
     private final AuthRateLimiter authRateLimiter;
     private final ClientIpResolver clientIpResolver;
 
-    public record LoginReq(@NotBlank String phone, @NotBlank String password, String passToken) {}
+    /**
+     * phone 只限长度、不限格式：调试账号 admin 需要走登录。
+     * 但长度必须限死——phone 会拼进 Redis key（login:fail:{phone}），不能让调用方随便塞长串。
+     * password 同样封顶：BCrypt 有 72 字节硬上限，超长输入会抛异常变成 500。
+     */
+    public record LoginReq(
+            @NotBlank @Size(max = 32, message = "账号过长") String phone,
+            @NotBlank @Size(max = 32, message = "密码过长") String password,
+            @Size(max = 64) String passToken) {}
 
     public record RegisterReq(
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
