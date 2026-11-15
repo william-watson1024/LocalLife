@@ -11,6 +11,7 @@ const routes = [
   { path: '/coupons', component: () => import('../views/Coupons.vue'), meta: { title: '优惠券' } },
   { path: '/orders', component: () => import('../views/Orders.vue'), meta: { title: '我的订单' } },
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
+  { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 
@@ -21,6 +22,8 @@ router.beforeEach((to) => {
   if (!to.meta.public && !auth.token) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
+  // 后台页面只对管理员开放（前端拦一层，后端接口还会再校验一次）
+  if (to.meta.admin && !auth.user?.isAdmin) return { path: '/merchants' }
   if (to.path === '/login' && auth.token) return { path: '/' }
   return true
 })

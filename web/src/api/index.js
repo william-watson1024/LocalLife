@@ -64,7 +64,9 @@ export const api = {
 
   prepay: (no) => request('/payments/' + no + '/prepay', { method: 'POST' }),
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),
-  paymentState: (no) => request('/payments/' + no)
+  paymentState: (no) => request('/payments/' + no),
+
+  refunds: (params) => request('/payments/refunds?' + new URLSearchParams(clean(params)))
 }
 
 function clean(obj) {

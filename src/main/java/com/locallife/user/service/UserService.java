@@ -21,7 +21,7 @@ public class UserService {
     private final JwtUtil jwtUtil;
     private final SmsService smsService;
 
-    public record LoginResult(String token, Long userId, String nickname) {}
+    public record LoginResult(String token, Long userId, String nickname, boolean isAdmin) {}
 
     public LoginResult register(String phone, String code, String password, String nickname) {
         // 先验码，再查重：不让没拿到码的人探测手机号是否已注册
@@ -57,6 +57,10 @@ public class UserService {
     }
 
     private LoginResult toResult(User u) {
-        return new LoginResult(jwtUtil.generate(u.getId(), u.getPhone()), u.getId(), u.getNickname());
+        return new LoginResult(
+                jwtUtil.generate(u.getId(), u.getPhone()),
+                u.getId(),
+                u.getNickname(),
+                u.getIsAdmin() != null && u.getIsAdmin() == 1);
     }
 }

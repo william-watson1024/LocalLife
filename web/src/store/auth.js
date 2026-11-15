@@ -11,7 +11,7 @@ export const auth = reactive({
 
   login(data) {
     this.token = data.token
-    this.user = { userId: data.userId, nickname: data.nickname }
+    this.user = { userId: data.userId, nickname: data.nickname, isAdmin: !!data.isAdmin }
     localStorage.setItem(KEY, data.token)
     localStorage.setItem(USER_KEY, JSON.stringify(this.user))
   },

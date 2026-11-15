@@ -1,0 +1,88 @@
+<script setup>
+import { ref, onMounted } from 'vue'
+import { api } from '../api'
+import PageState from '../components/PageState.vue'
+
+const TABS = [
+  { value: 4, label: '需人工' },
+  { value: 0, label: '待退款' },
+  { value: 3, label: '退款中' },
+  { value: 2, label: '失败' },
+  { value: 1, label: '已完成' }
+]
+
+const REASON = {
+  ORDER_CLOSED: '关单后到账',
+  DUPLICATE_PAY: '重复支付'
+}
+
+const status = ref(4)
+const list = ref([])
+const loading = ref(true)
+
+async function load() {
+  loading.value = true
+  try {
+    list.value = await api.refunds({ status: status.value, limit: 200 })
+  } finally {
+    loading.value = false
+  }
+}
+
+function pick(value) {
+  status.value = value
+  load()
+}
+
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <section style="padding:40px 0 26px">
+      <p class="eyebrow">Admin</p>
+      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
+        退款<span class="gold-text">处理</span>
+      </h1>
+      <p class="hero-sub">查了很多次渠道都没结论的单会落到「需人工」，这里能看全。</p>
+    </section>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px">
+      <span v-for="t in TABS" :key="t.value" class="chip"
+            :class="{ 'chip-plain': status !== t.value }"
+            style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
+      <button class="btn-ghost" style="margin-left:auto" @click="load">刷新</button>
+    </div>
+
+    <PageState :loading="loading" :empty="!list.length" empty-text="这个状态没有退款单">
+      <div class="order-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="订单号" min-width="210">
+            <template #default="{ row }"><span class="dim">{{ row.orderNo }}</span></template>
+          </el-table-column>
+          <el-table-column label="金额" width="110">
+            <template #default="{ row }">
+              <span style="font-family:var(--font-serif);color:var(--gold-4)">¥{{ row.amount }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="原因" width="130">
+            <template #default="{ row }">{{ REASON[row.reason] || row.reason }}</template>
+          </el-table-column>
+          <el-table-column label="失败原因" min-width="220">
+            <template #default="{ row }">
+              <span class="dim">{{ row.lastError || '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="尝试 / 查询" width="120">
+            <template #default="{ row }">{{ row.retryCount }} / {{ row.queryCount }}</template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="180">
+            <template #default="{ row }"><span class="dim">{{ fmt(row.updatedAt) }}</span></template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </PageState>
+  </div>
+</template>

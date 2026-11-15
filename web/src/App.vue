@@ -36,6 +36,12 @@ function logout() {
           class="nav-link"
           :class="{ active: route.path.startsWith(l.path) }"
         >{{ l.label }}</router-link>
+        <router-link
+          v-if="auth.user?.isAdmin"
+          to="/admin/refunds"
+          class="nav-link"
+          :class="{ active: route.path.startsWith('/admin') }"
+        >后台</router-link>
       </nav>
 
       <div class="nav-user">
