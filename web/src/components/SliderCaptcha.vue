@@ -29,6 +29,31 @@ const maxOffset = computed(() =>
 const offsetImagePx = computed(() =>
   data.value ? offset.value / scale.value : 0
 )
+const bgDisplayHeight = computed(() => (data.value ? data.value.bgHeight * scale.value : 0))
+
+// 拼图块用「底图 + 形状遮罩」合成，才是真实的挖图效果；
+// 直接贴模板图只会得到一个白色轮廓。
+const pieceStyle = computed(() => {
+  if (!data.value) return {}
+  const bgUrl = data.value.backgroundImage
+  const maskUrl = data.value.templateImage
+  const w = tplDisplayWidth.value
+  const h = bgDisplayHeight.value
+  return {
+    width: w + "px",
+    height: h + "px",
+    backgroundImage: 'url("' + bgUrl + '")',
+    backgroundSize: displayWidth.value + "px " + h + "px",
+    backgroundPosition: -offset.value + "px 0px",
+    WebkitMaskImage: 'url("' + maskUrl + '")',
+    maskImage: 'url("' + maskUrl + '")',
+    WebkitMaskSize: w + "px " + h + "px",
+    maskSize: w + "px " + h + "px",
+    WebkitMaskRepeat: "no-repeat",
+    maskRepeat: "no-repeat",
+    transform: "translateX(" + offset.value + "px)"
+  }
+})
 
 async function load() {
   loading.value = true
@@ -117,8 +142,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
     <div ref="wrap" class="sc-stage" :style="{ aspectRatio: data ? data.bgWidth + '/' + data.bgHeight : '5/3' }">
       <template v-if="data">
         <img class="sc-bg" :src="data.backgroundImage" alt="" draggable="false" />
-        <img class="sc-piece" :src="data.templateImage" alt="" draggable="false"
-             :style="{ width: tplDisplayWidth + 'px', transform: 'translateX(' + offset + 'px)' }" />
+        <div class="sc-piece" :style="pieceStyle"></div>
       </template>
       <div v-else class="sc-placeholder">加载中…</div>
 
@@ -161,9 +185,10 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 }
 .sc-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .sc-piece {
-  position: absolute; top: 0; left: 0; height: 100%;
+  position: absolute; top: 0; left: 0;
   will-change: transform;
-  filter: drop-shadow(0 0 6px rgba(0, 0, 0, .6));
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .75)) brightness(1.08);
+  outline: none;
 }
 .sc-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

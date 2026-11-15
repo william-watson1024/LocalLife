@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { api } from '../api'
 import { auth } from '../store/auth'
 import SliderCaptcha from '../components/SliderCaptcha.vue'
@@ -10,42 +10,53 @@ const route = useRoute()
 const router = useRouter()
 
 const mode = ref(route.query.mode === 'register' ? 'register' : 'login')
-const form = ref({ phone: '13800000009', password: '123456', nickname: '' })
+const form = ref({ phone: '', password: '', nickname: '' })
 const loading = ref(false)
 
+const captchaVisible = ref(false)
 const sliderRef = ref(null)
 const passToken = ref('')
 const smsCode = ref('')
-const mockCode = ref('')
 const countdown = ref(0)
 const sending = ref(false)
 let timer = null
 
-function onSliderPass(token) {
-  passToken.value = token
-  ElMessage.success('验证通过，可以获取验证码了')
+function openCaptcha() {
+  captchaVisible.value = true
 }
 
-async function sendCode() {
-  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
-  if (!passToken.value) return ElMessage.warning('请先完成滑块验证')
+function onSliderPass(token) {
+  passToken.value = token
+  captchaVisible.value = false
+  ElMessage.success('验证通过')
+  doSend()
+}
 
+async function requestCode() {
+  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
+  if (!passToken.value) return openCaptcha()
+  await doSend()
+}
+
+async function doSend() {
   sending.value = true
   try {
     const res = await api.sendSms({ phone: form.value.phone, passToken: passToken.value })
     if (res && res.mockCode) {
-      mockCode.value = res.mockCode
-      smsCode.value = res.mockCode          // 演示环境自动填入
-      ElMessage.success('验证码已发送（演示环境已自动填入）')
+      smsCode.value = res.mockCode
+      ElNotification({
+        title: '验证码已发送',
+        message: '模拟验证码 ' + res.mockCode + '（已自动填入）',
+        type: 'success',
+        duration: 6000
+      })
     } else {
       ElMessage.success('验证码已发送')
     }
     startCountdown(60)
     passToken.value = ''
-    sliderRef.value?.reset()
   } catch (e) {
     passToken.value = ''
-    sliderRef.value?.reset()
   } finally {
     sending.value = false
   }
@@ -82,18 +93,21 @@ async function submit() {
     router.replace(route.query.redirect || '/merchants')
   } catch (e) {
     passToken.value = ''
-    sliderRef.value?.reset()
   } finally {
     loading.value = false
   }
 }
 
-watch(mode, (m) => {
-  if (m === 'register') sliderRef.value?.reset()
+watch(mode, () => {
+  passToken.value = ''
+  smsCode.value = ''
+  countdown.value = 0
+  clearInterval(timer)
 })
 
 onMounted(() => {
-  if (mode.value === 'register') sliderRef.value?.reset()
+  // 支持 /login?mode=register&captcha=1 直接打开验证弹窗（方便演示与截图）
+  if (route.query.captcha === '1') captchaVisible.value = true
 })
 </script>
 
@@ -135,24 +149,15 @@ onMounted(() => {
             <el-input v-model="form.phone" placeholder="11 位手机号" maxlength="11" size="large" />
           </el-form-item>
 
-          <template v-if="mode === 'register'">
-            <el-form-item label="安全验证">
-              <SliderCaptcha ref="sliderRef" @success="onSliderPass" />
-            </el-form-item>
-
-            <el-form-item label="短信验证码">
-              <div style="display:flex;gap:10px;width:100%">
-                <el-input v-model="smsCode" placeholder="6 位数字" maxlength="6" size="large" style="flex:1" />
-                <button type="button" class="btn-ghost" style="white-space:nowrap"
-                        :disabled="countdown > 0 || sending" @click="sendCode">
-                  {{ countdown > 0 ? countdown + 's 后重发' : sending ? '发送中…' : '获取验证码' }}
-                </button>
-              </div>
-              <div v-if="mockCode" class="mock-code">
-                模拟验证码 <b>{{ mockCode }}</b> · 已自动填入
-              </div>
-            </el-form-item>
-          </template>
+          <el-form-item v-if="mode === 'register'" label="短信验证码">
+            <div style="display:flex;gap:10px;width:100%">
+              <el-input v-model="smsCode" placeholder="6 位数字" maxlength="6" size="large" style="flex:1" />
+              <button type="button" class="btn-ghost" style="white-space:nowrap"
+                      :disabled="countdown > 0 || sending" @click="requestCode">
+                {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
+              </button>
+            </div>
+          </el-form-item>
 
           <el-form-item label="密码">
             <el-input v-model="form.password" type="password" show-password placeholder="至少 6 位"
@@ -167,25 +172,36 @@ onMounted(() => {
         <button class="btn-gold" style="width:100%;margin-top:10px;padding:13px 22px" :disabled="loading" @click="submit">
           {{ loading ? '处理中…' : (mode === 'login' ? '进 入' : '注 册') }}
         </button>
-
-        <p class="dim" style="text-align:center;margin-top:26px;letter-spacing:.16em">
-          体验账号 · 13800000009 · 123456
-        </p>
       </div>
     </section>
+
+    <el-dialog v-model="captchaVisible" width="420px" align-center :show-close="false"
+               class="captcha-dialog" :close-on-click-modal="false">
+      <div class="cap-head">
+        <div class="cap-title">安全验证</div>
+        <div class="cap-sub">完成拼图以继续</div>
+      </div>
+      <SliderCaptcha ref="sliderRef" @success="onSliderPass" />
+      <div class="cap-foot" @click="captchaVisible = false">取消</div>
+    </el-dialog>
   </div>
 </template>
 
-<style scoped>
-.mock-code {
-  margin-top: 8px;
-  font-size: 12px;
-  letter-spacing: .06em;
-  color: #f0d98b;
-  background: rgba(217, 182, 78, .1);
-  border: 1px solid rgba(217, 182, 78, .3);
-  border-radius: 8px;
-  padding: 6px 10px;
+<style>
+.captcha-dialog {
+  background: linear-gradient(180deg, #16161a, #0c0c0f) !important;
+  border: 1px solid rgba(196, 158, 58, .25);
+  border-radius: 18px;
+  box-shadow: 0 40px 100px rgba(0, 0, 0, .8);
 }
-.mock-code b { font-size: 14px; letter-spacing: .18em; }
+.captcha-dialog .el-dialog__header { display: none; }
+.captcha-dialog .el-dialog__body { padding: 26px 26px 18px; }
+.cap-head { text-align: center; margin-bottom: 18px; }
+.cap-title { font-family: var(--font-serif); font-size: 20px; letter-spacing: .08em; }
+.cap-sub { margin-top: 6px; font-size: 12px; color: var(--text-3); letter-spacing: .12em; }
+.cap-foot {
+  text-align: center; margin-top: 14px; font-size: 12px;
+  color: var(--text-3); letter-spacing: .12em; cursor: pointer;
+}
+.cap-foot:hover { color: var(--gold-3); }
 </style>
