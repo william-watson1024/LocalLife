@@ -2,6 +2,7 @@ package com.locallife.user.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.auth.JwtUtil;
+import com.locallife.auth.sms.SmsService;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.user.entity.User;
@@ -18,17 +19,22 @@ public class UserService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final SmsService smsService;
 
     public record LoginResult(String token, Long userId, String nickname) {}
 
-    public LoginResult register(String phone, String password, String nickname) {
+    public LoginResult register(String phone, String code, String password, String nickname) {
+        // 先验码，再查重：不让没拿到码的人探测手机号是否已注册
+        smsService.verifyCode(phone, code);
+
         Long exists = userMapper.selectCount(new LambdaQueryWrapper<User>().eq(User::getPhone, phone));
         if (exists != null && exists > 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "phone already registered");
+            throw new BizException(ResultCode.BIZ_ERROR, "该手机号已注册，请直接登录");
         }
+
         User u = new User();
         u.setPhone(phone);
-        u.setNickname(StringUtils.hasText(nickname) ? nickname : "user" + phone.substring(phone.length() - 4));
+        u.setNickname(StringUtils.hasText(nickname) ? nickname : "用户" + phone.substring(phone.length() - 4));
         u.setPasswordHash(passwordEncoder.encode(password));
         u.setStatus(0);
         userMapper.insert(u);
@@ -38,7 +44,7 @@ public class UserService {
     public LoginResult login(String phone, String password) {
         User u = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, phone));
         if (u == null || !passwordEncoder.matches(password, u.getPasswordHash())) {
-            throw new BizException(ResultCode.UNAUTHORIZED, "bad phone or password");
+            throw new BizException(ResultCode.UNAUTHORIZED, "手机号或密码错误");
         }
         return toResult(u);
     }

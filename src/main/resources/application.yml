@@ -15,6 +15,27 @@ spring:
       minimum-idle: 10
       connection-timeout: 3000
 
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      timeout: 2s
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+sms:
+  code-ttl-seconds: 300
+  cooldown-seconds: 60
+  hour-limit: 5
+  day-limit: 10
+  ip-hour-limit: 20
+  daily-budget: 5000
+  max-attempts: 5
+  captcha-ttl-seconds: 120
+  captcha-ip-limit: 30
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

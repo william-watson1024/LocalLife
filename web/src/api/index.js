@@ -36,6 +36,8 @@ async function request(path, { method = 'GET', body, silent = false } = {}) {
 }
 
 export const api = {
+  captcha: () => request('/auth/captcha'),
+  sendSms: (d) => request('/auth/sms/send', { method: 'POST', body: d }),
   register: (d) => request('/auth/register', { method: 'POST', body: d }),
   login: (d) => request('/auth/login', { method: 'POST', body: d }),
 
