@@ -82,7 +82,10 @@ payment:
     max-rounds: 5             # 单轮最多 5×50 条，积压时分多轮消化
     max-retry: 5              # 超过就不再自动重试，等人工
     min-age-seconds: 30       # 只处理安静了 30 秒以上的，避免失败后立刻打转
-    query-age-seconds: 60     # 「退款中」的记录至少等 60 秒再去查
+    query-first-delay-seconds: 60   # 发起后隔多久第一次查结果
+    query-backoff-seconds: 60       # 查询退避基数：第 n 次查询后等 base × 2^(n-1)
+    query-backoff-max-seconds: 1800 # 退避上限 30 分钟
+    max-query-times: 10             # 查这么多次还没结论 → 转人工（status=4）
   # 对账：每天拿渠道账单和本地流水比对，只记录差异，不自动修
   recon:
     enabled: true

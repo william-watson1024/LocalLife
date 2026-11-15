@@ -52,7 +52,9 @@ public class MockPaymentGateway implements PaymentGateway {
         /** 渠道一直拒绝 */
         FAIL,
         /** 第一次超时（钱其实退出去了），查一次就能查到成功 */
-        TIMEOUT_ONCE
+        TIMEOUT_ONCE,
+        /** 一直处理中：用来验证查询退避和「转人工」 */
+        PROCESSING_ALWAYS
     }
 
     private final ObjectMapper objectMapper;
@@ -131,6 +133,11 @@ public class MockPaymentGateway implements PaymentGateway {
         if (mode == Mode.FAIL) {
             return RefundResult.failed("mock 渠道：退款失败");
         }
+        if (mode == Mode.PROCESSING_ALWAYS) {
+            // 钱其实退成功了，但渠道就是不给结论
+            refunded.putIfAbsent(refund.getId(), Boolean.TRUE);
+            return RefundResult.processing(channelRefundNo(refund), "mock 渠道：处理中");
+        }
         boolean first = refunded.putIfAbsent(refund.getId(), Boolean.TRUE) == null;
         if (mode == Mode.TIMEOUT_ONCE && first) {
             // 钱其实退出去了，但这次响应丢在路上
@@ -143,6 +150,9 @@ public class MockPaymentGateway implements PaymentGateway {
     public RefundResult queryRefund(PaymentRefund refund) {
         if (mode == Mode.FAIL) {
             return RefundResult.failed("mock 渠道：退款失败");
+        }
+        if (mode == Mode.PROCESSING_ALWAYS) {
+            return RefundResult.processing(channelRefundNo(refund), "mock 渠道：处理中");
         }
         return refunded.containsKey(refund.getId())
                 ? RefundResult.success(channelRefundNo(refund))

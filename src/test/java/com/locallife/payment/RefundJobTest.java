@@ -47,6 +47,10 @@ class RefundJobTest {
     }
 
     private PaymentRefund newRefund(int status, int retryCount) {
+        return newRefund(status, retryCount, 0);
+    }
+
+    private PaymentRefund newRefund(int status, int retryCount, int queryCount) {
         PaymentRefund r = new PaymentRefund();
         r.setOrderNo("RT-" + System.nanoTime());
         r.setPaymentId(ThreadLocalRandom.current().nextLong(1_000_000_000L));
@@ -55,17 +59,20 @@ class RefundJobTest {
         r.setReason(PaymentRefund.REASON_ORDER_CLOSED);
         r.setStatus(status);
         r.setRetryCount(retryCount);
+        r.setQueryCount(queryCount);
         refundMapper.insert(r);
         created.add(r.getId());
         backdate(r.getId(), 180);
         return r;
     }
 
-    /** 把 updated_at 往前拨，绕过 min-age 限制 */
+    /** 把 updated_at 和 next_check_at 一起往前拨，绕过 min-age / 退避限制 */
     private void backdate(Long id, long seconds) {
+        LocalDateTime past = LocalDateTime.now().minusSeconds(seconds);
         refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
                 .eq(PaymentRefund::getId, id)
-                .set(PaymentRefund::getUpdatedAt, LocalDateTime.now().minusSeconds(seconds)));
+                .set(PaymentRefund::getUpdatedAt, past)
+                .set(PaymentRefund::getNextCheckAt, past));
     }
 
     private PaymentRefund reload(Long id) {
@@ -183,5 +190,60 @@ class RefundJobTest {
 
         assertEquals(PaymentRefund.DONE, reload(r.getId()).getStatus().intValue());
         assertEquals(0, gateway.refundCalls(r.getId()));
+    }
+
+    @Test
+    @DisplayName("查询没结果：把下次查询时间推后，不在同一批里打转")
+    void processingDefersNextQuery() {
+        gateway.resetRefundState(MockPaymentGateway.Mode.PROCESSING_ALWAYS);
+        PaymentRefund r = newRefund(PaymentRefund.PROCESSING, 1, 0);
+
+        refundJob.runOnce();
+
+        PaymentRefund after = reload(r.getId());
+        assertEquals(PaymentRefund.PROCESSING, after.getStatus().intValue());
+        assertEquals(1, after.getQueryCount().intValue());
+        assertNotNull(after.getNextCheckAt());
+        assertTrue(after.getNextCheckAt().isAfter(LocalDateTime.now()),
+                "下次查询时间必须被推到将来，否则会永远占着队头");
+
+        // 立刻再跑一轮：还没到 next_check_at，不该被再次查询
+        refundJob.runOnce();
+        assertEquals(1, reload(r.getId()).getQueryCount().intValue(), "退避期内不该再查");
+    }
+
+    @Test
+    @DisplayName("查了很多次仍无结论：转人工，不再自动轮询")
+    void manualAfterTooManyQueries() {
+        gateway.resetRefundState(MockPaymentGateway.Mode.PROCESSING_ALWAYS);
+        PaymentRefund r = newRefund(PaymentRefund.PROCESSING, 1, 9);
+
+        refundJob.runOnce();
+
+        PaymentRefund after = reload(r.getId());
+        assertEquals(PaymentRefund.MANUAL, after.getStatus().intValue());
+        assertNotNull(after.getLastError());
+        assertTrue(after.getLastError().contains("人工"));
+        assertNull(after.getNextCheckAt(), "转人工后不再排期");
+
+        // 再跑也不该被任何路径捞到
+        refundJob.runOnce();
+        assertEquals(PaymentRefund.MANUAL, reload(r.getId()).getStatus().intValue());
+    }
+
+    @Test
+    @DisplayName("查询候选按 next_check_at 排序，未到期的不会被选中")
+    void queryCandidatesRespectNextCheck() {
+        PaymentRefund due = newRefund(PaymentRefund.PROCESSING, 1, 0);
+        PaymentRefund notDue = newRefund(PaymentRefund.PROCESSING, 1, 0);
+        refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getId, notDue.getId())
+                .set(PaymentRefund::getNextCheckAt, LocalDateTime.now().plusHours(1)));
+
+        List<PaymentRefund> candidates = refundMapper.findToQuery(LocalDateTime.now(), 500);
+
+        assertTrue(candidates.stream().anyMatch(x -> x.getId().equals(due.getId())));
+        assertTrue(candidates.stream().noneMatch(x -> x.getId().equals(notDue.getId())),
+                "还没到 next_check_at 的不能被选中");
     }
 }

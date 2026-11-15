@@ -22,6 +22,8 @@ public class PaymentRefund {
     public static final int FAILED = 2;
     /** 已发起、结果未知：只能查询，不能再次发起 */
     public static final int PROCESSING = 3;
+    /** 查了很多次渠道仍未给出结论，退出自动流程，等人工核对 */
+    public static final int MANUAL = 4;
 
     /** 订单已取消或已超时，钱才到账 */
     public static final String REASON_ORDER_CLOSED = "ORDER_CLOSED";
@@ -39,6 +41,10 @@ public class PaymentRefund {
     private Integer retryCount;
     private String lastError;
     private LocalDateTime refundedAt;
+    /** 已向渠道查询结果的次数，退避用它算 */
+    private Integer queryCount;
+    /** 下次允许查询的时间；为空表示随时可查 */
+    private LocalDateTime nextCheckAt;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)

@@ -19,6 +19,9 @@ import java.util.List;
  * 这里**不加 @Transactional**：调渠道是外部调用，把它包在数据库事务里会长时间占用连接；
  * 更重要的是，抢占（claim）本身就是提交过的原子操作，进程中途挂掉时记录会停在
  * 「退款中」，正好由查询路径去兜底——这比一个大事务更安全。
+ * <p>
+ * 查询结果不确定时不能原地不动，必须把 {@code next_check_at} 往后推：
+ * 否则这些记录会一直排在最前面，把后面的退款单饿死。
  */
 @Slf4j
 @Service
@@ -34,6 +37,21 @@ public class RefundService {
     @Value("${payment.refund.max-retry:5}")
     private int maxRetry;
 
+    /** 发起之后，隔多久第一次去查结果 */
+    @Value("${payment.refund.query-first-delay-seconds:60}")
+    private int firstQueryDelaySeconds;
+
+    /** 查询退避的基数：第 n 次查询后等 base × 2^(n-1) 秒 */
+    @Value("${payment.refund.query-backoff-seconds:60}")
+    private long backoffBaseSeconds;
+
+    @Value("${payment.refund.query-backoff-max-seconds:1800}")
+    private long backoffMaxSeconds;
+
+    /** 查这么多次还没结果，就退出自动流程交给人工 */
+    @Value("${payment.refund.max-query-times:10}")
+    private int maxQueryTimes;
+
     /**
      * 发起退款。先抢占，抢不到说明别的实例/别的轮次已经在处理了。
      * <p>
@@ -41,7 +59,7 @@ public class RefundService {
      * 只是响应没回来。这种情况必须停在「退款中」，交给查询路径确认。
      */
     public Outcome tryRefund(PaymentRefund refund) {
-        if (refundMapper.claim(refund.getId(), maxRetry) == 0) {
+        if (refundMapper.claim(refund.getId(), maxRetry, firstQueryDelaySeconds) == 0) {
             return Outcome.SKIPPED;
         }
 
@@ -79,12 +97,16 @@ public class RefundService {
             return Outcome.SKIPPED;
         }
 
+        RefundResult result;
         try {
-            return apply(current, gateway.queryRefund(current));
+            result = gateway.queryRefund(current);
         } catch (RuntimeException e) {
-            log.warn("[退款] 查询失败，下一轮再试 refundId={}", current.getId(), e);
+            // 查不动也要退避，否则每轮都撞同一批
+            log.warn("[退款] 查询异常，稍后再试 refundId={}", current.getId(), e);
+            defer(current, current.getQueryCount() == null ? 0 : current.getQueryCount());
             return Outcome.PROCESSING;
         }
+        return apply(current, result);
     }
 
     private Outcome apply(PaymentRefund refund, RefundResult result) {
@@ -95,7 +117,8 @@ public class RefundService {
                         .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                         .set(PaymentRefund::getStatus, PaymentRefund.DONE)
                         .set(PaymentRefund::getRefundedAt, LocalDateTime.now())
-                        .set(PaymentRefund::getLastError, null));
+                        .set(PaymentRefund::getLastError, null)
+                        .set(PaymentRefund::getNextCheckAt, null));
                 if (rows > 0) {
                     log.info("[退款] 成功 refundId={} orderNo={} amount={}",
                             refund.getId(), refund.getOrderNo(), refund.getAmount());
@@ -107,10 +130,34 @@ public class RefundService {
                 yield Outcome.FAILED;
             }
             case PROCESSING -> {
-                log.info("[退款] 处理中，等下一轮查询 refundId={} msg={}", refund.getId(), result.message());
+                int next = (refund.getQueryCount() == null ? 0 : refund.getQueryCount()) + 1;
+                if (next >= maxQueryTimes) {
+                    markManual(refund, "已查询 " + next + " 次仍未确认，转人工核对");
+                    yield Outcome.FAILED;
+                }
+                defer(refund, next);
                 yield Outcome.PROCESSING;
             }
         };
+    }
+
+    /** 把下次查询时间往后推，让出队头，别的退款单才有机会被处理 */
+    private void defer(PaymentRefund refund, int nextQueryCount) {
+        long delay = backoffSeconds(nextQueryCount);
+
+        refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getId, refund.getId())
+                .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
+                .set(PaymentRefund::getQueryCount, nextQueryCount)
+                .set(PaymentRefund::getNextCheckAt, LocalDateTime.now().plusSeconds(delay)));
+
+        log.info("[退款] 仍未确认，{} 秒后再查 refundId={} 第 {} 次",
+                delay, refund.getId(), nextQueryCount);
+    }
+
+    private long backoffSeconds(int queryCount) {
+        int shift = Math.min(Math.max(queryCount - 1, 0), 10);
+        return Math.min(backoffBaseSeconds << shift, backoffMaxSeconds);
     }
 
     private void markFailed(PaymentRefund refund, String error) {
@@ -118,8 +165,21 @@ public class RefundService {
                 .eq(PaymentRefund::getId, refund.getId())
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getStatus, PaymentRefund.FAILED)
-                .set(PaymentRefund::getLastError, truncate(error)));
+                .set(PaymentRefund::getLastError, truncate(error))
+                .set(PaymentRefund::getNextCheckAt, null));
         log.warn("[退款] 失败 refundId={} orderNo={} err={}", refund.getId(), refund.getOrderNo(), error);
+    }
+
+    /** 渠道长期给不出结论：退出自动流程，别再无限轮询下去 */
+    private void markManual(PaymentRefund refund, String reason) {
+        refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getId, refund.getId())
+                .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
+                .set(PaymentRefund::getStatus, PaymentRefund.MANUAL)
+                .set(PaymentRefund::getLastError, truncate(reason))
+                .set(PaymentRefund::getNextCheckAt, null));
+        log.error("[退款] 需人工处理 refundId={} orderNo={} amount={} reason={}",
+                refund.getId(), refund.getOrderNo(), refund.getAmount(), reason);
     }
 
     private String truncate(String text) {

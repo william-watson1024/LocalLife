@@ -40,9 +40,6 @@ public class RefundJob {
     @Value("${payment.refund.min-age-seconds:30}")
     private long minAgeSeconds;
 
-    @Value("${payment.refund.query-age-seconds:60}")
-    private long queryAgeSeconds;
-
     @Value("${payment.refund.max-retry:5}")
     private int maxRetry;
 
@@ -92,9 +89,8 @@ public class RefundJob {
             }
         }
 
-        // ② 查询：退款中，等渠道那边有结果
-        List<PaymentRefund> pending = refundMapper.findToQuery(
-                LocalDateTime.now().minusSeconds(queryAgeSeconds), batchSize);
+        // ② 查询：退款中，且到了 next_check_at（退避时间由 RefundService 维护）
+        List<PaymentRefund> pending = refundMapper.findToQuery(LocalDateTime.now(), batchSize);
         for (PaymentRefund refund : pending) {
             try {
                 switch (refundService.queryPending(refund)) {

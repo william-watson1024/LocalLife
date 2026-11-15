@@ -16,13 +16,21 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
     /**
      * 抢占一条待退款记录：谁把这行从「待退款 / 失败」改成「退款中」，谁就去调渠道。
      * <p>
-     * 顺手把 retry_count +1，这样「抢到了但进程挂了」也算消耗了一次机会。
+     * 顺手做两件事：
+     * <ul>
+     *   <li>{@code retry_count + 1}：抢到了但进程挂了也算消耗一次机会；</li>
+     *   <li>{@code next_check_at = now + firstDelay}：万一没等到响应就挂了，
+     *       这一行会在延迟之后被查询路径捡起来，而不是永远卡着。</li>
+     * </ul>
      *
      * @return 1 抢到；0 被别人抢了，或者已经超过重试上限
      */
-    @Update("UPDATE payment_refund SET status = 3, retry_count = retry_count + 1, updated_at = NOW() " +
+    @Update("UPDATE payment_refund SET status = 3, retry_count = retry_count + 1, " +
+            "next_check_at = DATE_ADD(NOW(), INTERVAL #{firstDelaySeconds} SECOND), updated_at = NOW() " +
             "WHERE id = #{id} AND status IN (0, 2) AND retry_count < #{maxRetry}")
-    int claim(@Param("id") Long id, @Param("maxRetry") int maxRetry);
+    int claim(@Param("id") Long id,
+              @Param("maxRetry") int maxRetry,
+              @Param("firstDelaySeconds") int firstDelaySeconds);
 
     /** 发起路径的候选：待退款 / 失败重试，且已经安静了 before 以上 */
     @Select("SELECT * FROM payment_refund " +
@@ -32,8 +40,14 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
                                      @Param("maxRetry") int maxRetry,
                                      @Param("limit") int limit);
 
-    /** 查询路径的候选：退款中，且已经安静了 before 以上（等渠道那边有结果） */
-    @Select("SELECT * FROM payment_refund WHERE status = 3 AND updated_at < #{before} " +
-            "ORDER BY updated_at LIMIT #{limit}")
-    List<PaymentRefund> findToQuery(@Param("before") LocalDateTime before, @Param("limit") int limit);
+    /**
+     * 查询路径的候选：退款中，且已经到点。
+     * <p>
+     * 按 {@code next_check_at} 排序而不是 {@code updated_at}：查过一次没结果的记录，
+     * 下次查询时间被推后，自然会排到队尾，不会永远占着前 batchSize 个名额把后面的记录饿死。
+     */
+    @Select("SELECT * FROM payment_refund WHERE status = 3 " +
+            "AND (next_check_at IS NULL OR next_check_at <= #{now}) " +
+            "ORDER BY next_check_at, id LIMIT #{limit}")
+    List<PaymentRefund> findToQuery(@Param("now") LocalDateTime now, @Param("limit") int limit);
 }
