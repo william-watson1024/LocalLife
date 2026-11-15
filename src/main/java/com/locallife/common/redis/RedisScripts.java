@@ -6,6 +6,8 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.core.script.RedisScript;
 
+import java.util.List;
+
 @Configuration
 public class RedisScripts {
 
@@ -15,9 +17,26 @@ public class RedisScripts {
      */
     @Bean
     public RedisScript<Long> incrWithTtl() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/incr_with_ttl.lua"));
-        script.setResultType(Long.class);
-        return script;
+        return script("lua/incr_with_ttl.lua", Long.class);
+    }
+
+    /** 通行证「校验 + 删除」原子化，堵住并发重复消费 */
+    @Bean
+    public RedisScript<Long> sliderConsume() {
+        return script("lua/slider_consume.lua", Long.class);
+    }
+
+    /** 短信验证码「校验 + 消费 + 错误计数」原子化 */
+    @Bean
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public RedisScript<List> smsVerify() {
+        return script("lua/sms_verify.lua", List.class);
+    }
+
+    private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
+        DefaultRedisScript<T> s = new DefaultRedisScript<>();
+        s.setLocation(new ClassPathResource(location));
+        s.setResultType(type);
+        return s;
     }
 }

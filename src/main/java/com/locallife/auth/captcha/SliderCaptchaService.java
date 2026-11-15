@@ -27,6 +27,7 @@ public class SliderCaptchaService {
     private final ImageCaptchaApplication captchaApplication;
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
+    private final RedisScript<Long> sliderConsume;
 
     @Value("${sms.captcha-ip-limit:30}")
     private int ipLimit;
@@ -74,21 +75,23 @@ public class SliderCaptchaService {
         return token;
     }
 
+    /**
+     * 原子消费：GET + 比对 + DEL 在一个 Lua 脚本里完成。
+     * 分成「先读后删」两步时，两个并发请求会同时读到非空值，双双放行。
+     */
     public void consumePassToken(String token, String ip) {
         if (token == null || token.isBlank()) {
             throw new BizException(ResultCode.BIZ_ERROR, "请先完成滑块验证");
         }
-        String key = "slider:pass:" + token;
-        String boundIp = redis.opsForValue().get(key);
-        if (boundIp == null) {
+        Long result = redis.execute(sliderConsume, List.of("slider:pass:" + token), ip);
+        long code = result == null ? -1 : result;
+        if (code == -1) {
             throw new BizException(ResultCode.BIZ_ERROR, "滑块验证已过期，请重新验证");
         }
-        // IP 不匹配时不消费：否则别人拿着 token 乱试就能把本人的凭证烧掉
-        if (!boundIp.equals(ip)) {
+        if (code == 0) {
+            // IP 不匹配时不消费：否则别人拿着 token 乱试就能把本人的凭证烧掉
             throw new BizException(ResultCode.BIZ_ERROR, "滑块验证与当前网络不匹配");
         }
-        // 一次性：IP 匹配才删
-        redis.delete(key);
     }
 
     private String normalize(String image) {

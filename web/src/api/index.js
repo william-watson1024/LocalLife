@@ -30,7 +30,9 @@ async function request(path, { method = 'GET', body, silent = false } = {}) {
   }
   if (payload.code !== 0) {
     if (!silent) ElMessage.warning(payload.message || '请求失败')
-    throw new Error(payload.message || 'request failed')
+    const err = new Error(payload.message || 'request failed')
+    err.code = payload.code
+    throw err
   }
   return payload.data
 }

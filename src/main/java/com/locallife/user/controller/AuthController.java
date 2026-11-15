@@ -2,6 +2,9 @@ package com.locallife.user.controller;
 
 import cloud.tianai.captcha.validator.common.model.dto.ImageCaptchaTrack;
 import com.locallife.auth.captcha.SliderCaptchaService;
+import com.locallife.auth.login.AuthRateLimiter;
+import com.locallife.common.api.ResultCode;
+import com.locallife.common.exception.BizException;
 import com.locallife.auth.sms.SmsService;
 import com.locallife.common.api.R;
 import com.locallife.user.service.UserService;
@@ -27,8 +30,9 @@ public class AuthController {
     private final UserService userService;
     private final SmsService smsService;
     private final SliderCaptchaService sliderCaptchaService;
+    private final AuthRateLimiter authRateLimiter;
 
-    public record LoginReq(@NotBlank String phone, @NotBlank String password) {}
+    public record LoginReq(@NotBlank String phone, @NotBlank String password, String passToken) {}
 
     public record RegisterReq(
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
@@ -96,13 +100,35 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public R<UserService.LoginResult> register(@RequestBody @Valid RegisterReq req) {
+    public R<UserService.LoginResult> register(@RequestBody @Valid RegisterReq req,
+                                               HttpServletRequest request) {
+        authRateLimiter.assertRegisterIpAllowed(clientIp(request));
         return R.ok(userService.register(req.phone(), req.code(), req.password(), req.nickname()));
     }
 
     @PostMapping("/login")
-    public R<UserService.LoginResult> login(@RequestBody @Valid LoginReq req) {
-        return R.ok(userService.login(req.phone(), req.password()));
+    public R<UserService.LoginResult> login(@RequestBody @Valid LoginReq req,
+                                            HttpServletRequest request) {
+        String ip = clientIp(request);
+        // ① IP 维度：只统计失败，成功不计数
+        authRateLimiter.assertLoginIpAllowed(ip);
+
+        // ② 账号维度：失败达阈值时不直接锁定，而是要求过滑块
+        if (authRateLimiter.captchaRequired(req.phone())) {
+            if (req.passToken() == null || req.passToken().isBlank()) {
+                throw new BizException(ResultCode.CAPTCHA_REQUIRED, "该账号需要先完成安全验证");
+            }
+            sliderCaptchaService.consumePassToken(req.passToken(), ip);
+        }
+
+        try {
+            UserService.LoginResult result = userService.login(req.phone(), req.password());
+            authRateLimiter.onLoginSuccess(req.phone());
+            return R.ok(result);
+        } catch (BizException e) {
+            authRateLimiter.onLoginFailure(req.phone(), ip);
+            throw e;
+        }
     }
 
     private String clientIp(HttpServletRequest request) {

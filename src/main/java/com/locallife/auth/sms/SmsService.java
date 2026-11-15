@@ -25,6 +25,7 @@ public class SmsService {
 
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
+    private final RedisScript<List> smsVerify;
     private final SmsSender smsSender;
     private final SliderCaptchaService sliderCaptchaService;
 
@@ -64,29 +65,35 @@ public class SmsService {
         return mockExpose ? code : null;
     }
 
+    /**
+     * 校验 + 消费 + 计数在一个 Lua 脚本里完成。
+     * 拆成多步会出现两种竞态：
+     *  1) 同一个码并发提交两次，两次都通过（先读后删的经典窗口）
+     *  2) 输错的同时另一个请求用正确码进来，计数被清零但码已作废
+     */
+    @SuppressWarnings("unchecked")
     public void verifyCode(String phone, String code) {
         if (code == null || !code.matches("\\d{6}")) {
             throw new BizException(ResultCode.PARAM_ERROR, "请输入 6 位数字验证码");
         }
-        String key = "sms:code:" + phone;
-        String expected = redis.opsForValue().get(key);
-        if (expected == null) {
-            throw new BizException(ResultCode.BIZ_ERROR, "验证码已过期，请重新获取");
-        }
-        if (expected.equals(code)) {
-            redis.delete(key);
-            redis.delete("sms:fail:" + phone);
+        List<Long> r = (List<Long>) redis.execute(
+                smsVerify,
+                List.of("sms:code:" + phone, "sms:fail:" + phone),
+                code, String.valueOf(codeTtl), String.valueOf(maxAttempts));
+
+        long status = (r == null || r.isEmpty()) ? -1 : r.get(0);
+        long left = (r == null || r.size() < 2) ? 0 : r.get(1);
+
+        if (status == 1) {
             return;
         }
-
-        Long fails = redis.execute(incrWithTtl, List.of("sms:fail:" + phone), String.valueOf(codeTtl));
-        long used = fails == null ? 1 : fails;
-        if (used >= maxAttempts) {
-            redis.delete(key);
-            redis.delete("sms:fail:" + phone);
+        if (status == -1) {
+            throw new BizException(ResultCode.BIZ_ERROR, "验证码已过期，请重新获取");
+        }
+        if (status == -2) {
             throw new BizException(ResultCode.BIZ_ERROR, "错误次数过多，验证码已失效，请重新获取");
         }
-        throw new BizException(ResultCode.BIZ_ERROR, "验证码错误，还可尝试 " + (maxAttempts - used) + " 次");
+        throw new BizException(ResultCode.BIZ_ERROR, "验证码错误，还可尝试 " + left + " 次");
     }
 
     private void limit(String key, long ttlSeconds, int max, String message) {

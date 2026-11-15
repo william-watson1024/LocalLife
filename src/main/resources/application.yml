@@ -25,6 +25,17 @@ spring:
           max-active: 16
           max-idle: 8
           min-idle: 2
+login:
+  ip-window-seconds: 300
+  ip-limit: 20
+  ip-hour-limit: 60
+  account-captcha-threshold: 5
+  account-lock-threshold: 10
+  account-window-seconds: 900
+
+register:
+  ip-hour-limit: 10
+
 sms:
   code-ttl-seconds: 300
   cooldown-seconds: 60

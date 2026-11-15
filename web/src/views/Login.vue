@@ -14,6 +14,7 @@ const form = ref({ phone: '', password: '', nickname: '' })
 const loading = ref(false)
 
 const captchaVisible = ref(false)
+const captchaPurpose = ref('sms')   // sms | login
 const sliderRef = ref(null)
 const passToken = ref('')
 const smsCode = ref('')
@@ -21,20 +22,27 @@ const countdown = ref(0)
 const sending = ref(false)
 let timer = null
 
-function openCaptcha() {
+function openCaptcha(purpose) {
+  captchaPurpose.value = purpose
+  passToken.value = ''
   captchaVisible.value = true
 }
 
 function onSliderPass(token) {
   passToken.value = token
   captchaVisible.value = false
-  ElMessage.success('验证通过')
-  doSend()
+  if (captchaPurpose.value === 'login') {
+    submitLogin(token)
+  } else {
+    doSend()
+  }
 }
+
+/* ---------------- 短信 ---------------- */
 
 async function requestCode() {
   if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
-  if (!passToken.value) return openCaptcha()
+  if (!passToken.value) return openCaptcha('sms')
   await doSend()
 }
 
@@ -71,31 +79,52 @@ function startCountdown(sec) {
   }, 1000)
 }
 
-async function submit() {
-  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
-  if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
-  if (mode.value === 'register' && !/^\d{6}$/.test(smsCode.value)) {
-    return ElMessage.warning('请输入 6 位短信验证码')
-  }
+/* ---------------- 登录 / 注册 ---------------- */
 
+async function submitLogin(loginPassToken) {
   loading.value = true
   try {
-    const data = mode.value === 'login'
-      ? await api.login({ phone: form.value.phone, password: form.value.password })
-      : await api.register({
-          phone: form.value.phone,
-          code: smsCode.value,
-          password: form.value.password,
-          nickname: form.value.nickname
-        })
+    const payload = { phone: form.value.phone, password: form.value.password }
+    if (loginPassToken) payload.passToken = loginPassToken
+    const data = await api.login(payload)
     auth.login(data)
-    ElMessage.success(mode.value === 'login' ? '欢迎回来' : '注册成功')
+    ElMessage.success('欢迎回来')
+    router.replace(route.query.redirect || '/merchants')
+  } catch (e) {
+    // 428：账号异常，要求先过滑块
+    if (e.code === 428) openCaptcha('login')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function submitRegister() {
+  loading.value = true
+  try {
+    const data = await api.register({
+      phone: form.value.phone,
+      code: smsCode.value,
+      password: form.value.password,
+      nickname: form.value.nickname
+    })
+    auth.login(data)
+    ElMessage.success('注册成功')
     router.replace(route.query.redirect || '/merchants')
   } catch (e) {
     passToken.value = ''
   } finally {
     loading.value = false
   }
+}
+
+async function submit() {
+  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
+  if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
+  if (mode.value === 'register') {
+    if (!/^\d{6}$/.test(smsCode.value)) return ElMessage.warning('请输入 6 位短信验证码')
+    return submitRegister()
+  }
+  return submitLogin()
 }
 
 watch(mode, () => {
@@ -106,8 +135,7 @@ watch(mode, () => {
 })
 
 onMounted(() => {
-  // 支持 /login?mode=register&captcha=1 直接打开验证弹窗（方便演示与截图）
-  if (route.query.captcha === '1') captchaVisible.value = true
+  if (route.query.captcha === '1') openCaptcha('sms')
 })
 </script>
 
@@ -179,7 +207,7 @@ onMounted(() => {
                class="captcha-dialog" :close-on-click-modal="false">
       <div class="cap-head">
         <div class="cap-title">安全验证</div>
-        <div class="cap-sub">完成拼图以继续</div>
+        <div class="cap-sub">{{ captchaPurpose === 'login' ? '该账号尝试次数过多，请先验证' : '完成拼图以继续' }}</div>
       </div>
       <SliderCaptcha ref="sliderRef" @success="onSliderPass" />
       <div class="cap-foot" @click="captchaVisible = false">取消</div>
