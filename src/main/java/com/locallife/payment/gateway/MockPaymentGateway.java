@@ -2,10 +2,13 @@ package com.locallife.payment.gateway;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
+import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.payment.mapper.PaymentRecordMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -15,9 +18,11 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -51,6 +56,7 @@ public class MockPaymentGateway implements PaymentGateway {
     }
 
     private final ObjectMapper objectMapper;
+    private final PaymentRecordMapper recordMapper;
     private final String secret;
     private final long windowSeconds;
 
@@ -60,11 +66,15 @@ public class MockPaymentGateway implements PaymentGateway {
     /** 按退款单统计「发起退款」被调用了几次，测试用它断言不会重复退 */
     private final Map<Long, AtomicInteger> callsById = new ConcurrentHashMap<>();
     private final AtomicInteger refundCalls = new AtomicInteger();
+    /** 测试用：让账单下载直接失败 */
+    private volatile boolean billFailure = false;
 
     public MockPaymentGateway(ObjectMapper objectMapper,
+                              PaymentRecordMapper recordMapper,
                               @Value("${payment.mock-secret}") String secret,
                               @Value("${payment.callback-window-seconds:300}") long windowSeconds) {
         this.objectMapper = objectMapper;
+        this.recordMapper = recordMapper;
         this.secret = secret;
         this.windowSeconds = windowSeconds;
     }
@@ -137,6 +147,34 @@ public class MockPaymentGateway implements PaymentGateway {
         return refunded.containsKey(refund.getId())
                 ? RefundResult.success(channelRefundNo(refund))
                 : RefundResult.failed("mock 渠道：查不到这笔退款");
+    }
+
+    /**
+     * 伪造渠道账单：把本地当天入账的流水原样镜像一份，所以正常情况下对账是「零差异」。
+     * <p>
+     * 这是刻意的——差异应该由测试里手工构造的 {@link BillRow} 去触发，
+     * 而不是让 mock 随机造假，否则测出来的问题分不清是逻辑错还是数据假。
+     */
+    @Override
+    public List<BillRow> downloadBill(LocalDate date) {
+        if (billFailure) {
+            throw new IllegalStateException("mock 渠道：账单下载失败");
+        }
+        LocalDateTime from = date.atStartOfDay();
+        LocalDateTime to = date.plusDays(1).atStartOfDay();
+        return recordMapper.selectList(new LambdaQueryWrapper<PaymentRecord>()
+                        .eq(PaymentRecord::getChannel, CHANNEL)
+                        .ge(PaymentRecord::getCreatedAt, from)
+                        .lt(PaymentRecord::getCreatedAt, to))
+                .stream()
+                .map(r -> new BillRow(r.getOrderNo(), r.getChannelTradeNo(),
+                        r.getAmount(), "SUCCESS", r.getCreatedAt()))
+                .toList();
+    }
+
+    /** 测试用：让账单下载失败，验证对账任务的失败分支 */
+    public void setBillFailure(boolean failure) {
+        this.billFailure = failure;
     }
 
     /**

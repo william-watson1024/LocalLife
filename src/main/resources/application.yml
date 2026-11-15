@@ -83,6 +83,13 @@ payment:
     max-retry: 5              # 超过就不再自动重试，等人工
     min-age-seconds: 30       # 只处理安静了 30 秒以上的，避免失败后立刻打转
     query-age-seconds: 60     # 「退款中」的记录至少等 60 秒再去查
+  # 对账：每天拿渠道账单和本地流水比对，只记录差异，不自动修
+  recon:
+    enabled: true
+    cron: "0 0 2 * * ?"       # 每天 02:00 对前一天的账
+    channel: MOCK
+    bill-date-offset: 1       # 对几天前的账
+    run-on-startup: false     # 手工验收时打开：启动后立刻对一次
 
 sms:
   code-ttl-seconds: 300

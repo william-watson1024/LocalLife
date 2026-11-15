@@ -136,3 +136,38 @@ CREATE TABLE IF NOT EXISTS `payment_refund` (
   UNIQUE KEY `uk_payment` (`payment_id`),
   KEY `idx_status_created` (`status`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='退款单';
+
+-- 对账差异：只记录，不自动修。同一天同一个单同一类差异只记一条。
+CREATE TABLE IF NOT EXISTS `recon_diff` (
+  `id`               BIGINT        NOT NULL AUTO_INCREMENT,
+  `bill_date`        DATE          NOT NULL COMMENT '账单日期（渠道口径）',
+  `channel`          VARCHAR(16)   NOT NULL,
+  `order_no`         VARCHAR(32)   NULL,
+  `channel_trade_no` VARCHAR(64)   NULL,
+  `type`             VARCHAR(24)   NOT NULL COMMENT 'CHANNEL_ONLY / LOCAL_ONLY / AMOUNT_MISMATCH / STATUS_MISMATCH',
+  `local_amount`     DECIMAL(10,2) NULL,
+  `channel_amount`   DECIMAL(10,2) NULL,
+  `detail`           VARCHAR(500)  NULL,
+  `status`           TINYINT       NOT NULL DEFAULT 0 COMMENT '0待处理 1已处理 2已忽略',
+  `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_diff` (`bill_date`, `channel`, `order_no`, `type`),
+  KEY `idx_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对账差异';
+
+-- 对账摘要：回答「昨天对账跑了没有」
+CREATE TABLE IF NOT EXISTS `recon_task` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `bill_date`     DATE         NOT NULL,
+  `channel`       VARCHAR(16)  NOT NULL,
+  `channel_count` INT          NOT NULL DEFAULT 0,
+  `local_count`   INT          NOT NULL DEFAULT 0,
+  `diff_count`    INT          NOT NULL DEFAULT 0,
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0运行中 1成功 2失败',
+  `message`       VARCHAR(500) NULL,
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_bill` (`bill_date`, `channel`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对账记录';

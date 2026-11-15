@@ -3,6 +3,8 @@ package com.locallife.payment.gateway;
 import com.locallife.order.entity.Order;
 import com.locallife.payment.entity.PaymentRefund;
 
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -32,4 +34,12 @@ public interface PaymentGateway {
 
     /** 查询退款结果。发起时拿不到明确结果（超时 / 处理中）时用它兜底。 */
     RefundResult queryRefund(PaymentRefund refund);
+
+    /**
+     * 拉取某一天的渠道账单。
+     * <p>
+     * 真实渠道是「先拿下载链接、再下载 CSV」，解析成 {@link BillRow} 之后，
+     * 比对逻辑就与渠道无关了。
+     */
+    List<BillRow> downloadBill(LocalDate date);
 }
