@@ -73,6 +73,16 @@ payment:
   # 回调时间戳的容差，超出即视为重放
   callback-window-seconds: 300
   default-channel: MOCK
+  # 退款任务：把 payment_refund 里待退款的单推给渠道
+  refund:
+    enabled: true
+    interval-ms: 60000        # 每分钟一轮
+    initial-delay-ms: 20000
+    batch-size: 50
+    max-rounds: 5             # 单轮最多 5×50 条，积压时分多轮消化
+    max-retry: 5              # 超过就不再自动重试，等人工
+    min-age-seconds: 30       # 只处理安静了 30 秒以上的，避免失败后立刻打转
+    query-age-seconds: 60     # 「退款中」的记录至少等 60 秒再去查
 
 sms:
   code-ttl-seconds: 300

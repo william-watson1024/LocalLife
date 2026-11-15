@@ -22,7 +22,7 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
@@ -30,7 +30,10 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 | --- | --- |
 | ~~`CouponTemplateMapper.deductIssuedCount`~~ | ✅ 已改成条件更新，`CouponConcurrencyTest` 覆盖（100 线程抢 10 张） |
 | ~~`OrderService.create`~~ | ✅ 已实现：先扣库存后锁券、金额服务端算、`OrderCreateService` 做幂等 |
-| ~~支付回调 / 超时关单~~ | ✅ 超时用 RocketMQ 定时消息 + 兜底扫描；支付回调走 mock 渠道，退款单只落库不执行 |
+| ~~支付回调 / 超时关单~~ | ✅ 超时用 RocketMQ 定时消息 + 兜底扫描；支付回调走 mock 渠道 |
+| ~~退款只落库不执行~~ | ✅ `RefundJob` 扫待退款单，抢占后调渠道，超时转查询而不是重发起 |
+| 对账 | 拉渠道账单和 `payment_record` 比对，找「渠道有本地无」的单 |
+| 真实渠道 | 微信/支付宝接入，需要商户号 + 公网回调地址 |
 
 ## 端口
 

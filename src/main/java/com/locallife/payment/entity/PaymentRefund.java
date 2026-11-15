@@ -10,6 +10,8 @@ import java.time.LocalDateTime;
  * <p>
  * 一笔支付流水只能生成一条退款单（{@code uk_payment}），
  * 所以渠道重复通知、消费者重复执行都不会退两次。
+ * <p>
+ * 状态流转：0 待退款 →（任务抢占）3 退款中 → 1 已退款 / 2 退款失败（可重试，超过次数等人工）。
  */
 @Data
 @TableName("payment_refund")
@@ -18,6 +20,8 @@ public class PaymentRefund {
     public static final int WAIT = 0;
     public static final int DONE = 1;
     public static final int FAILED = 2;
+    /** 已发起、结果未知：只能查询，不能再次发起 */
+    public static final int PROCESSING = 3;
 
     /** 订单已取消或已超时，钱才到账 */
     public static final String REASON_ORDER_CLOSED = "ORDER_CLOSED";
@@ -32,6 +36,9 @@ public class PaymentRefund {
     private BigDecimal amount;
     private String reason;
     private Integer status;
+    private Integer retryCount;
+    private String lastError;
+    private LocalDateTime refundedAt;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)

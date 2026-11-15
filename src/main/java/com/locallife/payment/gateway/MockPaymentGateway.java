@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
+import com.locallife.payment.entity.PaymentRefund;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -18,11 +19,13 @@ import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 假支付渠道。
  * <p>
- * 它存在的意义不是「省掉对接」，而是让回调处理的全部逻辑（验签、幂等、状态分支）
+ * 它存在的意义不是「省掉对接」，而是让支付与退款的逻辑（验签、幂等、状态分支、失败重试）
  * 在本地就能被真实执行一遍。接微信/支付宝时是新增一个 {@link PaymentGateway} 实现，
  * 这里一行都不用改。
  * <p>
@@ -37,9 +40,26 @@ public class MockPaymentGateway implements PaymentGateway {
     public static final String HEADER_TIMESTAMP = "X-Pay-Timestamp";
     public static final String HEADER_SIGNATURE = "X-Pay-Signature";
 
+    /** 退款的故障档位，只在测试和手工演练里切换 */
+    public enum Mode {
+        /** 正常：退款立刻成功 */
+        OK,
+        /** 渠道一直拒绝 */
+        FAIL,
+        /** 第一次超时（钱其实退出去了），查一次就能查到成功 */
+        TIMEOUT_ONCE
+    }
+
     private final ObjectMapper objectMapper;
     private final String secret;
     private final long windowSeconds;
+
+    private volatile Mode mode = Mode.OK;
+    /** 已经"真实退成功"的退款单，queryRefund 查的就是它 */
+    private final Map<Long, Boolean> refunded = new ConcurrentHashMap<>();
+    /** 按退款单统计「发起退款」被调用了几次，测试用它断言不会重复退 */
+    private final Map<Long, AtomicInteger> callsById = new ConcurrentHashMap<>();
+    private final AtomicInteger refundCalls = new AtomicInteger();
 
     public MockPaymentGateway(ObjectMapper objectMapper,
                               @Value("${payment.mock-secret}") String secret,
@@ -94,6 +114,31 @@ public class MockPaymentGateway implements PaymentGateway {
         }
     }
 
+    @Override
+    public RefundResult refund(PaymentRefund refund) {
+        refundCalls.incrementAndGet();
+        callsById.computeIfAbsent(refund.getId(), k -> new AtomicInteger()).incrementAndGet();
+        if (mode == Mode.FAIL) {
+            return RefundResult.failed("mock 渠道：退款失败");
+        }
+        boolean first = refunded.putIfAbsent(refund.getId(), Boolean.TRUE) == null;
+        if (mode == Mode.TIMEOUT_ONCE && first) {
+            // 钱其实退出去了，但这次响应丢在路上
+            return RefundResult.processing(channelRefundNo(refund), "mock 渠道：响应超时");
+        }
+        return RefundResult.success(channelRefundNo(refund));
+    }
+
+    @Override
+    public RefundResult queryRefund(PaymentRefund refund) {
+        if (mode == Mode.FAIL) {
+            return RefundResult.failed("mock 渠道：退款失败");
+        }
+        return refunded.containsKey(refund.getId())
+                ? RefundResult.success(channelRefundNo(refund))
+                : RefundResult.failed("mock 渠道：查不到这笔退款");
+    }
+
     /**
      * 伪造一条已签名的回调，供收银台和测试使用。
      * <p>
@@ -133,6 +178,29 @@ public class MockPaymentGateway implements PaymentGateway {
         } catch (Exception e) {
             throw new IllegalStateException("计算回调签名失败", e);
         }
+    }
+
+    /** 切故障档位 + 清状态，只给测试和手工演练用 */
+    public void resetRefundState(Mode next) {
+        this.mode = next;
+        this.refunded.clear();
+        this.callsById.clear();
+        this.refundCalls.set(0);
+    }
+
+    /** 渠道一共被调用了几次「发起退款」，用于断言不会重复退 */
+    public int refundCalls() {
+        return refundCalls.get();
+    }
+
+    /** 某一个退款单被发起了几次，测试里用它排除别的数据的干扰 */
+    public int refundCalls(Long refundId) {
+        AtomicInteger counter = callsById.get(refundId);
+        return counter == null ? 0 : counter.get();
+    }
+
+    private String channelRefundNo(PaymentRefund refund) {
+        return "MOCK-RF-" + refund.getId();
     }
 
     private String header(Map<String, String> headers, String name) {

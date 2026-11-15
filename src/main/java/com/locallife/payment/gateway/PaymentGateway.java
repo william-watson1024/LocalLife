@@ -1,6 +1,7 @@
 package com.locallife.payment.gateway;
 
 import com.locallife.order.entity.Order;
+import com.locallife.payment.entity.PaymentRefund;
 
 import java.util.Map;
 
@@ -22,4 +23,13 @@ public interface PaymentGateway {
      * 验签失败要抛异常——这是「渠道可能重试」的信号，和业务上处理不了要区分开。
      */
     CallbackMessage parseAndVerify(String body, Map<String, String> headers);
+
+    /**
+     * 发起退款。同一个退款单号重复提交，渠道应该返回同一笔（幂等），
+     * 所以实现里要用稳定单号（我们约定 {@code RF-{refundId}}）。
+     */
+    RefundResult refund(PaymentRefund refund);
+
+    /** 查询退款结果。发起时拿不到明确结果（超时 / 处理中）时用它兜底。 */
+    RefundResult queryRefund(PaymentRefund refund);
 }
