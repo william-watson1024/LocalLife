@@ -63,8 +63,9 @@ public class PaymentCallbackService {
             return false;
         }
 
-        Order order = orderMapper.selectOne(
-                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, msg.orderNo()));
+        // 加锁读：不能普通 SELECT。RR 隔离级别下普通 SELECT 读快照，
+        // 会和后面 UPDATE 看到的最新状态不一致，退款分支会被漏掉（见 OrderMapper 注释）。
+        Order order = orderMapper.selectByOrderNoForUpdate(msg.orderNo());
         if (order == null) {
             // 再重试一万次也不会变出这张单，回成功 + 报警
             log.error("[支付回调] 订单不存在 orderNo={} channel={} tradeNo={}",
@@ -112,8 +113,9 @@ public class PaymentCallbackService {
     }
 
     private void handleNotPayable(String orderNo, PaymentRecord record) {
-        Order current = orderMapper.selectOne(
-                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+        // 同样必须加锁读：这里是要「根据当前状态决定退款原因」，
+        // 读到旧快照就会走进 else 分支，退款单直接漏建。
+        Order current = orderMapper.selectByOrderNoForUpdate(orderNo);
         if (current == null || current.getStatus() == null) {
             return;
         }
