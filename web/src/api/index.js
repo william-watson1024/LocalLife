@@ -24,8 +24,10 @@ async function request(path, { method = 'GET', body, silent = false } = {}) {
     throw new Error('bad response')
   }
   if (payload.code === 401) {
+    // 401 现在是「会话失效」；登录凭据错误走 1001，不会再落进这里
+    const hadToken = !!auth.token
     auth.logout()
-    if (!silent) ElMessage.warning('登录已过期')
+    if (!silent) ElMessage.warning(hadToken ? '登录已过期' : (payload.message || '请先登录'))
     throw new Error('unauthorized')
   }
   if (payload.code !== 0) {

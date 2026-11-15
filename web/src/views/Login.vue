@@ -212,7 +212,8 @@ onMounted(() => {
         <div class="cap-title">安全验证</div>
         <div class="cap-sub">{{ captchaPurpose === 'login' ? '该账号尝试次数过多，请先验证' : '完成拼图以继续' }}</div>
       </div>
-      <SliderCaptcha ref="sliderRef" @success="onSliderPass" />
+      <!-- v-if：每次打开都重新挂载，避免上次「已验证」的状态和旧 captchaId 残留 -->
+      <SliderCaptcha v-if="captchaVisible" ref="sliderRef" @success="onSliderPass" />
       <div class="cap-foot" @click="captchaVisible = false">取消</div>
     </el-dialog>
   </div>

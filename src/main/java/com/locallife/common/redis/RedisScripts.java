@@ -33,6 +33,12 @@ public class RedisScripts {
         return script("lua/sms_verify.lua", List.class);
     }
 
+    /** 下发短信验证码：写码 + 清空错误计数原子化 */
+    @Bean
+    public RedisScript<Long> smsIssue() {
+        return script("lua/sms_issue.lua", Long.class);
+    }
+
     private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));

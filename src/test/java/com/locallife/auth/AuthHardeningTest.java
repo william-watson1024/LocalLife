@@ -162,15 +162,24 @@ class AuthHardeningTest {
     }
 
     @Test
-    @DisplayName("登录限流：同 IP 超过阈值被拒")
+    @DisplayName("登录限流：同 IP 失败达阈值后被拒")
     void loginIpLimited() {
         String ip = "10.1.1." + (1 + (int) (Math.random() * 200));
+        String phone = "13903" + (100000 + (int) (Math.random() * 899999));
         redis.delete("login:ipfail:" + ip);
         redis.delete("login:ipfail:h:" + ip);
 
-        for (int i = 0; i < 20; i++) {
+        // 检查是只读的：只调用检查不会累计
+        for (int i = 0; i < 25; i++) {
             authRateLimiter.assertLoginIpAllowed(ip);
         }
+        // 失败才计数
+        for (int i = 0; i < 19; i++) {
+            authRateLimiter.onLoginFailure(phone, ip);
+        }
+        authRateLimiter.assertLoginIpAllowed(ip);
+
+        authRateLimiter.onLoginFailure(phone, ip);   // 第 20 次
         assertThrows(BizException.class, () -> authRateLimiter.assertLoginIpAllowed(ip));
     }
 
@@ -199,13 +208,22 @@ class AuthHardeningTest {
     }
 
     @Test
-    @DisplayName("注册限流：同 IP 超过 10 次被拒")
+    @DisplayName("注册限流：同 IP 成功注册 10 次后被拒")
     void registerIpLimited() {
         String ip = "10.3.3." + (1 + (int) (Math.random() * 200));
         redis.delete("reg:ip:" + ip);
-        for (int i = 0; i < 10; i++) {
+
+        // 只检查不计数：失败的注册尝试不占额度
+        for (int i = 0; i < 25; i++) {
             authRateLimiter.assertRegisterIpAllowed(ip);
         }
+
+        for (int i = 0; i < 9; i++) {
+            authRateLimiter.onRegisterSuccess(ip);
+        }
+        authRateLimiter.assertRegisterIpAllowed(ip);
+
+        authRateLimiter.onRegisterSuccess(ip);   // 第 10 次
         assertThrows(BizException.class, () -> authRateLimiter.assertRegisterIpAllowed(ip));
     }
 }

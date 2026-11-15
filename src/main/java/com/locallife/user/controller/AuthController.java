@@ -7,6 +7,7 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.auth.sms.SmsService;
 import com.locallife.common.api.R;
+import com.locallife.common.web.ClientIpResolver;
 import com.locallife.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -31,6 +32,7 @@ public class AuthController {
     private final SmsService smsService;
     private final SliderCaptchaService sliderCaptchaService;
     private final AuthRateLimiter authRateLimiter;
+    private final ClientIpResolver clientIpResolver;
 
     public record LoginReq(@NotBlank String phone, @NotBlank String password, String passToken) {}
 
@@ -38,7 +40,7 @@ public class AuthController {
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
             @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字") String code,
             @NotBlank @Size(min = 6, max = 32) String password,
-            String nickname) {}
+            @Size(max = 32, message = "昵称最多 32 个字符") String nickname) {}
 
     public record SendSmsReq(
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
@@ -60,7 +62,7 @@ public class AuthController {
 
     @GetMapping("/captcha/slider")
     public R<SliderCaptchaService.Slider> slider(HttpServletRequest request) {
-        return R.ok(sliderCaptchaService.generate(clientIp(request)));
+        return R.ok(sliderCaptchaService.generate(clientIpResolver.resolve(request)));
     }
 
     @PostMapping("/captcha/slider/verify")
@@ -85,7 +87,7 @@ public class AuthController {
         }
         track.setTrackList(points);
 
-        String passToken = sliderCaptchaService.verify(clientIp(request), track, req.captchaId());
+        String passToken = sliderCaptchaService.verify(clientIpResolver.resolve(request), track, req.captchaId());
         Map<String, String> data = new LinkedHashMap<>();
         data.put("passToken", passToken);
         return R.ok(data);
@@ -93,7 +95,7 @@ public class AuthController {
 
     @PostMapping("/sms/send")
     public R<Map<String, Object>> sendSms(@RequestBody @Valid SendSmsReq req, HttpServletRequest request) {
-        String mockCode = smsService.send(req.phone(), clientIp(request), req.passToken());
+        String mockCode = smsService.send(req.phone(), clientIpResolver.resolve(request), req.passToken());
         Map<String, Object> data = new LinkedHashMap<>();
         if (mockCode != null) data.put("mockCode", mockCode);
         return R.ok(data);
@@ -102,15 +104,19 @@ public class AuthController {
     @PostMapping("/register")
     public R<UserService.LoginResult> register(@RequestBody @Valid RegisterReq req,
                                                HttpServletRequest request) {
-        authRateLimiter.assertRegisterIpAllowed(clientIp(request));
-        return R.ok(userService.register(req.phone(), req.code(), req.password(), req.nickname()));
+        String ip = clientIpResolver.resolve(request);
+        // 只读检查：额度在注册成功后记，失败的尝试（验证码错、手机号已注册）不占额度
+        authRateLimiter.assertRegisterIpAllowed(ip);
+        UserService.LoginResult result = userService.register(req.phone(), req.code(), req.password(), req.nickname());
+        authRateLimiter.onRegisterSuccess(ip);
+        return R.ok(result);
     }
 
     @PostMapping("/login")
     public R<UserService.LoginResult> login(@RequestBody @Valid LoginReq req,
                                             HttpServletRequest request) {
-        String ip = clientIp(request);
-        // ① IP 维度：只统计失败，成功不计数
+        String ip = clientIpResolver.resolve(request);
+        // ① IP 维度：只读检查，不占额度；失败才在下面计数
         authRateLimiter.assertLoginIpAllowed(ip);
 
         // ② 账号维度：失败达阈值时不直接锁定，而是要求过滑块
@@ -129,13 +135,5 @@ public class AuthController {
             authRateLimiter.onLoginFailure(req.phone(), ip);
             throw e;
         }
-    }
-
-    private String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

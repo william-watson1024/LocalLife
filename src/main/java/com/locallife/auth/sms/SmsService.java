@@ -26,6 +26,7 @@ public class SmsService {
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
     private final RedisScript<List> smsVerify;
+    private final RedisScript<Long> smsIssue;
     private final SmsSender smsSender;
     private final SliderCaptchaService sliderCaptchaService;
 
@@ -59,7 +60,10 @@ public class SmsService {
         limit("sms:budget", secondsToEndOfDay(), dailyBudget, "系统短信额度已用尽，请明日再试");
 
         String code = String.format("%06d", RND.nextInt(1_000_000));
-        redis.opsForValue().set("sms:code:" + phone, code, Duration.ofSeconds(codeTtl));
+        // 写码与清旧失败计数必须原子：只换码不清计数的话，旧码错 4 次会让新码只剩 1 次机会。
+        redis.execute(smsIssue,
+                List.of("sms:code:" + phone, "sms:fail:" + phone),
+                code, String.valueOf(codeTtl));
         smsSender.send(phone, code);
 
         return mockExpose ? code : null;

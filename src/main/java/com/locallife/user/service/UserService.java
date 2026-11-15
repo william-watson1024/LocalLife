@@ -34,7 +34,8 @@ public class UserService {
 
         User u = new User();
         u.setPhone(phone);
-        u.setNickname(StringUtils.hasText(nickname) ? nickname : "用户" + phone.substring(phone.length() - 4));
+        String trimmed = nickname == null ? "" : nickname.trim();
+        u.setNickname(StringUtils.hasText(trimmed) ? trimmed : "用户" + phone.substring(phone.length() - 4));
         u.setPasswordHash(passwordEncoder.encode(password));
         u.setStatus(0);
         userMapper.insert(u);
@@ -44,7 +45,8 @@ public class UserService {
     public LoginResult login(String phone, String password) {
         User u = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, phone));
         if (u == null || !passwordEncoder.matches(password, u.getPasswordHash())) {
-            throw new BizException(ResultCode.UNAUTHORIZED, "手机号或密码错误");
+            // 不能用 401：前端把 401 当作会话过期，会清掉本地 token 并提示「登录已过期」。
+            throw new BizException(ResultCode.LOGIN_FAILED, "手机号或密码错误");
         }
         return toResult(u);
     }

@@ -10,6 +10,9 @@ public enum ResultCode {
     TOO_MANY_REQUESTS(429, "too many requests"),
 
     BIZ_ERROR(1000, "business error"),
+    /** 登录凭据错误：不能复用 401，否则前端会把「密码错」当成「会话过期」并清掉本地 token。 */
+    LOGIN_FAILED(1001, "login failed"),
+
     SYSTEM_ERROR(500, "system error");
 
     private final int code;

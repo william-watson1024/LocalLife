@@ -32,6 +32,11 @@ login:
   account-captcha-threshold: 5
   account-window-seconds: 900
 
+# 只有来自这些网段的请求才会被采信 X-Forwarded-For / X-Real-IP；直连请求一律用 remoteAddr。
+# 默认只信任本机（vite dev proxy、同机 nginx）。上线挂反代时改成反代的出口网段。
+app:
+  trusted-proxies: 127.0.0.0/8,::1
+
 register:
   ip-hour-limit: 10
 
