@@ -4,7 +4,7 @@ USE locallife;
 CREATE TABLE IF NOT EXISTS `user` (
   `id`            BIGINT       NOT NULL AUTO_INCREMENT,
   `phone`         VARCHAR(20)  NOT NULL,
-  `nickname`      VARCHAR(32)  NOT NULL DEFAULT '',
+  `nickname`      VARCHAR(16)  NOT NULL DEFAULT '',
   `password_hash` VARCHAR(100) NOT NULL,
   `status`        TINYINT      NOT NULL DEFAULT 0,
   `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,

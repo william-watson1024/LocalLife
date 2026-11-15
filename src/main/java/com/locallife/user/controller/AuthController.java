@@ -40,7 +40,7 @@ public class AuthController {
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
             @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字") String code,
             @NotBlank @Size(min = 6, max = 32) String password,
-            @Size(max = 32, message = "昵称最多 32 个字符") String nickname) {}
+            @Size(max = 8, message = "昵称最多 8 个字符") String nickname) {}
 
     public record SendSmsReq(
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,

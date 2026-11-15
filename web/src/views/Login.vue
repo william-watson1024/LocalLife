@@ -177,7 +177,8 @@ onMounted(() => {
 
         <el-form label-position="top" @submit.prevent="submit">
           <el-form-item label="手机号">
-            <el-input v-model="form.phone" placeholder="手机号 / 调试账号" maxlength="11" size="large" />
+            <el-input v-model="form.phone" :placeholder="mode === 'login' ? '手机号 / 调试账号' : '11 位手机号'"
+                      maxlength="11" size="large" />
           </el-form-item>
 
           <el-form-item v-if="mode === 'register'" label="短信验证码">
@@ -196,7 +197,7 @@ onMounted(() => {
           </el-form-item>
 
           <el-form-item v-if="mode === 'register'" label="昵称（选填）">
-            <el-input v-model="form.nickname" placeholder="怎么称呼你" maxlength="16" size="large" />
+            <el-input v-model="form.nickname" placeholder="最多 8 个字" maxlength="8" size="large" />
           </el-form-item>
         </el-form>
 
