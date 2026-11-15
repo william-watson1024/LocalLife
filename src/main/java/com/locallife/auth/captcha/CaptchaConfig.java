@@ -60,8 +60,10 @@ public class CaptchaConfig {
     }
 
     private void registerBuiltinResources(ResourceStore store) {
-        // 背景图
-        store.addResource(TYPE, new Resource(CP, "META-INF/cut-image/resource/1.jpg"));
+        // 背景图：jar 只自带 1 张，每张验证码都长一样，所以自己生成了 8 张抽象底图
+        for (int i = 1; i <= 8; i++) {
+            store.addResource(TYPE, new Resource(CP, "captcha/bg-" + i + ".png"));
+        }
 
         // 滑块模板：key 必须用库里的常量（active.png / fixed.png），不能自己起名
         store.addTemplate(TYPE, template("slider_1"));

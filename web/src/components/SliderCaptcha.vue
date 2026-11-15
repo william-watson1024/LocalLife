@@ -42,9 +42,10 @@ const pieceStyle = computed(() => {
   return {
     width: w + "px",
     height: h + "px",
-    backgroundImage: 'url("' + bgUrl + '")',
-    backgroundSize: displayWidth.value + "px " + h + "px",
-    backgroundPosition: -offset.value + "px 0px",
+    // 白色薄纱 + 底图：拼图块和背景同源，不加这层就完全隐形
+    backgroundImage: 'linear-gradient(rgba(255,255,255,.18), rgba(255,255,255,.18)), url("' + bgUrl + '")',
+    backgroundSize: '100% 100%, ' + displayWidth.value + "px " + h + "px",
+    backgroundPosition: '0 0, ' + (-offset.value) + "px 0px",
     WebkitMaskImage: 'url("' + maskUrl + '")',
     maskImage: 'url("' + maskUrl + '")',
     WebkitMaskSize: w + "px " + h + "px",
@@ -187,8 +188,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 .sc-piece {
   position: absolute; top: 0; left: 0;
   will-change: transform;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .75)) brightness(1.08);
-  outline: none;
+  filter:
+    drop-shadow(0 0 1.5px rgba(255, 246, 214, .95))
+    drop-shadow(0 0 4px rgba(217, 182, 78, .85))
+    drop-shadow(0 4px 10px rgba(0, 0, 0, .8))
+    brightness(1.12) contrast(1.05);
 }
 .sc-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
