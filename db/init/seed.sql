@@ -23,6 +23,7 @@ INSERT INTO coupon_template (id,merchant_id,title,threshold_amount,discount_amou
 (3,3,'咖啡时光 · 满 30 减 10',30.00,10.00,2000,0,1,7,1);
 -- 调试账号：账号 admin / 密码 admin
 -- 注意：phone 列存的是 'admin'，不满足手机号正则，只能走登录，不能走注册
-INSERT INTO `user` (phone, nickname, password_hash, status)
-VALUES ('admin', '调试账号', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0)
-ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash);
+-- is_admin = 1：只有管理员能查退款/对账这类运维数据
+INSERT INTO `user` (phone, nickname, password_hash, status, is_admin)
+VALUES ('admin', '调试账号', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0, 1)
+ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), is_admin = 1;

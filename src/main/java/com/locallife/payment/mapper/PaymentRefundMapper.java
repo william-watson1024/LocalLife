@@ -50,4 +50,9 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
             "AND (next_check_at IS NULL OR next_check_at <= #{now}) " +
             "ORDER BY next_check_at, id LIMIT #{limit}")
     List<PaymentRefund> findToQuery(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    /** 运维查询：按状态倒序列出，最近变动的在前 */
+    @Select("SELECT * FROM payment_refund WHERE status = #{status} " +
+            "ORDER BY updated_at DESC LIMIT #{limit}")
+    List<PaymentRefund> findByStatus(@Param("status") int status, @Param("limit") int limit);
 }

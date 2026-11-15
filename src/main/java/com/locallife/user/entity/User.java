@@ -13,6 +13,8 @@ public class User {
     private String nickname;
     private String passwordHash;
     private Integer status;
+    /** 0 普通用户，1 管理员（只有管理员能查对账/退款这类运维数据） */
+    private Integer isAdmin;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)

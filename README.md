@@ -51,6 +51,7 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 | --- | --- |
 | 账号 | dmin |
 | 密码 | dmin |
+| 角色 | 管理员（`is_admin = 1`，退款/对账这类运维接口只对管理员开放） |
 | 来源 | db/init/seed.sql 内置 |
 
 phone 列存的是字符串 dmin，不满足手机号正则，**只能登录、不能注册**，也不会收到短信。

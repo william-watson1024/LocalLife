@@ -68,6 +68,17 @@ public class PaymentService {
         return new PaymentState(order.getOrderNo(), order.getStatus(), order.getPaidAt(), pendingRefunds > 0);
     }
 
+    /**
+     * 运维查询：按状态列退款单。
+     * <p>
+     * 默认查 {@code 4 需人工}——这是唯一一个没人自动跟进的状态，不主动看就会一直躺着。
+     */
+    public List<PaymentRefund> findRefunds(Integer status, Integer limit) {
+        int target = status == null ? PaymentRefund.MANUAL : status;
+        int size = limit == null ? 100 : Math.max(1, Math.min(limit, 200));
+        return refundMapper.findByStatus(target, size);
+    }
+
     private Order requireOwnOrder(Long userId, String orderNo) {
         Order order = orderMapper.selectOne(
                 new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
