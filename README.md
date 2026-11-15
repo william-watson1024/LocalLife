@@ -22,15 +22,15 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、**下单**、Vue 单页。
 
-## 留给你的三块（TODO 在代码里标了）
+## 剩下的（TODO 在代码里标了）
 
 | 位置 | 任务 |
 | --- | --- |
-| `CouponTemplateMapper.deductIssuedCount` | 现在是**故意写错**的版本，并发下会超发。改 SQL，跑 `CouponConcurrencyTest` |
-| `OrderService.create` | 未实现。锁顺序、金额计算、事务边界 |
-| 支付回调 / 超时关单 | 未实现 |
+| ~~`CouponTemplateMapper.deductIssuedCount`~~ | ✅ 已改成条件更新，`CouponConcurrencyTest` 覆盖（100 线程抢 10 张） |
+| ~~`OrderService.create`~~ | ✅ 已实现：先扣库存后锁券、金额服务端算、`OrderCreateService` 做幂等 |
+| 支付回调 / 超时关单 | 未实现。超时 15 分钟已写进 `order.pay-timeout-minutes` |
 
 ## 端口
 

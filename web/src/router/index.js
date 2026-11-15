@@ -7,6 +7,7 @@ const routes = [
   { path: '/merchants', component: () => import('../views/Merchants.vue'), meta: { title: '商家' } },
   { path: '/merchants/:id', component: () => import('../views/MerchantDetail.vue'), meta: { title: '商家详情' } },
   { path: '/products', component: () => import('../views/Products.vue'), meta: { title: '套餐' } },
+  { path: '/checkout/:productId', component: () => import('../views/Checkout.vue'), meta: { title: '确认订单' } },
   { path: '/coupons', component: () => import('../views/Coupons.vue'), meta: { title: '优惠券' } },
   { path: '/orders', component: () => import('../views/Orders.vue'), meta: { title: '我的订单' } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }

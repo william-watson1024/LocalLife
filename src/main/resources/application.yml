@@ -40,6 +40,33 @@ app:
 register:
   ip-hour-limit: 10
 
+order:
+  # 待支付窗口：下单时写进 pay_deadline，超时消息的投递时刻也按它算。
+  # 手工验收时用 --order.pay-timeout-seconds=10 起服务，十几秒就能看到关单。
+  pay-timeout-seconds: 900
+  max-quantity: 9
+  # 幂等键存活时间：同一次提交在窗口内只会出一张单
+  idempotent-ttl-minutes: 30
+  # 超时关单消息
+  timeout-topic: order-timeout
+  timeout-tag: close
+  # 兜底扫描：消息发不出去或消费失败时，最后一道网
+  close-scan:
+    enabled: true
+    interval-ms: 300000
+    initial-delay-ms: 30000
+    grace-seconds: 300
+    batch-size: 200
+    max-rounds: 10
+
+rocketmq:
+  name-server: 127.0.0.1:9876
+  producer:
+    group: ll-order-producer
+    send-message-timeout: 3000
+  # false 时只关消息不关库（写单测或没有 broker 的机器上用）
+  publish-enabled: true
+
 sms:
   code-ttl-seconds: 300
   cooldown-seconds: 60

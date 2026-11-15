@@ -10,6 +10,10 @@ const merchant = ref(null)
 const products = ref([])
 const loading = ref(true)
 
+function buy(p) {
+  router.push('/checkout/' + p.id)
+}
+
 onMounted(async () => {
   try {
     const id = route.params.id
@@ -77,6 +81,10 @@ onMounted(async () => {
                 </div>
                 <span class="dim">已售 {{ p.soldCount }}</span>
               </div>
+              <button class="btn-gold" style="width:100%;margin-top:16px;padding:9px 0;font-size:12px"
+                      :disabled="p.stock <= 0" @click="buy(p)">
+                {{ p.stock > 0 ? '立即购买' : '已售罄' }}
+              </button>
             </article>
           </div>
         </PageState>

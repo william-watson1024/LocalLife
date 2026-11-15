@@ -27,6 +27,10 @@ async function load() {
   }
 }
 
+function buy(p) {
+  router.push('/checkout/' + p.id)
+}
+
 onMounted(load)
 </script>
 
@@ -68,6 +72,10 @@ onMounted(load)
             </div>
             <span class="dim">已售 {{ p.soldCount }}</span>
           </div>
+          <button class="btn-gold" style="width:100%;margin-top:16px;padding:9px 0;font-size:12px"
+                  :disabled="p.stock <= 0" @click.stop="buy(p)">
+            {{ p.stock > 0 ? '立即购买' : '已售罄' }}
+          </button>
         </article>
       </div>
     </PageState>
