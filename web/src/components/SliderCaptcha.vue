@@ -11,7 +11,7 @@ const verifying = ref(false)
 const passed = ref(false)
 const passedToken = ref('')
 
-const offset = ref(0)        // 当前拖动距离（像素，按显示尺寸）
+const offset = ref(0)
 const dragging = ref(false)
 
 const wrap = ref(null)
@@ -23,37 +23,11 @@ let dragStartAt = 0
 
 const scale = computed(() => (data.value ? displayWidth.value / data.value.bgWidth : 1))
 const tplDisplayWidth = computed(() => (data.value ? data.value.tplWidth * scale.value : 0))
-const maxOffset = computed(() =>
-  data.value ? data.value.bgWidth * scale.value - tplDisplayWidth.value : 0
-)
-const offsetImagePx = computed(() =>
-  data.value ? offset.value / scale.value : 0
-)
 const bgDisplayHeight = computed(() => (data.value ? data.value.bgHeight * scale.value : 0))
-
-// 拼图块用「底图 + 形状遮罩」合成，才是真实的挖图效果；
-// 直接贴模板图只会得到一个白色轮廓。
-const pieceStyle = computed(() => {
-  if (!data.value) return {}
-  const bgUrl = data.value.backgroundImage
-  const maskUrl = data.value.templateImage
-  const w = tplDisplayWidth.value
-  const h = bgDisplayHeight.value
-  return {
-    width: w + "px",
-    height: h + "px",
-    backgroundImage: 'url("' + bgUrl + '")',
-    backgroundSize: displayWidth.value + "px " + h + "px",
-    backgroundPosition: -offset.value + "px 0px",
-    WebkitMaskImage: 'url("' + maskUrl + '")',
-    maskImage: 'url("' + maskUrl + '")',
-    WebkitMaskSize: w + "px " + h + "px",
-    maskSize: w + "px " + h + "px",
-    WebkitMaskRepeat: "no-repeat",
-    maskRepeat: "no-repeat",
-    transform: "translateX(" + offset.value + "px)"
-  }
-})
+const maxOffset = computed(() =>
+  data.value ? (data.value.bgWidth - data.value.tplWidth) * scale.value : 0
+)
+const offsetImagePx = computed(() => (data.value ? offset.value / scale.value : 0))
 
 async function load() {
   loading.value = true
@@ -90,7 +64,6 @@ function onPointerMove(e) {
   if (!dragging.value) return
   const next = startOffset + (e.clientX - startX)
   offset.value = Math.max(0, Math.min(maxOffset.value, next))
-  // 轨迹要按「底图像素」记录，库里算的是 (末点x − 首点x) / 底图宽
   trackPoints.push({
     x: Math.round(offset.value / scale.value),
     y: 0,
@@ -107,7 +80,6 @@ async function onPointerUp() {
   error.value = ''
   try {
     trackPoints.push({ x: Math.round(offsetImagePx.value), y: 0, t: Date.now() - dragStartAt })
-
     const res = await api.verifySlider({
       captchaId: data.value.captchaId,
       trackList: trackPoints,
@@ -139,11 +111,16 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 
 <template>
   <div class="slider-captcha">
-    <div ref="wrap" class="sc-stage" :style="{ aspectRatio: data ? data.bgWidth + '/' + data.bgHeight : '5/3' }">
+    <div ref="wrap" class="sc-stage"
+         :style="{ aspectRatio: data ? data.bgWidth + '/' + data.bgHeight : '5/3' }">
       <template v-if="data">
         <img class="sc-bg" :src="data.backgroundImage" alt="" draggable="false" />
-        <div class="sc-shade" :class="{ gone: passed }"></div>
-        <div class="sc-piece" :class="{ landed: passed }" :style="pieceStyle"></div>
+        <img class="sc-piece" :class="{ landed: passed }" :src="data.templateImage" alt="" draggable="false"
+             :style="{
+               width: tplDisplayWidth + 'px',
+               height: bgDisplayHeight + 'px',
+               transform: 'translateX(' + offset + 'px)'
+             }" />
       </template>
       <div v-else class="sc-placeholder">加载中…</div>
 
@@ -184,27 +161,24 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   border: 1px solid rgba(196, 158, 58, .25);
   user-select: none;
 }
-.sc-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 0; }
-/* 背景压暗一层：拼图块保持原图，自然就“亮”出来了；拼上之后遮罩淡出，画面无缝 */
-.sc-shade {
-  position: absolute; inset: 0; z-index: 1;
-  background: rgba(0, 0, 0, .34);
-  transition: opacity .35s ease;
-  pointer-events: none;
+.sc-bg {
+  position: absolute; inset: 0; z-index: 0;
+  width: 100%; height: 100%; object-fit: cover; display: block;
 }
-.sc-shade.gone { opacity: 0; }
+/* 模板图里就是缺口那块的真实像素：直接平移，拖到位自然严丝合缝。
+   只加一圈金色描边 + 轻微提亮，不改内容。 */
 .sc-piece {
   position: absolute; top: 0; left: 0; z-index: 2;
   will-change: transform;
-  /* 内容保持原图，只靠外发光和提亮做高亮；拼上之后把高亮去掉，画面才无缝 */
   filter:
-    drop-shadow(0 0 2px rgba(255, 250, 225, 1))
-    drop-shadow(0 0 2px rgba(255, 250, 225, 1))
-    drop-shadow(0 0 2px rgba(255, 236, 170, 1))
-    drop-shadow(0 0 4px rgba(224, 190, 90, .95))
-    drop-shadow(0 6px 14px rgba(0, 0, 0, .9))
-    brightness(1.16) saturate(1.08);
-  transition: filter .25s ease;
+    drop-shadow(0 0 1.5px rgba(255, 250, 225, 1))
+    drop-shadow(0 0 3px rgba(224, 190, 90, .9))
+    drop-shadow(0 4px 10px rgba(0, 0, 0, .8))
+    brightness(1.05);
+  transition: filter .3s ease;
+}
+.sc-piece.landed {
+  filter: none;
 }
 .sc-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -232,9 +206,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   background: linear-gradient(135deg, #d9b64e, #f0d98b 50%, #b8922a);
   color: #241c05; font-weight: 700; font-size: 16px;
   box-shadow: 0 4px 14px rgba(201, 162, 39, .35);
-}
-.sc-piece.landed {
-  filter: none;
 }
 .sc-bar.done .sc-thumb { background: linear-gradient(135deg, #7fae6a, #a8cf93); cursor: default; }
 .sc-tip {
