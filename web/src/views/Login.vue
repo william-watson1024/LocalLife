@@ -118,12 +118,15 @@ async function submitRegister() {
 }
 
 async function submit() {
-  if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
-  if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
   if (mode.value === 'register') {
+    if (!/^1[3-9]\d{9}$/.test(form.value.phone)) return ElMessage.warning('请输入正确的手机号')
+    if (!form.value.password || form.value.password.length < 6) return ElMessage.warning('密码至少 6 位')
     if (!/^\d{6}$/.test(smsCode.value)) return ElMessage.warning('请输入 6 位短信验证码')
     return submitRegister()
   }
+  // 登录不做手机号正则与长度限制：调试账号 admin 需要走这里
+  if (!form.value.phone.trim()) return ElMessage.warning('请输入账号')
+  if (!form.value.password) return ElMessage.warning('请输入密码')
   return submitLogin()
 }
 
@@ -174,7 +177,7 @@ onMounted(() => {
 
         <el-form label-position="top" @submit.prevent="submit">
           <el-form-item label="手机号">
-            <el-input v-model="form.phone" placeholder="11 位手机号" maxlength="11" size="large" />
+            <el-input v-model="form.phone" placeholder="手机号 / 调试账号" maxlength="11" size="large" />
           </el-form-item>
 
           <el-form-item v-if="mode === 'register'" label="短信验证码">

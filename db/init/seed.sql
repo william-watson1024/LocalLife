@@ -21,3 +21,8 @@ INSERT INTO coupon_template (id,merchant_id,title,threshold_amount,discount_amou
 (1,NULL,'新人礼 · 满 100 减 20',100.00,20.00,10000,0,1,7,1),
 (2,1,'火锅专享 · 满 200 减 50',200.00,50.00,1000,0,1,7,1),
 (3,3,'咖啡时光 · 满 30 减 10',30.00,10.00,2000,0,1,7,1);
+-- 调试账号：账号 admin / 密码 admin
+-- 注意：phone 列存的是 'admin'，不满足手机号正则，只能走登录，不能走注册
+INSERT INTO `user` (phone, nickname, password_hash, status)
+VALUES ('admin', '调试账号', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0)
+ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash);

@@ -42,3 +42,14 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 | Redis | 6379 |
 | RocketMQ NameServer | 9876 |
 | RocketMQ 控制台 | 8180 |
+## 调试账号
+
+| 项 | 值 |
+| --- | --- |
+| 账号 | dmin |
+| 密码 | dmin |
+| 来源 | db/init/seed.sql 内置 |
+
+phone 列存的是字符串 dmin，不满足手机号正则，**只能登录、不能注册**，也不会收到短信。
+
+> 上线前请从 seed.sql 删除，或直接把这条记录从库里删掉。
