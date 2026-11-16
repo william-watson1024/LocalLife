@@ -121,7 +121,9 @@ sms:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 券码是消费凭据，StdOutImpl 会把 SQL 参数和结果行原样打进日志。
+    # 自定义实现保留 SQL 日志，但把 voucher_code 的 8 位值替换成掩码。
+    log-impl: com.locallife.common.mybatis.VoucherMaskingStdOutImpl
   global-config:
     banner: false
     db-config:
