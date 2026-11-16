@@ -19,6 +19,11 @@ CREATE TABLE IF NOT EXISTS `merchant` (
   `name`             VARCHAR(64)   NOT NULL,
   `category`         VARCHAR(32)   NOT NULL,
   `address`          VARCHAR(255)  NOT NULL,
+  `phone`            VARCHAR(20)   NOT NULL DEFAULT '',
+  `business_hours`   VARCHAR(32)   NOT NULL DEFAULT '',
+  `latitude`         DECIMAL(10,6) NULL,
+  `longitude`        DECIMAL(10,6) NULL,
+  `tags`             VARCHAR(128)  NOT NULL DEFAULT '',
   `avg_price`        DECIMAL(10,2) NOT NULL DEFAULT 0,
   `rating`           DECIMAL(2,1)  NOT NULL DEFAULT 5.0,
   `has_private_room` TINYINT       NOT NULL DEFAULT 0,
@@ -30,6 +35,20 @@ CREATE TABLE IF NOT EXISTS `merchant` (
   PRIMARY KEY (`id`),
   KEY `idx_category_status` (`category`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家';
+
+CREATE TABLE IF NOT EXISTS `merchant_staff` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `merchant_id`   BIGINT       NOT NULL,
+  `phone`         VARCHAR(20)  NOT NULL,
+  `name`          VARCHAR(32)  NOT NULL DEFAULT '',
+  `password_hash` VARCHAR(100) NOT NULL,
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0正常 1禁用',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_phone` (`phone`),
+  KEY `idx_merchant` (`merchant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商户员工';
 
 CREATE TABLE IF NOT EXISTS `product` (
   `id`             BIGINT        NOT NULL AUTO_INCREMENT,
@@ -93,17 +112,33 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `discount_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `pay_amount`      DECIMAL(10,2) NOT NULL,
   `user_coupon_id`  BIGINT        NULL,
+  `voucher_code`    VARCHAR(12)   NULL COMMENT '8 位核销券码，支付成功后生成',
   `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常',
   `pay_deadline`    DATETIME      NOT NULL,
   `paid_at`         DATETIME      NULL,
+  `verified_at`     DATETIME      NULL COMMENT '核销时间',
   `closed_at`       DATETIME      NULL,
   `created_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_order_no` (`order_no`),
+  UNIQUE KEY `uk_voucher_code` (`voucher_code`),
   KEY `idx_user_created` (`user_id`, `created_at`),
   KEY `idx_status_deadline` (`status`, `pay_deadline`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单';
+
+-- 核销记录：一单一条。uk_order 是核销幂等的关键，重复请求只会撞唯一键。
+CREATE TABLE IF NOT EXISTS `order_verification` (
+  `id`          BIGINT      NOT NULL AUTO_INCREMENT,
+  `order_no`    VARCHAR(32) NOT NULL,
+  `merchant_id` BIGINT      NOT NULL,
+  `staff_id`    BIGINT      NOT NULL,
+  `verified_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at`  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order` (`order_no`),
+  KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销记录';
 
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,

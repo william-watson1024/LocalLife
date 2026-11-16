@@ -26,9 +26,11 @@ public class Order {
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
     private Long userCouponId;
+    private String voucherCode;
     private Integer status;
     private LocalDateTime payDeadline;
     private LocalDateTime paidAt;
+    private LocalDateTime verifiedAt;
     private LocalDateTime closedAt;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;

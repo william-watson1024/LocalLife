@@ -13,6 +13,11 @@ public class Merchant {
     private String name;
     private String category;
     private String address;
+    private String phone;
+    private String businessHours;
+    private BigDecimal latitude;
+    private BigDecimal longitude;
+    private String tags;
     private BigDecimal avgPrice;
     private BigDecimal rating;
     private Integer hasPrivateRoom;
