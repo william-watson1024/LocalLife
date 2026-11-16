@@ -196,11 +196,18 @@ public class OrderService {
         return true;
     }
 
+    /**
+     * 释放券，顺手判过期。
+     * <p>
+     * 券在下单时是「没过期」才锁得上的，但订单可能挂着好几分钟，这期间它可能到期。
+     * 直接置回 0 会让「我的券」里出现一张「未使用但已过期」的券，要等过期任务下一轮才修；
+     * 放进同一条 UPDATE 里用 CASE 分流，关单这一刻状态就是对的。
+     */
     private void releaseCoupon(String orderNo) {
         userCouponMapper.update(null, new LambdaUpdateWrapper<UserCoupon>()
                 .eq(UserCoupon::getOrderNo, orderNo)
-                .eq(UserCoupon::getStatus, 1)
-                .set(UserCoupon::getStatus, 0)
-                .set(UserCoupon::getOrderNo, null));
+                .eq(UserCoupon::getStatus, UserCoupon.LOCKED)
+                .set(UserCoupon::getOrderNo, null)
+                .setSql("status = CASE WHEN expire_at <= NOW() THEN 3 ELSE 0 END"));
     }
 }

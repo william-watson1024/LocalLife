@@ -59,6 +59,16 @@ order:
     batch-size: 200
     max-rounds: 10
 
+coupon:
+  # 过期任务：把「未使用且已过期」的券置为已过期（0 → 3）。
+  # 被订单锁住的券不归它管，关单时由 OrderService.releaseCoupon 判过期后落到 3。
+  expire:
+    enabled: true
+    interval-ms: 60000
+    initial-delay-ms: 30000
+    batch-size: 200
+    max-rounds: 20
+
 rocketmq:
   name-server: 127.0.0.1:9876
   producer:

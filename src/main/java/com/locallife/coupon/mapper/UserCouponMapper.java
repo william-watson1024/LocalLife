@@ -19,4 +19,29 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
     @Update("UPDATE user_coupon SET status = 1, order_no = #{orderNo} " +
             "WHERE id = #{id} AND user_id = #{userId} AND status = 0 AND expire_at > NOW()")
     int lock(@Param("id") Long id, @Param("userId") Long userId, @Param("orderNo") String orderNo);
+
+    /**
+     * 用券：订单支付成功时把锁定的券转成已使用。
+     * <p>
+     * 只认 {@code status = 1}。重复回调第二次进来时券已经是 2，这里返回 0 是正常结果，
+     * 不需要也不应该拦错。{@code order_no} 故意不清空——留着才能回答「这张券用在哪张单上」。
+     *
+     * @return 1 本次真正把券用掉；0 券不处于锁定态（或订单本来就没用券）
+     */
+    @Update("UPDATE user_coupon SET status = 2, used_at = NOW() " +
+            "WHERE order_no = #{orderNo} AND status = 1")
+    int markUsed(@Param("orderNo") String orderNo);
+
+    /**
+     * 过期清扫：把「还没用且已经过期」的券推进到已过期。
+     * <p>
+     * 只碰 {@code status = 0}。被订单锁住的券（1）不归它管——那张券要么随支付变成 2，
+     * 要么在关单时由 {@code OrderService.releaseCoupon} 判过期后落到 3。
+     * WHERE 里带状态位，多实例并发跑也只会把同一行匹配一次。
+     *
+     * @return 本批实际推进的条数，小于 limit 说明积压清完了
+     */
+    @Update("UPDATE user_coupon SET status = 3 " +
+            "WHERE status = 0 AND expire_at <= NOW() LIMIT #{limit}")
+    int expireExpired(@Param("limit") int limit);
 }

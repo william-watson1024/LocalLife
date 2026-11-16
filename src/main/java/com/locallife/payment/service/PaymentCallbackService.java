@@ -2,6 +2,7 @@ package com.locallife.payment.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRecord;
@@ -39,6 +40,7 @@ public class PaymentCallbackService {
     private final OrderMapper orderMapper;
     private final PaymentRecordMapper recordMapper;
     private final PaymentRefundMapper refundMapper;
+    private final UserCouponMapper userCouponMapper;
 
     /**
      * @return true 表示可以让渠道停止重试；false 表示让它稍后再发（验签失败、系统异常）
@@ -108,6 +110,12 @@ public class PaymentCallbackService {
         if (rows == 0) {
             // 钱到了，订单却已经不能收货了（用户取消 / 超时关单 / 已经付过）
             handleNotPayable(order.getOrderNo(), record);
+        } else if (userCouponMapper.markUsed(order.getOrderNo()) == 0 && order.getUserCouponId() != null) {
+            // 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。
+            // 和改订单同一个事务，不会留下「订单已支付、券还锁着」的半截状态。
+            // 返回 0 又确实带了券，说明券不在锁定态（被别的东西改过），值得留一条痕迹。
+            log.warn("[支付回调] 订单已支付但券没能转成已使用 orderNo={} couponId={}",
+                    order.getOrderNo(), order.getUserCouponId());
         }
         return true;
     }

@@ -8,6 +8,15 @@ import java.time.LocalDateTime;
 @Data
 @TableName("user_coupon")
 public class UserCoupon {
+    /** 领到手，还没被任何订单占用 */
+    public static final int UNUSED = 0;
+    /** 下单时锁住了，订单还没付钱 */
+    public static final int LOCKED = 1;
+    /** 订单支付成功，券已经抵扣掉 */
+    public static final int USED = 2;
+    /** 到期没用掉 */
+    public static final int EXPIRED = 3;
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
