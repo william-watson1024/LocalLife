@@ -12,6 +12,7 @@ target/
 # 前端
 node_modules/
 dist/
+web/.vite/
 
 # 日志
 logs/
