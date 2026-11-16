@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import VoucherCard from '../components/VoucherCard.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -11,6 +12,7 @@ const router = useRouter()
 const loading = ref(true)
 const paying = ref(false)
 const order = ref(null)
+const voucher = ref(null)
 const now = ref(Date.now())
 let timer = null
 
@@ -42,15 +44,36 @@ const closedText = computed(() =>
   order.value?.status === 30 ? '已取消' : order.value?.status === 40 ? '已超时' : '订单异常'
 )
 
+async function loadVoucher() {
+  if (order.value?.status !== 20) {
+    voucher.value = null
+    return
+  }
+  try {
+    voucher.value = await api.voucher(order.value.orderNo)
+  } catch {
+    voucher.value = null
+  }
+}
+
 async function load() {
   loading.value = true
   try {
     order.value = await api.order(route.params.orderNo)
+    await loadVoucher()
   } catch (e) {
     order.value = null
+    voucher.value = null
   } finally {
     loading.value = false
   }
+}
+
+async function refreshPaid() {
+  try {
+    order.value = await api.order(order.value.orderNo)
+    await loadVoucher()
+  } catch { /* 已提示 */ }
 }
 
 async function pay() {
@@ -59,8 +82,8 @@ async function pay() {
   try {
     const res = await api.mockConfirm(order.value.orderNo)
     if (res && res.paid) {
+      await refreshPaid()
       ElMessage.success('支付成功')
-      router.replace('/orders')
     } else {
       ElMessage.error('支付未完成，请重试')
     }
@@ -139,7 +162,11 @@ onBeforeUnmount(() => clearInterval(timer))
         <template v-else-if="order.status === 20">
           <div class="pay-badge ok-badge">✓ 支付成功</div>
           <p class="pay-note">{{ String(order.paidAt).replace('T', ' ').slice(0, 19) }} 完成支付</p>
-          <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">查看订单</button>
+
+          <VoucherCard v-if="voucher" :voucher="voucher" />
+          <p v-else class="pay-voucher-pending">券码生成中，请刷新重试</p>
+
+          <button class="btn-ghost pay-orders" @click="router.replace('/orders')">查看订单</button>
         </template>
 
         <!-- 已取消 / 异常 -->
@@ -253,6 +280,18 @@ onBeforeUnmount(() => clearInterval(timer))
   line-height: 1.9;
   color: var(--text-3);
 }
+
+.pay-voucher-pending {
+  margin: 22px 0 0;
+  padding: 18px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  font-size: 12.5px;
+  letter-spacing: .06em;
+}
+
+.pay-orders { margin-top: 24px; }
 
 .pay-badge {
   display: inline-flex;

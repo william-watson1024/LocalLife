@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import VoucherCard from '../components/VoucherCard.vue'
 
 const router = useRouter()
 const list = ref([])
@@ -11,6 +12,8 @@ const loading = ref(true)
 const status = ref('')
 const detail = ref(null)
 const drawer = ref(false)
+const voucher = ref(null)
+const voucherLoading = ref(false)
 
 const statusMap = {
   10: { text: '待支付', cls: 'status-10' },
@@ -45,6 +48,17 @@ function pick(value) {
 async function openDetail(o) {
   detail.value = await api.order(o.orderNo)
   drawer.value = true
+  voucher.value = null
+  if (detail.value.status === 20) {
+    voucherLoading.value = true
+    try {
+      voucher.value = await api.voucher(detail.value.orderNo)
+    } catch {
+      voucher.value = null
+    } finally {
+      voucherLoading.value = false
+    }
+  }
 }
 
 async function goPay(o) {
@@ -66,6 +80,7 @@ async function cancel(o) {
   try {
     await api.cancelOrder(o.orderNo)
     ElMessage.success('已取消')
+    voucher.value = null
     await load()
     if (drawer.value) detail.value = await api.order(o.orderNo)
   } catch { /* 已提示 */ }
@@ -127,7 +142,7 @@ onMounted(load)
       </div>
     </PageState>
 
-    <el-drawer v-model="drawer" title="订单详情" size="440px">
+    <el-drawer v-model="drawer" title="订单详情" size="min(440px, 92vw)">
       <el-descriptions v-if="detail" :column="1" border>
         <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
         <el-descriptions-item label="套餐">{{ detail.productTitle }}</el-descriptions-item>
@@ -144,6 +159,9 @@ onMounted(load)
         <el-descriptions-item label="支付截止">{{ fmt(detail.payDeadline) }}</el-descriptions-item>
       </el-descriptions>
 
+      <VoucherCard v-if="voucher" :voucher="voucher" />
+      <p v-else-if="voucherLoading" class="drawer-voucher-loading">券码加载中…</p>
+
       <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
         <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
         <button class="btn-ghost" style="flex:1" @click="cancel(detail)">取消订单</button>
@@ -151,3 +169,16 @@ onMounted(load)
     </el-drawer>
   </div>
 </template>
+
+<style scoped>
+.drawer-voucher-loading {
+  margin: 22px 0 0;
+  padding: 18px;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-md);
+  color: var(--text-3);
+  font-size: 12.5px;
+  letter-spacing: .06em;
+  text-align: center;
+}
+</style>
