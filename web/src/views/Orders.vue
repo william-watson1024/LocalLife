@@ -22,13 +22,15 @@ const statusMap = {
   20: { text: '已支付', cls: 'status-20' },
   30: { text: '已取消', cls: 'status-30' },
   40: { text: '已超时', cls: 'status-40' },
-  50: { text: '异常', cls: 'status-50' }
+  50: { text: '异常', cls: 'status-50' },
+  60: { text: '已核销', cls: 'status-60' }
 }
 
 const TABS = [
   { value: '', label: '全部' },
   { value: '10', label: '待支付' },
   { value: '20', label: '已支付' },
+  { value: '60', label: '已核销' },
   { value: '30', label: '已取消' },
   { value: '40', label: '已超时' }
 ]
@@ -65,7 +67,8 @@ async function openDetail(o) {
 
   detail.value = d
   drawer.value = true
-  if (d.status !== 20) return
+  // 已支付看待用券，已核销看用过的券（核销时间由后端带回来）
+  if (d.status !== 20 && d.status !== 60) return
 
   voucherLoading.value = true
   try {

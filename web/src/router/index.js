@@ -12,6 +12,8 @@ const routes = [
   { path: '/orders', component: () => import('../views/Orders.vue'), meta: { title: '我的订单' } },
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
+  // 商户端独立登录：public 只表示不要求 C 端 token，页面自己判断商户登录态
+  { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, title: '商户核销' } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 

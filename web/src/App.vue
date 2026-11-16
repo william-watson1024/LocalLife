@@ -5,7 +5,8 @@ import { auth } from './store/auth'
 
 const route = useRoute()
 const router = useRouter()
-const showNav = computed(() => route.path !== '/login')
+// 商户核销台是独立身份，不显示 C 端导航
+const showNav = computed(() => route.path !== '/login' && !route.path.startsWith('/merchant'))
 
 const links = [
   { path: '/merchants', label: '商家' },

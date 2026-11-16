@@ -1,12 +1,18 @@
 import { ElMessage } from 'element-plus'
 import { auth } from '../store/auth'
+import { merchantAuth } from '../store/merchantAuth'
 
 const BASE = '/api'
 
-async function request(path, { method = 'GET', body, silent = false } = {}) {
+/**
+ * token 不传时用 C 端 token，保持原有接口的行为不变；
+ * 传了就用传进来的（商户端），并在 401 时走 onUnauthorized。
+ */
+async function request(path, { method = 'GET', body, silent = false, token, onUnauthorized } = {}) {
   const headers = {}
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (auth.token) headers.Authorization = 'Bearer ' + auth.token
+  const usedToken = token !== undefined ? token : auth.token
+  if (usedToken) headers.Authorization = 'Bearer ' + usedToken
 
   let res
   try {
@@ -25,6 +31,12 @@ async function request(path, { method = 'GET', body, silent = false } = {}) {
   }
   if (payload.code === 401) {
     // 401 现在是「会话失效」；登录凭据错误走 1001，不会再落进这里
+    if (onUnauthorized) {
+      // 商户接口只清商户 token，不能把用户登录态一起清掉
+      onUnauthorized()
+      if (!silent) ElMessage.warning(payload.message || '请先登录')
+      throw new Error('unauthorized')
+    }
     const hadToken = !!auth.token
     auth.logout()
     if (!silent) ElMessage.warning(hadToken ? '登录已过期' : (payload.message || '请先登录'))
@@ -68,6 +80,23 @@ export const api = {
   paymentState: (no) => request('/payments/' + no),
 
   refunds: (params) => request('/payments/refunds?' + new URLSearchParams(clean(params)))
+}
+
+/** 商户接口：带商户 token；401 只清商户登录态 */
+function merchantRequest(path, opts = {}) {
+  return request(path, {
+    ...opts,
+    token: merchantAuth.token,
+    onUnauthorized: () => merchantAuth.logout()
+  })
+}
+
+export const merchantApi = {
+  // 登录本身不带 token：旧 token 过期了也要能重新登
+  login: (d) => request('/merchant/auth/login', { method: 'POST', body: d }),
+  preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
+  verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
+  today: () => merchantRequest('/merchant/verifications/today')
 }
 
 function clean(obj) {

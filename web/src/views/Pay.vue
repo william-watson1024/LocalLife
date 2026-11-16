@@ -47,7 +47,9 @@ const closedText = computed(() =>
 )
 
 async function loadVoucher() {
-  if (order.value?.status !== 20) {
+  const s = order.value?.status
+  // 已核销也要展示券卡：VoucherCard 会按 verifiedAt 显示「已核销」
+  if (s !== 20 && s !== 60) {
     voucher.value = null
     voucherLoading.value = false
     voucherFailed.value = false
@@ -169,10 +171,17 @@ onBeforeUnmount(() => clearInterval(timer))
           <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">返回订单</button>
         </template>
 
-        <!-- 已支付 -->
-        <template v-else-if="order.status === 20">
-          <div class="pay-badge ok-badge">✓ 支付成功</div>
-          <p class="pay-note">{{ String(order.paidAt).replace('T', ' ').slice(0, 19) }} 完成支付</p>
+        <!-- 已支付 / 已核销 -->
+        <template v-else-if="order.status === 20 || order.status === 60">
+          <div class="pay-badge" :class="order.status === 60 ? 'used-badge' : 'ok-badge'">
+            {{ order.status === 60 ? '✓ 已核销' : '✓ 支付成功' }}
+          </div>
+          <p class="pay-note">
+            <template v-if="order.status === 60">
+              {{ String(order.verifiedAt).replace('T', ' ').slice(0, 19) }} 在门店完成核销
+            </template>
+            <template v-else>{{ String(order.paidAt).replace('T', ' ').slice(0, 19) }} 完成支付</template>
+          </p>
 
           <VoucherCard v-if="voucher" :voucher="voucher" />
           <p v-else-if="voucherFailed" class="pay-voucher-pending is-error">券码加载失败，请刷新重试</p>
@@ -321,6 +330,7 @@ onBeforeUnmount(() => clearInterval(timer))
   border: 1px solid var(--line-2);
 }
 .ok-badge { color: var(--ok); border-color: rgba(127, 174, 106, .35); background: rgba(127, 174, 106, .08); }
+.used-badge { color: var(--gold-4); border-color: rgba(217, 182, 78, .35); background: rgba(217, 182, 78, .08); }
 .muted-badge { color: var(--text-3); border-color: rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); }
 
 @media (max-width: 520px) {
