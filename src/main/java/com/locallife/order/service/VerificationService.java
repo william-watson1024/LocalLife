@@ -1,0 +1,182 @@
+package com.locallife.order.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.locallife.common.api.ResultCode;
+import com.locallife.common.exception.BizException;
+import com.locallife.order.entity.Order;
+import com.locallife.order.entity.OrderVerification;
+import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.mapper.OrderVerificationMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/**
+ * 商户核销。
+ * <p>
+ * 只认「已支付」的订单，核销后状态落到 60。三个入口共用同一套校验：
+ * 预览（只读）、执行（锁行 + 事务）、今日记录。
+ * <p>
+ * 幂等的实现分两层：先锁订单行，后到的请求读到 60 直接返回；
+ * {@code order_verification.uk_order} 是兜底，撞上了说明数据不一致，回滚而不是吞掉。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class VerificationService {
+
+    private static final Pattern VOUCHER_CODE = Pattern.compile("\\d{8}");
+
+    private final OrderMapper orderMapper;
+    private final OrderVerificationMapper verificationMapper;
+
+    public record Result(
+            String orderNo,
+            String voucherCode,
+            Integer status,
+            String productTitle,
+            Integer quantity,
+            BigDecimal payAmount,
+            LocalDateTime paidAt,
+            LocalDateTime verifiedAt,
+            boolean alreadyVerified) {}
+
+    /**
+     * 核销预览：只查不改。
+     * <p>
+     * 不加锁，也不开事务——预览天然可能过期，真正的判断在执行时再做一次。
+     */
+    public Result preview(Long merchantId, String rawCode) {
+        String code = normalizeCode(rawCode);
+        Order order = orderMapper.selectOne(
+                new LambdaQueryWrapper<Order>().eq(Order::getVoucherCode, code));
+        if (order == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
+        }
+        // 先判归属：不是本店的券不能借预览接口探订单状态
+        requireOwnership(order, merchantId);
+
+        if (order.getStatus() != null && order.getStatus() == Order.VERIFIED) {
+            return toResult(order, true);
+        }
+        requireVerifiableStatus(order.getStatus());
+        return toResult(order, false);
+    }
+
+    /**
+     * 执行核销。
+     * <p>
+     * 锁订单行、改状态、插核销记录三件事在同一个事务里：更新没命中或记录插不进去，
+     * 整个事务回滚，不会留下「订单 60 但没有核销记录」或反过来的半截状态。
+     */
+    @Transactional
+    public Result verify(Long merchantId, Long staffId, String rawCode) {
+        String code = normalizeCode(rawCode);
+
+        // 必须先锁行：后到的请求要排队，等前一个提交后读到 60 再走幂等分支
+        Order order = orderMapper.selectByVoucherCodeForUpdate(code);
+        if (order == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
+        }
+        requireOwnership(order, merchantId);
+
+        if (order.getStatus() != null && order.getStatus() == Order.VERIFIED) {
+            log.info("[核销] 重复核销，幂等返回 orderNo={} merchantId={} staffId={}",
+                    order.getOrderNo(), merchantId, staffId);
+            return toResult(order, true);
+        }
+        requireVerifiableStatus(order.getStatus());
+
+        // 截到秒：orders.verified_at 是 DATETIME(0)，带纳秒的 now 写库会被四舍五入，
+        // 本次响应和之后查到的核销时间就会差 1 秒
+        LocalDateTime now = LocalDateTime.now().withNano(0);
+        int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getId, order.getId())
+                .eq(Order::getStatus, Order.PAID)
+                .set(Order::getStatus, Order.VERIFIED)
+                .set(Order::getVerifiedAt, now));
+        if (rows != 1) {
+            // 持有行锁还更新不到 1 行，说明状态在这一刻被动过，交给上层回滚重试
+            throw new BizException(ResultCode.BIZ_ERROR, "订单状态已变更，请重新查询后再核销");
+        }
+
+        OrderVerification record = new OrderVerification();
+        record.setOrderNo(order.getOrderNo());
+        record.setMerchantId(merchantId);
+        record.setStaffId(staffId);
+        record.setVerifiedAt(now);
+        try {
+            verificationMapper.insert(record);
+        } catch (DuplicateKeyException e) {
+            // 正常重复请求在锁后读到 60 时就已经返回了，走不到这里。
+            // 能撞 uk_order 说明订单是 20 但核销记录已存在——数据不一致，
+            // 必须让事务回滚，不能记一条日志就当核销成功。
+            log.error("[核销] 核销记录唯一键冲突，回滚本次核销 orderNo={} merchantId={} staffId={}",
+                    order.getOrderNo(), merchantId, staffId);
+            throw new BizException(ResultCode.BIZ_ERROR, "核销记录冲突，本次核销未生效，请重试");
+        }
+
+        order.setStatus(Order.VERIFIED);
+        order.setVerifiedAt(now);
+        log.info("[核销] 成功 orderNo={} merchantId={} staffId={}", order.getOrderNo(), merchantId, staffId);
+        return toResult(order, false);
+    }
+
+    /** 今日核销记录，最多 100 条 */
+    public List<Result> today(Long merchantId) {
+        return orderMapper.selectVerifiedToday(merchantId, LocalDate.now().atStartOfDay())
+                .stream()
+                .map(o -> toResult(o, true))
+                .toList();
+    }
+
+    private String normalizeCode(String rawCode) {
+        // 前端券卡把 8 位码分两段展示，复制粘贴可能带空格，这里统一去掉
+        String code = rawCode == null ? "" : rawCode.replaceAll("\\s+", "");
+        if (!VOUCHER_CODE.matcher(code).matches()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "券码为 8 位数字");
+        }
+        return code;
+    }
+
+    private void requireOwnership(Order order, Long merchantId) {
+        if (merchantId == null || !merchantId.equals(order.getMerchantId())) {
+            // 不区分「券不存在」和「不是本店的券」：状态信息更不能带出去
+            throw new BizException(ResultCode.FORBIDDEN, "该券不属于本店");
+        }
+    }
+
+    private void requireVerifiableStatus(Integer status) {
+        int s = status == null ? 0 : status;
+        switch (s) {
+            case Order.PAID -> { }
+            case Order.WAIT_PAY -> throw new BizException(ResultCode.BIZ_ERROR, "订单未支付，无法核销");
+            case Order.CANCELLED -> throw new BizException(ResultCode.BIZ_ERROR, "订单已取消");
+            case Order.TIMEOUT_CLOSED -> throw new BizException(ResultCode.BIZ_ERROR, "订单已超时关闭");
+            case Order.ABNORMAL -> throw new BizException(ResultCode.BIZ_ERROR, "订单状态异常，请联系客服");
+            default -> throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持核销");
+        }
+    }
+
+    private Result toResult(Order order, boolean alreadyVerified) {
+        return new Result(
+                order.getOrderNo(),
+                order.getVoucherCode(),
+                order.getStatus(),
+                order.getProductTitle(),
+                order.getQuantity(),
+                order.getPayAmount(),
+                order.getPaidAt(),
+                order.getVerifiedAt(),
+                alreadyVerified);
+    }
+}

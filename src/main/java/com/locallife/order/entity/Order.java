@@ -13,6 +13,8 @@ public class Order {
     public static final int CANCELLED = 30;
     public static final int TIMEOUT_CLOSED = 40;
     public static final int ABNORMAL = 50;
+    /** 已核销：券码在商户处用掉，订单流程的终态 */
+    public static final int VERIFIED = 60;
 
     @TableId(type = IdType.AUTO)
     private Long id;

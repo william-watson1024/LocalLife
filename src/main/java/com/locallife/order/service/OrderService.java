@@ -80,8 +80,8 @@ public class OrderService {
         if (status == Order.ABNORMAL) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单异常");
         }
-        // 第 3 步核销后状态会变 60，届时在这里放开 60 的校验
-        if (status != Order.PAID) {
+        // 已核销的券仍要能看：用户到店用完，回来查记录、给店员看核销时间都靠它
+        if (status != Order.PAID && status != Order.VERIFIED) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持查看券码");
         }
 

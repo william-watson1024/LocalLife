@@ -40,4 +40,27 @@ public interface OrderMapper extends BaseMapper<Order> {
      */
     @Select("SELECT * FROM orders WHERE order_no = #{orderNo} FOR UPDATE")
     Order selectByOrderNoForUpdate(@Param("orderNo") String orderNo);
+
+    /**
+     * 按券码查并**锁住这一行**，核销专用。
+     * <p>
+     * 两个店员同时刷同一张券时，后到的如果不加锁，RR 快照可能还读到 20，
+     * 于是两个人各插一条核销记录、各改一次状态。加锁后第二个请求排队，
+     * 等第一个提交后读到 60，走幂等分支返回「已核销」。
+     */
+    @Select("SELECT * FROM orders WHERE voucher_code = #{code} FOR UPDATE")
+    Order selectByVoucherCodeForUpdate(@Param("code") String code);
+
+    /**
+     * 今日核销记录：以核销记录表为准 join 回订单，按核销时间倒序。
+     * <p>
+     * 走 {@code order_verification.idx_merchant_time (merchant_id, verified_at)}；
+     * 结果行里带 orders.verified_at，和 v.verified_at 是同一次核销写入的同一个值。
+     */
+    @Select("SELECT o.* FROM orders o " +
+            "JOIN order_verification v ON v.order_no = o.order_no " +
+            "WHERE v.merchant_id = #{merchantId} AND v.verified_at >= #{since} " +
+            "ORDER BY v.verified_at DESC LIMIT 100")
+    List<Order> selectVerifiedToday(@Param("merchantId") Long merchantId,
+                                    @Param("since") LocalDateTime since);
 }

@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `pay_amount`      DECIMAL(10,2) NOT NULL,
   `user_coupon_id`  BIGINT        NULL,
   `voucher_code`    VARCHAR(12)   NULL COMMENT '8 位核销券码，支付成功后生成',
-  `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常',
+  `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常 60已核销',
   `pay_deadline`    DATETIME      NOT NULL,
   `paid_at`         DATETIME      NULL,
   `verified_at`     DATETIME      NULL COMMENT '核销时间',
