@@ -14,6 +14,8 @@ const detail = ref(null)
 const drawer = ref(false)
 const voucher = ref(null)
 const voucherLoading = ref(false)
+const voucherFailed = ref(false)
+let detailSeq = 0
 
 const statusMap = {
   10: { text: '待支付', cls: 'status-10' },
@@ -46,18 +48,38 @@ function pick(value) {
 }
 
 async function openDetail(o) {
-  detail.value = await api.order(o.orderNo)
-  drawer.value = true
+  // 快速连点不同订单时，请求回来的顺序不一定是点击顺序。
+  // 用序号 + orderNo 双重校验，只让最后一次点击的响应落地。
+  const seq = ++detailSeq
   voucher.value = null
-  if (detail.value.status === 20) {
-    voucherLoading.value = true
-    try {
-      voucher.value = await api.voucher(detail.value.orderNo)
-    } catch {
-      voucher.value = null
-    } finally {
-      voucherLoading.value = false
+  voucherLoading.value = false
+  voucherFailed.value = false
+
+  let d
+  try {
+    d = await api.order(o.orderNo)
+  } catch {
+    return
+  }
+  if (seq !== detailSeq || d.orderNo !== o.orderNo) return
+
+  detail.value = d
+  drawer.value = true
+  if (d.status !== 20) return
+
+  voucherLoading.value = true
+  try {
+    const v = await api.voucher(d.orderNo)
+    if (seq !== detailSeq) return
+    if (!v || v.orderNo !== d.orderNo) {
+      voucherFailed.value = true
+      return
     }
+    voucher.value = v
+  } catch {
+    if (seq === detailSeq) voucherFailed.value = true
+  } finally {
+    if (seq === detailSeq) voucherLoading.value = false
   }
 }
 
@@ -77,12 +99,15 @@ async function cancel(o) {
     })
   } catch { return }
 
+  const seq = ++detailSeq
+  voucher.value = null
+  voucherLoading.value = false
+  voucherFailed.value = false
   try {
     await api.cancelOrder(o.orderNo)
     ElMessage.success('已取消')
-    voucher.value = null
     await load()
-    if (drawer.value) detail.value = await api.order(o.orderNo)
+    if (drawer.value && seq === detailSeq) detail.value = await api.order(o.orderNo)
   } catch { /* 已提示 */ }
 }
 
@@ -160,7 +185,8 @@ onMounted(load)
       </el-descriptions>
 
       <VoucherCard v-if="voucher" :voucher="voucher" />
-      <p v-else-if="voucherLoading" class="drawer-voucher-loading">券码加载中…</p>
+      <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
+      <p v-else-if="voucherFailed" class="drawer-voucher-state is-error">券码加载失败，请关闭后重试</p>
 
       <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
         <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
@@ -171,7 +197,7 @@ onMounted(load)
 </template>
 
 <style scoped>
-.drawer-voucher-loading {
+.drawer-voucher-state {
   margin: 22px 0 0;
   padding: 18px;
   border: 1px dashed var(--line-2);
@@ -180,5 +206,9 @@ onMounted(load)
   font-size: 12.5px;
   letter-spacing: .06em;
   text-align: center;
+}
+.drawer-voucher-state.is-error {
+  color: var(--danger);
+  border-color: rgba(217, 83, 79, .3);
 }
 </style>

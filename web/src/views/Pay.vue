@@ -13,6 +13,8 @@ const loading = ref(true)
 const paying = ref(false)
 const order = ref(null)
 const voucher = ref(null)
+const voucherLoading = ref(false)
+const voucherFailed = ref(false)
 const now = ref(Date.now())
 let timer = null
 
@@ -47,12 +49,19 @@ const closedText = computed(() =>
 async function loadVoucher() {
   if (order.value?.status !== 20) {
     voucher.value = null
+    voucherLoading.value = false
+    voucherFailed.value = false
     return
   }
+  voucherLoading.value = true
+  voucherFailed.value = false
   try {
     voucher.value = await api.voucher(order.value.orderNo)
   } catch {
     voucher.value = null
+    voucherFailed.value = true
+  } finally {
+    voucherLoading.value = false
   }
 }
 
@@ -64,6 +73,8 @@ async function load() {
   } catch (e) {
     order.value = null
     voucher.value = null
+    voucherLoading.value = false
+    voucherFailed.value = false
   } finally {
     loading.value = false
   }
@@ -164,7 +175,8 @@ onBeforeUnmount(() => clearInterval(timer))
           <p class="pay-note">{{ String(order.paidAt).replace('T', ' ').slice(0, 19) }} 完成支付</p>
 
           <VoucherCard v-if="voucher" :voucher="voucher" />
-          <p v-else class="pay-voucher-pending">券码生成中，请刷新重试</p>
+          <p v-else-if="voucherFailed" class="pay-voucher-pending is-error">券码加载失败，请刷新重试</p>
+          <p v-else class="pay-voucher-pending">券码加载中…</p>
 
           <button class="btn-ghost pay-orders" @click="router.replace('/orders')">查看订单</button>
         </template>
@@ -289,6 +301,10 @@ onBeforeUnmount(() => clearInterval(timer))
   color: var(--text-3);
   font-size: 12.5px;
   letter-spacing: .06em;
+}
+.pay-voucher-pending.is-error {
+  color: var(--danger);
+  border-color: rgba(217, 83, 79, .3);
 }
 
 .pay-orders { margin-top: 24px; }

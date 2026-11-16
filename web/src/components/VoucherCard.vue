@@ -7,6 +7,9 @@ const props = defineProps({
 })
 
 const verified = computed(() => !!props.voucher.verifiedAt)
+const hasCode = computed(() => !!props.voucher.voucherCode)
+const statusText = computed(() => (verified.value ? '已核销' : hasCode.value ? '待使用' : '暂无券码'))
+const statusClass = computed(() => (verified.value ? 'is-used' : hasCode.value ? 'is-ready' : 'is-empty'))
 
 const codeText = computed(() => {
   const raw = String(props.voucher.voucherCode || '')
@@ -33,8 +36,8 @@ async function copyCode() {
         <p class="voucher-eyebrow">Voucher</p>
         <h3 class="voucher-title">到店券</h3>
       </div>
-      <span class="voucher-status" :class="verified ? 'is-used' : 'is-ready'">
-        <i class="voucher-dot"></i>{{ verified ? '已核销' : '待使用' }}
+      <span class="voucher-status" :class="statusClass">
+        <i class="voucher-dot"></i>{{ statusText }}
       </span>
     </header>
 
@@ -46,7 +49,10 @@ async function copyCode() {
           <button type="button" class="voucher-copy" @click="copyCode">复制</button>
         </div>
       </template>
-      <p v-else class="voucher-code-empty">券码生成中，请刷新重试</p>
+      <div v-else class="voucher-code-empty">
+        <p>历史订单暂无券码</p>
+        <span>券码功能上线前的订单不补发</span>
+      </div>
     </div>
 
     <div class="voucher-tear"></div>
@@ -124,6 +130,7 @@ async function copyCode() {
 }
 .voucher-status.is-ready { color: var(--gold-4); background: rgba(217, 182, 78, .10); }
 .voucher-status.is-used { color: var(--text-3); border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
+.voucher-status.is-empty { color: var(--text-3); border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
 .voucher-dot {
   width: 5px;
   height: 5px;
@@ -173,10 +180,20 @@ async function copyCode() {
   padding: 14px 12px;
   border: 1px dashed rgba(255, 255, 255, .12);
   border-radius: 10px;
-  color: var(--text-3);
-  font-size: 12.5px;
-  letter-spacing: .06em;
   text-align: center;
+}
+.voucher-code-empty p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  letter-spacing: .06em;
+}
+.voucher-code-empty span {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  letter-spacing: .04em;
 }
 
 .voucher-tear {
