@@ -245,6 +245,79 @@
 .status-30, .status-40 { color: var(--text-3); background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .08); }
 .status-50 { color: var(--danger); background: rgba(217, 83, 79, .1); border-color: rgba(217, 83, 79, .3); }
 
+/* ---------- 订单卡 ---------- */
+.order-list { display: flex; flex-direction: column; gap: 14px; }
+
+.order-card {
+  position: relative;
+  padding: 20px 22px 18px 24px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease;
+}
+.order-card:hover {
+  border-color: var(--line-2);
+  transform: translateY(-2px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
+}
+/* 待支付：左侧一条竖金线，扫一眼就能定位 */
+.order-card.is-pending { border-color: rgba(217, 182, 78, .32); }
+.order-card.is-pending::before {
+  content: "";
+  position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px;
+  background: linear-gradient(180deg, transparent, var(--gold-3), transparent);
+}
+
+.order-card-head { display: flex; align-items: flex-start; gap: 14px; }
+.order-card-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  letter-spacing: .03em;
+  line-height: 1.4;
+}
+.order-card-meta {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+  letter-spacing: .06em;
+}
+.order-card-foot {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(196, 158, 58, .10);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.order-card-amount {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 1;
+  color: var(--gold-4);
+}
+.order-card-amount small { font-size: 12px; margin-right: 2px; opacity: .8; }
+.order-card-actions { display: flex; align-items: center; gap: 6px; }
+
+/* ---------- 小尺寸按钮 ---------- */
+.btn-sm { padding: 7px 18px; font-size: 12px; letter-spacing: .1em; }
+
+.btn-text {
+  padding: 6px 10px;
+  border: none;
+  background: none;
+  color: var(--text-3);
+  font-size: 12.5px;
+  letter-spacing: .06em;
+  cursor: pointer;
+  transition: color .2s ease;
+}
+.btn-text:hover { color: var(--gold-4); }
+.btn-text.danger:hover { color: var(--danger); }
+
 /* ==========================================================
    登录
    ========================================================== */

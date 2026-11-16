@@ -20,6 +20,14 @@ const statusMap = {
   50: { text: '异常', cls: 'status-50' }
 }
 
+const TABS = [
+  { value: '', label: '全部' },
+  { value: '10', label: '待支付' },
+  { value: '20', label: '已支付' },
+  { value: '30', label: '已取消' },
+  { value: '40', label: '已超时' }
+]
+
 async function load() {
   loading.value = true
   try {
@@ -27,6 +35,11 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function pick(value) {
+  status.value = value
+  load()
 }
 
 async function openDetail(o) {
@@ -59,13 +72,14 @@ async function cancel(o) {
 }
 
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '—')
 
 onMounted(load)
 </script>
 
 <template>
   <div class="page">
-    <section style="padding:40px 0 30px">
+    <section style="padding:40px 0 26px">
       <p class="eyebrow">Orders</p>
       <h1 class="hero-title" style="font-size:clamp(30px,4vw,46px);margin-top:14px">
         我的<span class="gold-text">订单</span>
@@ -73,47 +87,43 @@ onMounted(load)
       <p class="hero-sub">每一笔都留痕，每一步都可查。</p>
     </section>
 
-    <div style="display:flex;gap:12px;align-items:center;margin-bottom:24px;flex-wrap:wrap">
-      <el-select v-model="status" placeholder="全部状态" clearable size="large" style="width:170px" @change="load">
-        <el-option label="待支付" value="10" />
-        <el-option label="已支付" value="20" />
-        <el-option label="已取消" value="30" />
-        <el-option label="已超时" value="40" />
-      </el-select>
-      <button class="btn-ghost" @click="load">刷新</button>
-      <span class="dim" style="margin-left:auto">共 {{ list.length }} 笔</span>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap">
+      <span v-for="t in TABS" :key="t.value" class="chip"
+            :class="{ 'chip-plain': status !== t.value }"
+            style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
+      <button class="btn-ghost" style="margin-left:auto" @click="load">刷新</button>
+      <span class="dim">共 {{ list.length }} 笔</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="还没有订单">
-      <div class="order-wrap panel">
-        <el-table :data="list" style="width:100%">
-          <el-table-column prop="productTitle" label="套餐" min-width="200" />
-          <el-table-column prop="orderNo" label="订单号" min-width="200">
-            <template #default="{ row }"><span class="dim">{{ row.orderNo }}</span></template>
-          </el-table-column>
-          <el-table-column label="金额" width="130">
-            <template #default="{ row }">
-              <span style="font-family:var(--font-serif);color:var(--gold-4);font-size:16px">¥{{ row.payAmount }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="130">
-            <template #default="{ row }">
-              <span class="status-pill" :class="statusMap[row.status]?.cls">
-                {{ statusMap[row.status]?.text || row.status }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="下单时间" width="180">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" width="200" fixed="right">
-            <template #default="{ row }">
-              <el-button size="small" text type="primary" @click="openDetail(row)">详情</el-button>
-              <el-button v-if="row.status === 10" size="small" text type="success" @click="goPay(row)">去支付</el-button>
-              <el-button v-if="row.status === 10" size="small" text type="danger" @click="cancel(row)">取消</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+      <div class="order-list">
+        <article v-for="o in list" :key="o.orderNo" class="order-card"
+                 :class="{ 'is-pending': o.status === 10 }">
+          <div class="order-card-head">
+            <div style="flex:1;min-width:0">
+              <h3 class="order-card-title">{{ o.productTitle }}</h3>
+              <p class="order-card-meta">
+                {{ o.orderNo }} · 数量 {{ o.quantity }} · {{ fmtShort(o.createdAt) }}
+                <template v-if="o.status === 10"> · 截止 {{ fmtShort(o.payDeadline) }}</template>
+              </p>
+            </div>
+            <span class="status-pill" :class="statusMap[o.status]?.cls">
+              {{ statusMap[o.status]?.text || o.status }}
+            </span>
+          </div>
+
+          <div class="order-card-foot">
+            <div class="order-card-amount"><small>¥</small>{{ o.payAmount }}</div>
+
+            <div class="order-card-actions">
+              <button class="btn-text" @click="openDetail(o)">详情</button>
+              <template v-if="o.status === 10">
+                <button class="btn-text danger" @click="cancel(o)">取消</button>
+                <button class="btn-gold btn-sm" @click="goPay(o)">去支付</button>
+              </template>
+            </div>
+          </div>
+        </article>
       </div>
     </PageState>
 
