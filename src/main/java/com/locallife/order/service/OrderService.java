@@ -6,28 +6,36 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
+import com.locallife.merchant.entity.Merchant;
+import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderNoGenerator;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderService {
 
+    public static final String VOUCHER_USAGE_NOTE = "到店出示券码，由商户核销；每单限用一次，核销后不可退款。";
+
     private final OrderMapper orderMapper;
     private final ProductMapper productMapper;
     private final UserCouponMapper userCouponMapper;
+    private final MerchantMapper merchantMapper;
     private final OrderNoGenerator orderNoGenerator;
 
     @Value("${order.pay-timeout-seconds:900}")
@@ -50,6 +58,73 @@ public class OrderService {
         }
         return o;
     }
+
+    /**
+     * 到店券。只认本人订单，状态不再是「已支付」时给出可读的业务错误。
+     * <p>
+     * 历史单可能没有券码（券码是后加的能力），这里如实返回 null 并留一条 warn，
+     * 不回填、不伪造——前端会提示刷新重试，演示用新单即可。
+     */
+    public Voucher voucher(Long userId, String orderNo) {
+        Order o = detail(userId, orderNo);
+        int status = o.getStatus() == null ? 0 : o.getStatus();
+        if (status == Order.WAIT_PAY) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单未支付");
+        }
+        if (status == Order.CANCELLED) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单已取消");
+        }
+        if (status == Order.TIMEOUT_CLOSED) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单已超时");
+        }
+        if (status == Order.ABNORMAL) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单异常");
+        }
+        // 第 3 步核销后状态会变 60，届时在这里放开 60 的校验
+        if (status != Order.PAID) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持查看券码");
+        }
+
+        Merchant merchant = merchantMapper.selectById(o.getMerchantId());
+        if (merchant == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
+        }
+        if (!StringUtils.hasText(o.getVoucherCode())) {
+            log.warn("[到店券] 已支付订单缺少券码 orderNo={}", orderNo);
+        }
+
+        return new Voucher(
+                o.getOrderNo(),
+                StringUtils.hasText(o.getVoucherCode()) ? o.getVoucherCode() : null,
+                o.getStatus(),
+                o.getPaidAt(),
+                o.getVerifiedAt(),
+                o.getProductTitle(),
+                o.getQuantity(),
+                o.getPayAmount(),
+                merchant.getId(),
+                merchant.getName(),
+                merchant.getAddress(),
+                merchant.getPhone(),
+                merchant.getBusinessHours(),
+                VOUCHER_USAGE_NOTE);
+    }
+
+    public record Voucher(
+            String orderNo,
+            String voucherCode,
+            Integer status,
+            LocalDateTime paidAt,
+            LocalDateTime verifiedAt,
+            String productTitle,
+            Integer quantity,
+            BigDecimal payAmount,
+            Long merchantId,
+            String merchantName,
+            String merchantAddress,
+            String merchantPhone,
+            String businessHours,
+            String usageNote) {}
 
     /**
      * 下单。

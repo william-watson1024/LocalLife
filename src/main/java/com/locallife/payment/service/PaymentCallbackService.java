@@ -17,6 +17,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class PaymentCallbackService {
+
+    private static final SecureRandom VOUCHER_RANDOM = new SecureRandom();
 
     private final List<PaymentGateway> gateways;
     private final OrderMapper orderMapper;
@@ -101,11 +104,15 @@ public class PaymentCallbackService {
             return true;
         }
 
+        LocalDateTime paidAt = msg.paidAt() == null ? LocalDateTime.now() : msg.paidAt();
+        String voucherCode = nextVoucherCode();
+
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getOrderNo, order.getOrderNo())
                 .eq(Order::getStatus, Order.WAIT_PAY)
                 .set(Order::getStatus, Order.PAID)
-                .set(Order::getPaidAt, msg.paidAt() == null ? LocalDateTime.now() : msg.paidAt()));
+                .set(Order::getPaidAt, paidAt)
+                .set(Order::getVoucherCode, voucherCode));
 
         if (rows == 0) {
             // 钱到了，订单却已经不能收货了（用户取消 / 超时关单 / 已经付过）
@@ -118,6 +125,22 @@ public class PaymentCallbackService {
                     order.getOrderNo(), order.getUserCouponId());
         }
         return true;
+    }
+
+    /**
+     * 生成 8 位券码。查重只是降低碰撞概率，真正的唯一性由 {@code uk_voucher_code} 兜底：
+     * 极端情况下撞了就让唯一键抛异常、事务回滚，渠道重试时回调本身是幂等的。
+     */
+    private String nextVoucherCode() {
+        for (int i = 0; i < 5; i++) {
+            String code = String.format("%08d", 10_000_000 + VOUCHER_RANDOM.nextInt(90_000_000));
+            Long count = orderMapper.selectCount(
+                    new LambdaQueryWrapper<Order>().eq(Order::getVoucherCode, code));
+            if (count == null || count == 0) {
+                return code;
+            }
+        }
+        throw new IllegalStateException("生成券码失败");
     }
 
     private void handleNotPayable(String orderNo, PaymentRecord record) {

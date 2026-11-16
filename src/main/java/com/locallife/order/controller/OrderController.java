@@ -42,6 +42,11 @@ public class OrderController {
         return R.ok(orderService.detail(UserContext.userId(), orderNo));
     }
 
+    @GetMapping("/{orderNo}/voucher")
+    public R<OrderService.Voucher> voucher(@PathVariable String orderNo) {
+        return R.ok(orderService.voucher(UserContext.userId(), orderNo));
+    }
+
     @PostMapping
     public R<Order> create(@RequestBody @Valid CreateReq req) {
         return R.ok(orderCreateService.create(UserContext.userId(), req.productId(),
