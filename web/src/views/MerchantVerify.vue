@@ -18,6 +18,10 @@ const current = ref(null)
 const today = ref([])
 const todayLoading = ref(false)
 
+/* 每次预览一个序号：输入一变就 ++，在途响应回来时序号对不上就丢弃。
+   只靠「输入是否等于请求码」不够——改了又改回来时，两次请求会互相覆盖。 */
+let previewSeq = 0
+
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
 function codeText(code) {
@@ -27,7 +31,15 @@ function codeText(code) {
 
 // 只留数字并封顶 8 位：粘贴「1234 5678」也能直接用
 function onCodeInput(v) {
-  codeInput.value = String(v || '').replace(/\D/g, '').slice(0, 8)
+  const next = String(v || '').replace(/\D/g, '').slice(0, 8)
+  if (next === codeInput.value) return
+
+  codeInput.value = next
+  // 输入一变旧预览立刻作废：卡片清掉、在途响应作废、按钮恢复可查，
+  // 免得用户看着 A 的预览去核销刚输入的 B。
+  previewSeq++
+  current.value = null
+  loadingPreview.value = false
 }
 
 async function submitLogin() {
@@ -68,29 +80,43 @@ async function loadToday() {
 
 async function preview() {
   if (loadingPreview.value) return
-  if (!/^\d{8}$/.test(codeInput.value)) return ElMessage.warning('请输入 8 位券码')
+  const code = codeInput.value
+  if (!/^\d{8}$/.test(code)) return ElMessage.warning('请输入 8 位券码')
 
+  const seq = ++previewSeq
   loadingPreview.value = true
   current.value = null
   try {
-    current.value = await merchantApi.preview(codeInput.value)
+    const res = await merchantApi.preview(code)
+    // 响应回来时输入可能已经改了：只接受仍然对应当前输入的这一次
+    if (seq !== previewSeq || codeInput.value !== code) return
+    current.value = res
   } catch {
     // 不存在 / 非本店 / 状态不可核销：后端已经给出可读提示，这里只清掉旧预览
-    current.value = null
+    if (seq === previewSeq) current.value = null
   } finally {
-    loadingPreview.value = false
+    if (seq === previewSeq) loadingPreview.value = false
   }
 }
 
 async function verify() {
   if (!current.value || verifying.value || current.value.alreadyVerified) return
 
+  const code = codeInput.value
+  // 双保险：正常情况下卡片只会在输入与券码一致时出现，这里再挡一次
+  if (current.value.voucherCode !== code) {
+    current.value = null
+    return ElMessage.warning('券码已修改，请重新查询')
+  }
+
   verifying.value = true
   try {
-    const res = await merchantApi.verify(current.value.voucherCode || codeInput.value)
-    // 接口的 alreadyVerified 说的是「这次调用之前是否已核销」，
-    // 首次核销返回 false；卡片此刻已经是核销后的状态，要本地切成 true，收起确认按钮。
-    current.value = { ...res, alreadyVerified: true }
+    const res = await merchantApi.verify(code)
+    if (codeInput.value === code) {
+      // 接口的 alreadyVerified 说的是「这次调用之前是否已核销」，
+      // 首次核销返回 false；卡片此刻已经是核销后的状态，要本地切成 true，收起确认按钮。
+      current.value = { ...res, alreadyVerified: true }
+    }
     if (res.alreadyVerified) ElMessage.info('该券已核销过')
     else ElMessage.success('核销成功')
     await loadToday()
