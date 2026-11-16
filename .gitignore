@@ -25,7 +25,9 @@ Thumbs.db
 # 本地配置
 src/main/resources/application-local.yml
 
-# 文档不进仓库
+# Agent 指令与文档都不进仓库
+AGENTS.md
+AGENTS.local.md
 docs/
 
 # Docker 数据
