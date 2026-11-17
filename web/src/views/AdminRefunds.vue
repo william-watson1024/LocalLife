@@ -79,6 +79,9 @@ onMounted(load)
           <el-table-column label="尝试 / 查询" width="120">
             <template #default="{ row }">{{ row.retryCount }} / {{ row.queryCount }}</template>
           </el-table-column>
+          <el-table-column label="结算失败" width="90">
+            <template #default="{ row }">{{ row.settleFailCount ?? 0 }}</template>
+          </el-table-column>
           <el-table-column label="更新时间" width="180">
             <template #default="{ row }"><span class="dim">{{ fmt(row.updatedAt) }}</span></template>
           </el-table-column>

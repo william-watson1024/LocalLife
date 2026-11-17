@@ -122,7 +122,16 @@ async function cancel(o) {
     await api.cancelOrder(o.orderNo)
     ElMessage.success('已取消')
     await load()
-    if (drawer.value && seq === detailSeq) detail.value = await api.order(o.orderNo)
+    if (!drawer.value || seq !== detailSeq) return
+    let fresh
+    try {
+      fresh = await api.order(o.orderNo)
+    } catch {
+      return
+    }
+    if (drawer.value && seq === detailSeq && detail.value?.orderNo === o.orderNo) {
+      detail.value = fresh
+    }
   } catch { /* 已提示 */ }
 }
 
@@ -135,10 +144,19 @@ async function applyRefund(o) {
     )
   } catch { return }
 
+  const startSeq = detailSeq
   try {
     await api.applyRefund(o.orderNo)
   } catch {
     return // 业务错误已由 request 提示
+  }
+
+  ElMessage.success('退款申请已提交')
+
+  // 请求期间已经切到别的订单：只刷新列表，不碰当前详情和券卡
+  if (startSeq !== detailSeq) {
+    await load()
+    return
   }
 
   // 申请成功后立刻作废在途券码请求，再清掉券卡；迟到的响应不能把它重新显示出来
@@ -146,9 +164,20 @@ async function applyRefund(o) {
   voucher.value = null
   voucherLoading.value = false
   voucherFailed.value = false
-  ElMessage.success('退款申请已提交')
   await load()
-  if (drawer.value && seq === detailSeq) detail.value = await api.order(o.orderNo)
+  if (!drawer.value || seq !== detailSeq) return
+
+  let fresh
+  try {
+    fresh = await api.order(o.orderNo)
+  } catch {
+    return
+  }
+  // 响应回来后再检查：期间可能已经切到别的订单
+  if (drawer.value && seq === detailSeq
+      && detail.value?.orderNo === o.orderNo && fresh.orderNo === o.orderNo) {
+    detail.value = fresh
+  }
 }
 
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
