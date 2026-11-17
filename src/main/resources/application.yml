@@ -96,6 +96,7 @@ payment:
     query-backoff-seconds: 60       # 查询退避基数：第 n 次查询后等 base × 2^(n-1)
     query-backoff-max-seconds: 1800 # 退避上限 30 分钟
     max-query-times: 10             # 查这么多次还没结论 → 转人工（status=4）
+    max-settlement-failures: 10     # 本地结算连续失败这么多次 → 转人工（status=4）
   # 对账：每天拿渠道账单和本地流水比对，只记录差异，不自动修
   recon:
     enabled: true

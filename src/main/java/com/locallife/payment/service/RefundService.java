@@ -53,6 +53,10 @@ public class RefundService {
     @Value("${payment.refund.max-query-times:10}")
     private int maxQueryTimes;
 
+    /** 本地结算连续失败这么多次就转人工，避免一直占着查询队列 */
+    @Value("${payment.refund.max-settlement-failures:10}")
+    private int maxSettlementFailures;
+
     /**
      * 发起退款。先抢占，抢不到说明别的实例/别的轮次已经在处理了。
      * <p>
@@ -120,7 +124,7 @@ public class RefundService {
                 try {
                     settled = settlementService.settle(refund.getId());
                 } catch (RuntimeException e) {
-                    recordSettlementError(refund.getId(), e);
+                    handleSettlementFailure(refund, e);
                     throw e;
                 }
                 if (settled == RefundSettlementService.Result.ALREADY_DONE) {
@@ -146,18 +150,49 @@ public class RefundService {
         };
     }
 
-    /** 结算失败时把原因落到退款单上；结算事务已回滚，这次更新在事务外单独提交。 */
-    private void recordSettlementError(Long refundId, RuntimeException error) {
+    /**
+     * 结算失败：累计失败次数并退避；达到上限转人工。
+     * <p>
+     * 结算事务已经回滚，这里在事务外单独更新退款单。必须推进 {@code next_check_at}，
+     * 否则这批「渠道成功但本地结算失败」的记录会一直排在查询队头，把后面的退款饿死。
+     */
+    private void handleSettlementFailure(PaymentRefund refund, RuntimeException error) {
         String message = error.getClass().getSimpleName()
                 + (error.getMessage() == null ? "" : ": " + error.getMessage());
-        try {
-            refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
-                    .eq(PaymentRefund::getId, refundId)
-                    .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
-                    .set(PaymentRefund::getLastError, truncate(message)));
-        } catch (RuntimeException updateError) {
-            log.warn("[退款] 结算异常写入失败 refundId={}", refundId, updateError);
+
+        PaymentRefund current = refundMapper.selectById(refund.getId());
+        if (current == null || current.getStatus() == null
+                || current.getStatus() != PaymentRefund.PROCESSING) {
+            log.info("[退款] 结算失败但退款单已不在退款中，跳过退避 refundId={} status={}",
+                    refund.getId(), current == null ? null : current.getStatus());
+            return;
         }
+
+        int failures = (current.getSettleFailCount() == null ? 0 : current.getSettleFailCount()) + 1;
+        String lastError = truncate("本地结算连续失败 " + failures + " 次: " + message);
+
+        if (failures >= maxSettlementFailures) {
+            int rows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                    .eq(PaymentRefund::getId, refund.getId())
+                    .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
+                    .set(PaymentRefund::getStatus, PaymentRefund.MANUAL)
+                    .set(PaymentRefund::getSettleFailCount, failures)
+                    .set(PaymentRefund::getLastError, lastError)
+                    .set(PaymentRefund::getNextCheckAt, null));
+            log.error("[退款] 本地结算连续失败，转人工 refundId={} orderNo={} failures={} rows={} err={}",
+                    refund.getId(), refund.getOrderNo(), failures, rows, message);
+            return;
+        }
+
+        long delay = backoffSeconds(failures);
+        int rows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getId, refund.getId())
+                .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
+                .set(PaymentRefund::getSettleFailCount, failures)
+                .set(PaymentRefund::getNextCheckAt, LocalDateTime.now().plusSeconds(delay))
+                .set(PaymentRefund::getLastError, lastError));
+        log.warn("[退款] 本地结算失败，{} 秒后重试 refundId={} 第 {} 次 rows={} err={}",
+                delay, refund.getId(), failures, rows, message);
     }
 
     /** 把下次查询时间往后推，让出队头，别的退款单才有机会被处理 */

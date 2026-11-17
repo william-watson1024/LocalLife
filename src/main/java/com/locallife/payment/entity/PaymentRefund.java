@@ -45,6 +45,8 @@ public class PaymentRefund {
     private LocalDateTime refundedAt;
     /** 已向渠道查询结果的次数，退避用它算 */
     private Integer queryCount;
+    /** 本地结算连续失败次数；结算成功后清零，达到上限转人工 */
+    private Integer settleFailCount;
     /** 下次允许查询的时间；为空表示随时可查 */
     private LocalDateTime nextCheckAt;
     @TableField(fill = FieldFill.INSERT)

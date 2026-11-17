@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS `payment_refund` (
   `status`      TINYINT       NOT NULL DEFAULT 0 COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工',
   `retry_count` INT           NOT NULL DEFAULT 0 COMMENT '已尝试发起退款的次数',
   `query_count` INT           NOT NULL DEFAULT 0 COMMENT '已查询退款结果的次数',
+  `settle_fail_count` INT     NOT NULL DEFAULT 0 COMMENT '本地结算连续失败次数',
   `next_check_at` DATETIME    NULL                COMMENT '下次允许查询的时间（退避用）',
   `last_error`  VARCHAR(255)  NULL                COMMENT '最近一次失败原因',
   `refunded_at` DATETIME      NULL                COMMENT '退款成功时间',

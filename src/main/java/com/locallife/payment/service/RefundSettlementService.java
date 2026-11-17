@@ -64,6 +64,7 @@ public class RefundSettlementService {
                 .set(PaymentRefund::getStatus, PaymentRefund.DONE)
                 .set(PaymentRefund::getRefundedAt, LocalDateTime.now())
                 .set(PaymentRefund::getLastError, null)
+                .set(PaymentRefund::getSettleFailCount, 0)
                 .set(PaymentRefund::getNextCheckAt, null));
         if (refundRows != 1) {
             throw new IllegalStateException("退款单状态变更失败 refundId=" + refundId
