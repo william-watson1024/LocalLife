@@ -190,6 +190,18 @@ onBeforeUnmount(() => clearInterval(timer))
           <button class="btn-ghost pay-orders" @click="router.replace('/orders')">查看订单</button>
         </template>
 
+        <!-- 退款中 / 已退款 -->
+        <template v-else-if="order.status === 70 || order.status === 80">
+          <div class="pay-badge muted-badge">{{ order.status === 70 ? '退款中' : '已退款' }}</div>
+          <p class="pay-note">
+            <template v-if="order.status === 80">
+              {{ order.refundedAt ? String(order.refundedAt).replace('T', ' ').slice(0, 19) + ' 退款完成' : '退款已完成' }}
+            </template>
+            <template v-else>退款将自动处理，请稍后查看订单。</template>
+          </p>
+          <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">查看订单</button>
+        </template>
+
         <!-- 已取消 / 异常 -->
         <template v-else>
           <div class="pay-badge muted-badge">{{ closedText }}</div>

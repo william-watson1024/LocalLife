@@ -13,7 +13,8 @@ const TABS = [
 
 const REASON = {
   ORDER_CLOSED: '关单后到账',
-  DUPLICATE_PAY: '重复支付'
+  DUPLICATE_PAY: '重复支付',
+  USER_CANCEL: '用户申请'
 }
 
 const status = ref(4)

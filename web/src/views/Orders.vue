@@ -23,7 +23,17 @@ const statusMap = {
   30: { text: '已取消', cls: 'status-30' },
   40: { text: '已超时', cls: 'status-40' },
   50: { text: '异常', cls: 'status-50' },
-  60: { text: '已核销', cls: 'status-60' }
+  60: { text: '已核销', cls: 'status-60' },
+  70: { text: '退款中', cls: 'status-70' },
+  80: { text: '已退款', cls: 'status-80' }
+}
+
+const REFUND_STATUS = {
+  0: '待退款',
+  1: '已退款',
+  2: '退款失败',
+  3: '退款中',
+  4: '需人工'
 }
 
 const TABS = [
@@ -31,6 +41,8 @@ const TABS = [
   { value: '10', label: '待支付' },
   { value: '20', label: '已支付' },
   { value: '60', label: '已核销' },
+  { value: '70', label: '退款中' },
+  { value: '80', label: '已退款' },
   { value: '30', label: '已取消' },
   { value: '40', label: '已超时' }
 ]
@@ -114,6 +126,31 @@ async function cancel(o) {
   } catch { /* 已提示 */ }
 }
 
+async function applyRefund(o) {
+  try {
+    await ElMessageBox.confirm(
+      '退款将自动处理，请稍后查看订单；退款成功后券码失效。',
+      '申请退款',
+      { confirmButtonText: '确认申请', cancelButtonText: '再想想', type: 'warning' }
+    )
+  } catch { return }
+
+  try {
+    await api.applyRefund(o.orderNo)
+  } catch {
+    return // 业务错误已由 request 提示
+  }
+
+  // 申请成功后立刻作废在途券码请求，再清掉券卡；迟到的响应不能把它重新显示出来
+  const seq = ++detailSeq
+  voucher.value = null
+  voucherLoading.value = false
+  voucherFailed.value = false
+  ElMessage.success('退款申请已提交')
+  await load()
+  if (drawer.value && seq === detailSeq) detail.value = await api.order(o.orderNo)
+}
+
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '—')
 
@@ -183,6 +220,18 @@ onMounted(load)
         <el-descriptions-item label="状态">
           <span class="status-pill" :class="statusMap[detail.status]?.cls">{{ statusMap[detail.status]?.text }}</span>
         </el-descriptions-item>
+        <el-descriptions-item v-if="detail.refundStatus != null" label="退款状态">
+          <span class="status-pill" :class="'status-' + detail.status">
+            {{ REFUND_STATUS[detail.refundStatus] || detail.refundStatus }}
+          </span>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.refundReason" label="退款原因">
+          {{ detail.refundReason === 'USER_CANCEL' ? '用户申请' : detail.refundReason }}
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.refundedAt" label="退款时间">{{ fmt(detail.refundedAt) }}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.refundLastError" label="失败原因">
+          <span style="color:var(--danger)">{{ detail.refundLastError }}</span>
+        </el-descriptions-item>
         <el-descriptions-item label="下单时间">{{ fmt(detail.createdAt) }}</el-descriptions-item>
         <el-descriptions-item label="支付截止">{{ fmt(detail.payDeadline) }}</el-descriptions-item>
       </el-descriptions>
@@ -190,6 +239,10 @@ onMounted(load)
       <VoucherCard v-if="voucher" :voucher="voucher" />
       <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
       <p v-else-if="voucherFailed" class="drawer-voucher-state is-error">券码加载失败，请关闭后重试</p>
+
+      <div v-if="detail && detail.status === 20" class="refund-action">
+        <button class="btn-text danger" @click="applyRefund(detail)">申请退款</button>
+      </div>
 
       <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
         <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
@@ -213,5 +266,9 @@ onMounted(load)
 .drawer-voucher-state.is-error {
   color: var(--danger);
   border-color: rgba(217, 83, 79, .3);
+}
+.refund-action {
+  margin-top: 18px;
+  text-align: right;
 }
 </style>

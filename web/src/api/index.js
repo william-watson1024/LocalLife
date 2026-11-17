@@ -74,6 +74,7 @@ export const api = {
   voucher: (no) => request('/orders/' + no + '/voucher', { silent: true }),
   createOrder: (d) => request('/orders', { method: 'POST', body: d }),
   cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' }),
+  applyRefund: (no) => request('/orders/' + no + '/refund', { method: 'POST' }),
 
   prepay: (no) => request('/payments/' + no + '/prepay', { method: 'POST' }),
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),

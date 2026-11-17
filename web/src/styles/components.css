@@ -246,6 +246,9 @@
 .status-50 { color: var(--danger); background: rgba(217, 83, 79, .1); border-color: rgba(217, 83, 79, .3); }
 /* 已核销：结果态，用金色但压暗一档，和待支付的亮金区分 */
 .status-60 { color: var(--gold-4); background: rgba(217, 182, 78, .07); border-color: rgba(217, 182, 78, .38); }
+/* 退款中/已退款：70 仍是金色结果态，80 退成中性色 */
+.status-70 { color: var(--gold-4); background: rgba(217, 182, 78, .05); border-color: rgba(217, 182, 78, .24); }
+.status-80 { color: var(--text-3); background: rgba(255, 255, 255, .03); border-color: rgba(255, 255, 255, .08); }
 
 /* ---------- 订单卡 ---------- */
 .order-list { display: flex; flex-direction: column; gap: 14px; }
