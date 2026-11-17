@@ -11,6 +11,8 @@ import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderNoGenerator;
+import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.payment.mapper.PaymentRefundMapper;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +25,9 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -36,6 +40,7 @@ public class OrderService {
     private final ProductMapper productMapper;
     private final UserCouponMapper userCouponMapper;
     private final MerchantMapper merchantMapper;
+    private final PaymentRefundMapper refundMapper;
     private final OrderNoGenerator orderNoGenerator;
 
     @Value("${order.pay-timeout-seconds:900}")
@@ -45,10 +50,12 @@ public class OrderService {
     private int maxQuantity;
 
     public List<Order> myOrders(Long userId, Integer status) {
-        return orderMapper.selectList(new LambdaQueryWrapper<Order>()
+        List<Order> orders = orderMapper.selectList(new LambdaQueryWrapper<Order>()
                 .eq(Order::getUserId, userId)
                 .eq(status != null, Order::getStatus, status)
                 .orderByDesc(Order::getCreatedAt));
+        fillRefundStates(orders);
+        return orders;
     }
 
     public Order detail(Long userId, String orderNo) {
@@ -56,6 +63,7 @@ public class OrderService {
         if (o == null || !o.getUserId().equals(userId)) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
+        fillRefundState(o, findUserRefund(orderNo));
         return o;
     }
 
@@ -79,6 +87,12 @@ public class OrderService {
         }
         if (status == Order.ABNORMAL) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单异常");
+        }
+        if (status == Order.REFUNDING) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单退款中，券码已失效");
+        }
+        if (status == Order.REFUNDED) {
+            throw new BizException(ResultCode.BIZ_ERROR, "订单已退款");
         }
         // 已核销的券仍要能看：用户到店用完，回来查记录、给店员看核销时间都靠它
         if (status != Order.PAID && status != Order.VERIFIED) {
@@ -284,5 +298,42 @@ public class OrderService {
                 .eq(UserCoupon::getStatus, UserCoupon.LOCKED)
                 .set(UserCoupon::getOrderNo, null)
                 .setSql("status = CASE WHEN expire_at <= NOW() THEN 3 ELSE 0 END"));
+    }
+
+    /** 列表一次批量取退款状态，避免每张订单各查一次。 */
+    private void fillRefundStates(List<Order> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        List<String> orderNos = orders.stream().map(Order::getOrderNo).toList();
+        List<PaymentRefund> refunds = refundMapper.selectList(new LambdaQueryWrapper<PaymentRefund>()
+                .in(PaymentRefund::getOrderNo, orderNos)
+                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
+                .orderByDesc(PaymentRefund::getId));
+        Map<String, PaymentRefund> latestByOrder = new HashMap<>();
+        for (PaymentRefund refund : refunds) {
+            latestByOrder.putIfAbsent(refund.getOrderNo(), refund);
+        }
+        for (Order order : orders) {
+            fillRefundState(order, latestByOrder.get(order.getOrderNo()));
+        }
+    }
+
+    private void fillRefundState(Order order, PaymentRefund refund) {
+        if (order == null || refund == null) {
+            return;
+        }
+        order.setRefundStatus(refund.getStatus());
+        order.setRefundReason(refund.getReason());
+        order.setRefundedAt(refund.getRefundedAt());
+        order.setRefundLastError(refund.getLastError());
+    }
+
+    private PaymentRefund findUserRefund(String orderNo) {
+        return refundMapper.selectOne(new LambdaQueryWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, orderNo)
+                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
+                .orderByDesc(PaymentRefund::getId)
+                .last("LIMIT 1"));
     }
 }

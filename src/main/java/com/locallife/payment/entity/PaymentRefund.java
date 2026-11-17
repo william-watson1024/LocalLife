@@ -6,7 +6,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 待退款单：钱已经到账，但订单不允许收货（已关闭 / 已经付过）。
+ * 退款单：系统原因（关单到账 / 重复支付）或用户主动申请。
  * <p>
  * 一笔支付流水只能生成一条退款单（{@code uk_payment}），
  * 所以渠道重复通知、消费者重复执行都不会退两次。
@@ -29,6 +29,8 @@ public class PaymentRefund {
     public static final String REASON_ORDER_CLOSED = "ORDER_CLOSED";
     /** 订单已经付过，又来了一笔新的流水 */
     public static final String REASON_DUPLICATE_PAY = "DUPLICATE_PAY";
+    /** 用户主动申请退款（未核销） */
+    public static final String REASON_USER_CANCEL = "USER_CANCEL";
 
     @TableId(type = IdType.AUTO)
     private Long id;

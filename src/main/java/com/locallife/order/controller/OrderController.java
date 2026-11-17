@@ -5,6 +5,7 @@ import com.locallife.common.api.R;
 import com.locallife.order.entity.Order;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
+import com.locallife.payment.service.UserRefundService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -20,6 +21,7 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderCreateService orderCreateService;
+    private final UserRefundService userRefundService;
 
     /**
      * quantity 只做非空兜底，上限由 Service 读配置（order.max-quantity）判断，
@@ -57,5 +59,11 @@ public class OrderController {
     public R<Void> cancel(@PathVariable String orderNo) {
         orderService.cancel(UserContext.userId(), orderNo);
         return R.ok();
+    }
+
+    /** 用户申请退款：只有已支付、未核销的订单能进入；重复申请幂等返回已有退款单 */
+    @PostMapping("/{orderNo}/refund")
+    public R<UserRefundService.RefundState> refund(@PathVariable String orderNo) {
+        return R.ok(userRefundService.apply(UserContext.userId(), orderNo));
     }
 }

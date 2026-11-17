@@ -163,6 +163,8 @@ public class VerificationService {
             case Order.CANCELLED -> throw new BizException(ResultCode.BIZ_ERROR, "订单已取消");
             case Order.TIMEOUT_CLOSED -> throw new BizException(ResultCode.BIZ_ERROR, "订单已超时关闭");
             case Order.ABNORMAL -> throw new BizException(ResultCode.BIZ_ERROR, "订单状态异常，请联系客服");
+            case Order.REFUNDING -> throw new BizException(ResultCode.BIZ_ERROR, "订单退款中，不能核销");
+            case Order.REFUNDED -> throw new BizException(ResultCode.BIZ_ERROR, "订单已退款，不能核销");
             default -> throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持核销");
         }
     }

@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `pay_amount`      DECIMAL(10,2) NOT NULL,
   `user_coupon_id`  BIGINT        NULL,
   `voucher_code`    VARCHAR(12)   NULL COMMENT '8 位核销券码，支付成功后生成',
-  `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常 60已核销',
+  `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常 60已核销 70退款中 80已退款',
   `pay_deadline`    DATETIME      NOT NULL,
   `paid_at`         DATETIME      NULL,
   `verified_at`     DATETIME      NULL COMMENT '核销时间',
@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS `payment_record` (
   KEY `idx_order_no` (`order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='支付流水';
 
--- 待退款：钱已到账但订单不允许收货（已关闭 / 已经付过）。
+-- 退款单：系统原因（关单到账 / 重复支付）或用户主动申请。
 -- uk_payment 保证一笔流水只能生成一条退款单，回调重试不会退两次。
 CREATE TABLE IF NOT EXISTS `payment_refund` (
   `id`          BIGINT        NOT NULL AUTO_INCREMENT,
@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS `payment_refund` (
   `payment_id`  BIGINT        NOT NULL COMMENT '对应 payment_record.id',
   `channel`     VARCHAR(16)   NOT NULL,
   `amount`      DECIMAL(10,2) NOT NULL,
-  `reason`      VARCHAR(32)   NOT NULL COMMENT 'ORDER_CLOSED / DUPLICATE_PAY',
+  `reason`      VARCHAR(32)   NOT NULL COMMENT 'ORDER_CLOSED / DUPLICATE_PAY / USER_CANCEL',
   `status`      TINYINT       NOT NULL DEFAULT 0 COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工',
   `retry_count` INT           NOT NULL DEFAULT 0 COMMENT '已尝试发起退款的次数',
   `query_count` INT           NOT NULL DEFAULT 0 COMMENT '已查询退款结果的次数',

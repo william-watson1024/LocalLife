@@ -152,9 +152,11 @@ public class PaymentCallbackService {
         }
 
         String reason;
-        // 60 已核销也要算「重复支付」：券已经用掉了，后到的这笔钱只能退回去。
-        // 漏了它就会落进下面的 else，退款单直接不生成。
-        if (current.getStatus() == Order.PAID || current.getStatus() == Order.VERIFIED) {
+        // 60 已核销、70 退款中、80 已退款都算「重复支付」：
+        // 订单本身已经不能再收这笔钱，后到的流水只能退回去。
+        // 漏了它们就会落进下面的 else，退款单直接不生成。
+        if (current.getStatus() == Order.PAID || current.getStatus() == Order.VERIFIED
+                || current.getStatus() == Order.REFUNDING || current.getStatus() == Order.REFUNDED) {
             reason = PaymentRefund.REASON_DUPLICATE_PAY;
         } else if (current.getStatus() == Order.CANCELLED || current.getStatus() == Order.TIMEOUT_CLOSED) {
             reason = PaymentRefund.REASON_ORDER_CLOSED;

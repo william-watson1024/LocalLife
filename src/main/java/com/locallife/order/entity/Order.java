@@ -15,6 +15,10 @@ public class Order {
     public static final int ABNORMAL = 50;
     /** 已核销：券码在商户处用掉，订单流程的终态 */
     public static final int VERIFIED = 60;
+    /** 退款中：用户已申请，退款任务还在执行/重试 */
+    public static final int REFUNDING = 70;
+    /** 已退款：渠道退款成功，库存与券已回补 */
+    public static final int REFUNDED = 80;
 
     @TableId(type = IdType.AUTO)
     private Long id;
@@ -34,6 +38,15 @@ public class Order {
     private LocalDateTime paidAt;
     private LocalDateTime verifiedAt;
     private LocalDateTime closedAt;
+    /** 订单视图字段：最新一笔用户退款的状态，不落库 */
+    @TableField(exist = false)
+    private Integer refundStatus;
+    @TableField(exist = false)
+    private String refundReason;
+    @TableField(exist = false)
+    private LocalDateTime refundedAt;
+    @TableField(exist = false)
+    private String refundLastError;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)
