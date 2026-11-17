@@ -33,6 +33,7 @@ public class RefundService {
 
     private final List<PaymentGateway> gateways;
     private final PaymentRefundMapper refundMapper;
+    private final RefundSettlementService settlementService;
 
     @Value("${payment.refund.max-retry:5}")
     private int maxRetry;
@@ -112,17 +113,14 @@ public class RefundService {
     private Outcome apply(PaymentRefund refund, RefundResult result) {
         return switch (result.status()) {
             case SUCCESS -> {
-                int rows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
-                        .eq(PaymentRefund::getId, refund.getId())
-                        .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
-                        .set(PaymentRefund::getStatus, PaymentRefund.DONE)
-                        .set(PaymentRefund::getRefundedAt, LocalDateTime.now())
-                        .set(PaymentRefund::getLastError, null)
-                        .set(PaymentRefund::getNextCheckAt, null));
-                if (rows > 0) {
-                    log.info("[退款] 成功 refundId={} orderNo={} amount={}",
-                            refund.getId(), refund.getOrderNo(), refund.getAmount());
+                // 渠道已成功，本地结算失败时异常向上抛：事务回滚，退款单保留在 3，
+                // 下一轮查询路径会再次确认渠道结果并重试结算
+                RefundSettlementService.Result settled = settlementService.settle(refund.getId());
+                if (settled == RefundSettlementService.Result.ALREADY_DONE) {
+                    log.info("[退款] 渠道成功但本地已结算，幂等返回 refundId={}", refund.getId());
                 }
+                log.info("[退款] 成功 refundId={} orderNo={} amount={}",
+                        refund.getId(), refund.getOrderNo(), refund.getAmount());
                 yield Outcome.SUCCESS;
             }
             case FAILED -> {

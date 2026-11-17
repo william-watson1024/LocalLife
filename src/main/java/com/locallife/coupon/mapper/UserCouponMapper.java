@@ -44,4 +44,18 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
     @Update("UPDATE user_coupon SET status = 3 " +
             "WHERE status = 0 AND expire_at <= NOW() LIMIT #{limit}")
     int expireExpired(@Param("limit") int limit);
+
+    /**
+     * 用户退款成功：把这张券按是否过期退回去。
+     * <p>
+     * 只认 {@code status = 2}（支付时已使用）。订单退款和券回退在同一个事务里，
+     * 券已过期就落到 3，未过期回到 0，避免「未使用但已过期」的中间态。
+     *
+     * @return 1 本次真正退回；0 订单没用券，或券已不在已使用态
+     */
+    @Update("UPDATE user_coupon SET " +
+            "status = CASE WHEN expire_at > NOW() THEN 0 ELSE 3 END, " +
+            "order_no = NULL, used_at = NULL " +
+            "WHERE order_no = #{orderNo} AND status = 2")
+    int releaseAfterRefund(@Param("orderNo") String orderNo);
 }

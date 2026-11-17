@@ -32,6 +32,13 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
               @Param("maxRetry") int maxRetry,
               @Param("firstDelaySeconds") int firstDelaySeconds);
 
+    /**
+     * 结算前锁住退款单：渠道成功后，发起路径和查询路径可能同时走到结算，
+     * 先锁行再判断状态，保证同一条退款只结算一次。
+     */
+    @Select("SELECT * FROM payment_refund WHERE id = #{id} FOR UPDATE")
+    PaymentRefund selectByIdForUpdate(@Param("id") Long id);
+
     /** 发起路径的候选：待退款 / 失败重试，且已经安静了 before 以上 */
     @Select("SELECT * FROM payment_refund " +
             "WHERE status IN (0, 2) AND retry_count < #{maxRetry} AND updated_at < #{before} " +
