@@ -1,4 +1,4 @@
-﻿# 启动本地开发服务（自动定位 JDK 21）
+# 启动本地开发服务（自动定位 JDK 21）
 # 用法： .\run.ps1            构建并启动
 #        .\run.ps1 -SkipBuild 跳过构建
 #
@@ -64,7 +64,7 @@ Write-Host "JAVA_HOME = $env:JAVA_HOME" -ForegroundColor Cyan
 Write-Host "JDK major  = 21"
 
 # ---- 构建 ---------------------------------------------------------------
-$jar = 'target\locallife-server-0.1.0-SNAPSHOT.jar'
+$jar = 'target\locallife-server-0.1.0.jar'
 
 if (-not $SkipBuild) {
     Write-Host "`n=== 构建 ===" -ForegroundColor Cyan
