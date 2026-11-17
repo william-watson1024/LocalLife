@@ -114,8 +114,15 @@ public class RefundService {
         return switch (result.status()) {
             case SUCCESS -> {
                 // 渠道已成功，本地结算失败时异常向上抛：事务回滚，退款单保留在 3，
-                // 下一轮查询路径会再次确认渠道结果并重试结算
-                RefundSettlementService.Result settled = settlementService.settle(refund.getId());
+                // 下一轮查询路径会再次确认渠道结果并重试结算。
+                // 先把异常落到 last_error，方便后台看到「卡在 3」的具体原因。
+                RefundSettlementService.Result settled;
+                try {
+                    settled = settlementService.settle(refund.getId());
+                } catch (RuntimeException e) {
+                    recordSettlementError(refund.getId(), e);
+                    throw e;
+                }
                 if (settled == RefundSettlementService.Result.ALREADY_DONE) {
                     log.info("[退款] 渠道成功但本地已结算，幂等返回 refundId={}", refund.getId());
                 }
@@ -137,6 +144,20 @@ public class RefundService {
                 yield Outcome.PROCESSING;
             }
         };
+    }
+
+    /** 结算失败时把原因落到退款单上；结算事务已回滚，这次更新在事务外单独提交。 */
+    private void recordSettlementError(Long refundId, RuntimeException error) {
+        String message = error.getClass().getSimpleName()
+                + (error.getMessage() == null ? "" : ": " + error.getMessage());
+        try {
+            refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                    .eq(PaymentRefund::getId, refundId)
+                    .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
+                    .set(PaymentRefund::getLastError, truncate(message)));
+        } catch (RuntimeException updateError) {
+            log.warn("[退款] 结算异常写入失败 refundId={}", refundId, updateError);
+        }
     }
 
     /** 把下次查询时间往后推，让出队头，别的退款单才有机会被处理 */
