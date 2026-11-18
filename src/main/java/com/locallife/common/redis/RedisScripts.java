@@ -45,6 +45,15 @@ public class RedisScripts {
         return script("lua/sms_issue.lua", Long.class);
     }
 
+    /**
+     * 释放分布式锁：比对持有者再删。
+     * 直接 DEL 会误删别人的锁——自己的锁刚好过期、别人刚拿到，这一 DEL 就把互斥破坏了。
+     */
+    @Bean
+    public RedisScript<Long> releaseLock() {
+        return script("lua/release_lock.lua", Long.class);
+    }
+
     private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));

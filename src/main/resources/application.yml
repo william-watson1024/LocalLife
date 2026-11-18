@@ -73,6 +73,8 @@ abuse:
   # 同一用户最多同时挂几笔待支付订单，防「先把库存占住再说」
   pending-orders:
     max: 3
+    # 用户级锁 TTL：正常路径在 finally 释放，这个值只兜「进程崩在临界区里」
+    lock-ttl-seconds: 10
 
 coupon:
   # 过期任务：把「未使用且已过期」的券置为已过期（0 → 3）。
