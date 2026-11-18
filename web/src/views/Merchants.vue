@@ -1,14 +1,20 @@
 <script setup>
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
-const list = ref([])
-const loading = ref(true)
 const keyword = ref('')
 const category = ref('')
+const categories = ref([])
+
+// 首屏多一屏：12 家，正好铺满三行
+const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
+  (page, size) => api.merchants({ keyword: keyword.value, category: category.value, page, size }),
+  12
+)
 
 const covers = {
   '火锅': 'linear-gradient(135deg,#3a1a0f,#6d2c15 52%,#22100a)',
@@ -20,23 +26,20 @@ const glyphs = { '火锅': '🍲', '烧烤': '🍢', '咖啡': '☕', '江浙菜
 const cover = (c) => covers[c] || 'linear-gradient(135deg,#141419,#2a2a33 52%,#0d0d10)'
 const glyph = (c) => glyphs[c] || '🍽'
 
-const categories = computed(() => [...new Set(list.value.map((m) => m.category))])
-
-async function load() {
-  loading.value = true
-  try {
-    list.value = await api.merchants({ keyword: keyword.value, category: category.value })
-  } finally {
-    loading.value = false
-  }
+function search() {
+  load(true)
 }
 
 function pickCategory(c) {
   category.value = category.value === c ? '' : c
-  load()
+  load(true)
 }
 
-onMounted(load)
+onMounted(() => {
+  load(true)
+  // 分类必须来自全库：从当前页算的话，第二页就会少几个分类
+  api.merchantCategories().then((c) => { categories.value = c }).catch(() => {})
+})
 </script>
 
 <template>
@@ -52,13 +55,13 @@ onMounted(load)
 
       <div class="hero-search">
         <el-input v-model="keyword" size="large" placeholder="搜店名、品类、街区" clearable
-                  @keyup.enter="load" @clear="load" />
-        <button class="btn-gold" @click="load">搜索</button>
+                  @keyup.enter="search" @clear="search" />
+        <button class="btn-gold" @click="search">搜索</button>
       </div>
 
       <div class="hero-stats">
         <div>
-          <div class="stat-num gold-text">{{ list.length }}</div>
+          <div class="stat-num gold-text">{{ total }}</div>
           <div class="stat-label">在营商家</div>
         </div>
         <div>
@@ -76,6 +79,7 @@ onMounted(load)
       <span class="chip" :class="{ 'chip-plain': category }" style="cursor:pointer" @click="pickCategory('')">全部</span>
       <span v-for="c in categories" :key="c" class="chip" :class="{ 'chip-plain': category !== c }"
             style="cursor:pointer" @click="pickCategory(c)">{{ c }}</span>
+      <span class="dim" style="margin-left:auto">共 {{ total }} 家</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有找到符合条件的商家">
@@ -95,6 +99,12 @@ onMounted(load)
             </div>
           </div>
         </article>
+      </div>
+
+      <div v-if="hasMore" style="text-align:center;margin-top:28px">
+        <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
       </div>
     </PageState>
   </div>

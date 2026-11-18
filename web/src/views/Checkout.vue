@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import { fetchAllPages } from '../composables/usePagedList'
 
 const route = useRoute()
 const router = useRouter()
@@ -79,9 +80,13 @@ async function loadProduct() {
 async function load() {
   loading.value = true
   try {
-    const [p, c] = await Promise.all([api.product(route.params.productId), api.myCoupons()])
+    // 券必须取齐：只拿第一页会让「可用券」少几张，用户不知道自己还有券可用
+    const [p, c] = await Promise.all([
+      api.product(route.params.productId),
+      fetchAllPages((page, size) => api.myCoupons({ page, size }))
+    ])
     product.value = p
-    coupons.value = c || []
+    coupons.value = c
   } catch (e) {
     product.value = null
   } finally {

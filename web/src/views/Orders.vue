@@ -5,10 +5,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
 import VoucherCard from '../components/VoucherCard.vue'
+import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
-const list = ref([])
-const loading = ref(true)
 const status = ref('')
 const detail = ref(null)
 const drawer = ref(false)
@@ -16,6 +15,12 @@ const voucher = ref(null)
 const voucherLoading = ref(false)
 const voucherFailed = ref(false)
 let detailSeq = 0
+
+// 每页 10 笔；切 tab 一律回到第一页，不能带着旧页码查
+const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
+  (page, size) => api.myOrders({ status: status.value, page, size }),
+  10
+)
 
 const statusMap = {
   10: { text: '待支付', cls: 'status-10' },
@@ -47,18 +52,9 @@ const TABS = [
   { value: '40', label: '已超时' }
 ]
 
-async function load() {
-  loading.value = true
-  try {
-    list.value = await api.myOrders(status.value)
-  } finally {
-    loading.value = false
-  }
-}
-
 function pick(value) {
   status.value = value
-  load()
+  load(true)
 }
 
 async function openDetail(o) {
@@ -183,7 +179,7 @@ async function applyRefund(o) {
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '—')
 
-onMounted(load)
+onMounted(() => load(true))
 </script>
 
 <template>
@@ -200,8 +196,8 @@ onMounted(load)
       <span v-for="t in TABS" :key="t.value" class="chip"
             :class="{ 'chip-plain': status !== t.value }"
             style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
-      <button class="btn-ghost" style="margin-left:auto" @click="load">刷新</button>
-      <span class="dim">共 {{ list.length }} 笔</span>
+      <button class="btn-ghost" style="margin-left:auto" @click="load(true)">刷新</button>
+      <span class="dim">共 {{ total }} 笔</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="还没有订单">
@@ -233,6 +229,12 @@ onMounted(load)
             </div>
           </div>
         </article>
+      </div>
+
+      <div v-if="hasMore" style="text-align:center;margin-top:26px">
+        <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
       </div>
     </PageState>
 

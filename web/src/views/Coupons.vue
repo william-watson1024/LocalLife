@@ -3,30 +3,49 @@ import { onMounted, ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import { usePagedList, fetchAllPages } from '../composables/usePagedList'
 
 const templates = ref([])
-const mine = ref([])
-const loading = ref(true)
+const initialLoading = ref(true)
 const receiving = ref(null)
 const tab = ref('available')
+// 「哪些模板已经领过」必须看全部券，不能只看当前页：否则已用在后面页的券会重新显示「立即领取」
+const ownedIds = ref(new Set())
 
 const statusText = { 0: '未使用', 1: '已锁定', 2: '已使用', 3: '已过期' }
 
-const filtered = computed(() => {
-  if (tab.value === 'available') return mine.value.filter((c) => c.status === 0)
-  if (tab.value === 'used') return mine.value.filter((c) => c.status === 2 || c.status === 3)
-  return mine.value
+const statusFilter = computed(() => {
+  if (tab.value === 'available') return '0'
+  if (tab.value === 'used') return '2,3'
+  return ''
 })
 
-async function load() {
-  loading.value = true
+const {
+  list: mine, total: mineTotal, hasMore, loading, loadingMore, load: loadMine
+} = usePagedList((page, size) => api.myCoupons({ status: statusFilter.value, page, size }), 10)
+
+async function loadTemplates() {
+  // 现在只有 10 张，但「一次拿完」要按 hasMore 取，不能赌以后不会超过一页
+  templates.value = await fetchAllPages((page, size) => api.couponTemplates({ page, size }))
+}
+
+async function loadOwned() {
+  const all = await fetchAllPages((page, size) => api.myCoupons({ page, size }))
+  ownedIds.value = new Set(all.map((c) => c.templateId))
+}
+
+async function firstLoad() {
+  initialLoading.value = true
   try {
-    const [t, m] = await Promise.all([api.couponTemplates(), api.myCoupons()])
-    templates.value = t
-    mine.value = m
+    await Promise.all([loadTemplates(), loadOwned(), loadMine(true)])
   } finally {
-    loading.value = false
+    initialLoading.value = false
   }
+}
+
+function pickTab(value) {
+  tab.value = value
+  loadMine(true)
 }
 
 async function receive(t) {
@@ -34,14 +53,15 @@ async function receive(t) {
   try {
     await api.receiveCoupon(t.id)
     ElMessage.success('领取成功')
-    await load()
+    // 发行量、我的券、已领标记三者都会变，一起刷新
+    await Promise.all([loadTemplates(), loadOwned(), loadMine(true)])
   } catch (e) { /* 已提示 */ } finally { receiving.value = null }
 }
 
-const owned = (t) => mine.value.some((c) => c.templateId === t.id)
+const owned = (t) => ownedIds.value.has(t.id)
 const remain = (t) => t.totalCount - t.issuedCount
 
-onMounted(load)
+onMounted(firstLoad)
 </script>
 
 <template>
@@ -54,7 +74,7 @@ onMounted(load)
       <p class="hero-sub">领券即享，结算自动抵扣。</p>
     </section>
 
-    <PageState :loading="loading" :empty="!templates.length && !mine.length" empty-text="暂无可领取的券">
+    <PageState :loading="initialLoading" :empty="!templates.length && !mine.length" empty-text="暂无可领取的券">
       <div class="section" style="margin-top:0">
         <h2 style="font-size:20px;margin:0 0 18px">可领取</h2>
         <div class="tickets">
@@ -85,20 +105,20 @@ onMounted(load)
 
       <div class="section">
         <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:18px">
-          <h2 style="font-size:20px;margin:0">我的券</h2>
+          <h2 style="font-size:20px;margin:0">我的券 <span class="dim" style="font-size:13px">共 {{ mineTotal }} 张</span></h2>
           <div style="display:flex;gap:10px">
             <span class="chip" :class="{ 'chip-plain': tab !== 'available' }" style="cursor:pointer"
-                  @click="tab = 'available'">可用</span>
+                  @click="pickTab('available')">可用</span>
             <span class="chip" :class="{ 'chip-plain': tab !== 'used' }" style="cursor:pointer"
-                  @click="tab = 'used'">已用 / 过期</span>
+                  @click="pickTab('used')">已用 / 过期</span>
             <span class="chip" :class="{ 'chip-plain': tab !== 'all' }" style="cursor:pointer"
-                  @click="tab = 'all'">全部</span>
+                  @click="pickTab('all')">全部</span>
           </div>
         </div>
 
-        <PageState :loading="false" :empty="!filtered.length" empty-text="这里还是空的">
+        <PageState :loading="loading" :empty="!mine.length" empty-text="这里还是空的">
           <div class="tickets">
-            <div v-for="c in filtered" :key="c.id" class="ticket" :class="{ owned: c.status !== 0 }">
+            <div v-for="c in mine" :key="c.id" class="ticket" :class="{ owned: c.status !== 0 }">
               <div class="ticket-left">
                 <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
                 <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
@@ -114,6 +134,12 @@ onMounted(load)
                 </div>
               </div>
             </div>
+          </div>
+
+          <div v-if="hasMore" style="text-align:center;margin-top:26px">
+            <button class="btn-ghost" :disabled="loadingMore" @click="loadMine(false)">
+              {{ loadingMore ? '加载中…' : '加载更多' }}
+            </button>
           </div>
         </PageState>
       </div>

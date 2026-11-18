@@ -1,37 +1,29 @@
 <script setup>
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
-const list = ref([])
-const loading = ref(true)
 const keyword = ref('')
 const sort = ref('price-asc')
 
-const sorted = computed(() => {
-  const arr = [...list.value]
-  if (sort.value === 'price-asc') arr.sort((a, b) => a.salePrice - b.salePrice)
-  if (sort.value === 'price-desc') arr.sort((a, b) => b.salePrice - a.salePrice)
-  if (sort.value === 'stock') arr.sort((a, b) => b.stock - a.stock)
-  return arr
-})
+// 排序交给服务端：分页之后在前端排只是把当前页重排一遍，第二页会接错
+const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
+  (page, size) => api.products({ keyword: keyword.value, sort: sort.value, page, size }),
+  20
+)
 
-async function load() {
-  loading.value = true
-  try {
-    list.value = await api.products({ keyword: keyword.value })
-  } finally {
-    loading.value = false
-  }
+function search() {
+  load(true)
 }
 
 function buy(p) {
   router.push('/checkout/' + p.id)
 }
 
-onMounted(load)
+onMounted(() => load(true))
 </script>
 
 <template>
@@ -46,19 +38,19 @@ onMounted(load)
 
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:26px">
       <el-input v-model="keyword" placeholder="搜套餐" clearable style="max-width:280px" size="large"
-                @keyup.enter="load" @clear="load" />
-      <el-select v-model="sort" size="large" style="width:170px">
+                @keyup.enter="search" @clear="search" />
+      <el-select v-model="sort" size="large" style="width:170px" @change="search">
         <el-option label="价格 · 由低到高" value="price-asc" />
         <el-option label="价格 · 由高到低" value="price-desc" />
         <el-option label="库存 · 优先" value="stock" />
       </el-select>
-      <button class="btn-ghost" @click="load">刷新</button>
-      <span class="dim" style="margin-left:auto">共 {{ list.length }} 个套餐</span>
+      <button class="btn-ghost" @click="search">刷新</button>
+      <span class="dim" style="margin-left:auto">共 {{ total }} 个套餐</span>
     </div>
 
-    <PageState :loading="loading" :empty="!sorted.length" empty-text="没有找到套餐">
+    <PageState :loading="loading" :empty="!list.length" empty-text="没有找到套餐">
       <div class="m-grid">
-        <article v-for="p in sorted" :key="p.id" class="p-card" style="cursor:pointer"
+        <article v-for="p in list" :key="p.id" class="p-card" style="cursor:pointer"
                  @click="router.push('/merchants/' + p.merchantId)">
           <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
             <h3 class="p-title">{{ p.title }}</h3>
@@ -77,6 +69,12 @@ onMounted(load)
             {{ p.stock > 0 ? '立即购买' : '已售罄' }}
           </button>
         </article>
+      </div>
+
+      <div v-if="hasMore" style="text-align:center;margin-top:28px">
+        <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
+          {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
       </div>
     </PageState>
   </div>

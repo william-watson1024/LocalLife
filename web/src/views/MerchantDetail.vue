@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+import { fetchAllPages } from '../composables/usePagedList'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,7 +18,11 @@ function buy(p) {
 onMounted(async () => {
   try {
     const id = route.params.id
-    const [m, p] = await Promise.all([api.merchant(id), api.merchantProducts(id)])
+    // 店内套餐不做「加载更多」，但也不能只显示第一页——按 hasMore 取齐
+    const [m, p] = await Promise.all([
+      api.merchant(id),
+      fetchAllPages((page, size) => api.merchantProducts(id, { page, size }))
+    ])
     merchant.value = m
     products.value = p
   } finally {

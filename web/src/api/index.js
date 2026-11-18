@@ -58,18 +58,20 @@ export const api = {
   register: (d) => request('/auth/register', { method: 'POST', body: d }),
   login: (d) => request('/auth/login', { method: 'POST', body: d }),
 
-  merchants: (params) => request('/merchants?' + new URLSearchParams(clean(params))),
+  // 列表接口统一返回 { records, total, page, size, hasMore }
+  merchants: (params) => request('/merchants?' + qs(params)),
+  merchantCategories: () => request('/merchants/categories'),
   merchant: (id) => request('/merchants/' + id),
-  merchantProducts: (id) => request('/merchants/' + id + '/products'),
+  merchantProducts: (id, params) => request('/merchants/' + id + '/products?' + qs(params)),
 
-  products: (params) => request('/products?' + new URLSearchParams(clean(params))),
+  products: (params) => request('/products?' + qs(params)),
   product: (id) => request('/products/' + id),
 
-  couponTemplates: () => request('/coupons/templates'),
-  myCoupons: () => request('/coupons/mine'),
+  couponTemplates: (params) => request('/coupons/templates?' + qs(params)),
+  myCoupons: (params) => request('/coupons/mine?' + qs(params)),
   receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
 
-  myOrders: (status) => request('/orders/mine' + (status ? '?status=' + status : '')),
+  myOrders: (params) => request('/orders/mine?' + qs(params)),
   order: (no) => request('/orders/' + no),
   voucher: (no) => request('/orders/' + no + '/voucher', { silent: true }),
   createOrder: (d) => request('/orders', { method: 'POST', body: d }),
@@ -80,7 +82,7 @@ export const api = {
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),
   paymentState: (no) => request('/payments/' + no),
 
-  refunds: (params) => request('/payments/refunds?' + new URLSearchParams(clean(params)))
+  refunds: (params) => request('/payments/refunds?' + qs(params))
 }
 
 /** 商户接口：带商户 token；401 只清商户登录态 */
@@ -106,4 +108,8 @@ function clean(obj) {
     if (v !== undefined && v !== null && v !== '') out[k] = v
   })
   return out
+}
+
+function qs(params) {
+  return new URLSearchParams(clean(params)).toString()
 }

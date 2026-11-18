@@ -20,18 +20,41 @@ const REASON = {
 const status = ref(4)
 const list = ref([])
 const loading = ref(true)
+const page = ref(1)
+const size = ref(20)
+const total = ref(0)
+let loadSeq = 0
 
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
-    list.value = await api.refunds({ status: status.value, limit: 200 })
+    const res = await api.refunds({ status: status.value, page: page.value, size: size.value })
+    // 切 tab / 翻页很快时，只让最后一次请求的结果落地
+    if (seq !== loadSeq) return
+    list.value = res.records
+    total.value = res.total
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
 function pick(value) {
   status.value = value
+  page.value = 1
+  load()
+}
+
+function onPage(p) {
+  if (p === page.value) return
+  page.value = p
+  load()
+}
+
+function onSize(s) {
+  if (s === size.value) return
+  size.value = s
+  page.value = 1
   load()
 }
 
@@ -88,5 +111,12 @@ onMounted(load)
         </el-table>
       </div>
     </PageState>
+
+    <div v-if="total > 0" style="display:flex;justify-content:flex-end;margin-top:16px">
+      <el-pagination background layout="total, sizes, prev, pager, next"
+                     :total="total" :current-page="page" :page-size="size"
+                     :page-sizes="[10, 20, 50]"
+                     @current-change="onPage" @size-change="onSize" />
+    </div>
   </div>
 </template>
