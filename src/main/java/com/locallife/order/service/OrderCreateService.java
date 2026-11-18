@@ -3,6 +3,7 @@ package com.locallife.order.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.security.AbuseGuard;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 
 /**
- * 下单入口的幂等层，真正的下单在 {@link OrderService#create}。
+ * 下单入口：幂等 → 防刷（频控 + 待支付上限）→ 真正下单，真正的落库在 {@link OrderService#create}。
  * <p>
  * 为什么要单独一个 bean：如果在 {@code OrderService} 里自己调自己，
  * 事务代理不生效（自调用不走代理），{@code @Transactional} 会静默失效。
@@ -25,6 +26,13 @@ import java.time.Duration;
  * <p>
  * Redis 不可用时<b>降级为不幂等</b>，而不是让下单失败——订单的正确性由数据库和条件更新保证，
  * 幂等只负责「少出重复单」这一层体验，不该成为下单的前置依赖。
+ * <p>
+ * 防刷的三条闸门顺序不能换：
+ * <ol>
+ *   <li><b>幂等 claim/replay</b> 放最前面：同一个 requestId 的重试直接拿回原单，不占频控额度；</li>
+ *   <li><b>频控</b>只数「真的要新建」的请求，10 次/分钟/用户；</li>
+ *   <li><b>待支付上限</b>兜住「不停下单占库存」，最多同时挂 3 笔。</li>
+ * </ol>
  */
 @Slf4j
 @Service
@@ -37,9 +45,13 @@ public class OrderCreateService {
     private final OrderMapper orderMapper;
     private final StringRedisTemplate redis;
     private final OrderTimeoutPublisher timeoutPublisher;
+    private final AbuseGuard abuseGuard;
 
     @Value("${order.idempotent-ttl-minutes:30}")
     private long idempotentTtlMinutes;
+
+    @Value("${abuse.pending-orders.max:3}")
+    private int maxPendingOrders;
 
     /** 这次请求对幂等键的处置结果 */
     private enum Claim {
@@ -61,6 +73,10 @@ public class OrderCreateService {
         }
 
         try {
+            // 先幂等、后限流：重试命中已有订单在上面的 DONE 分支就返回了，不会被多算一次额度
+            abuseGuard.checkOrderCreate(userId);
+            requirePendingOrdersBelow(userId);
+
             Order order = orderService.create(userId, productId, quantity, userCouponId);
             if (claim == Claim.HELD) markDone(key, order.getOrderNo());
             // 走到这里事务已经提交（代理在 create 返回前提交），所以这才是「提交后发消息」。
@@ -71,6 +87,27 @@ public class OrderCreateService {
             // 这次没下成，把认领还回去，让用户能用同一个 requestId 重试
             if (claim == Claim.HELD) release(key);
             throw e;
+        }
+    }
+
+    /**
+     * 待支付上限：防「先把库存占住再说」。
+     * <p>
+     * 只数 {@code status = 10}，不排除已经过了 {@code pay_deadline} 的——那种单还占着库存，
+     * 在关单事务跑完之前不该放行。代价是 MQ / 兜底扫描慢的几秒到几分钟里，本人会被一起挡住，
+     * 这是刻意的取舍：宁可让本人多等一会儿，也不让「占库存」的成本变低。
+     * <p>
+     * 先查后插之间没有行锁，并发下可能多放出一两笔，这是已知的宽松。演示和面试够用；
+     * 要严格就得在 Redis 里占位，或者对用户行加锁，代价是下单多一次串行化。
+     */
+    private void requirePendingOrdersBelow(Long userId) {
+        if (maxPendingOrders <= 0) return;
+        Long pending = orderMapper.selectCount(new LambdaQueryWrapper<Order>()
+                .eq(Order::getUserId, userId)
+                .eq(Order::getStatus, Order.WAIT_PAY));
+        if (pending != null && pending >= maxPendingOrders) {
+            throw new BizException(ResultCode.BIZ_ERROR,
+                    "最多同时保留 " + maxPendingOrders + " 笔待支付订单，请先支付或取消");
         }
     }
 

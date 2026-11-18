@@ -59,6 +59,21 @@ order:
     batch-size: 200
     max-rounds: 10
 
+# 写接口防刷：固定窗口计数，Redis 不可用时放行（限流是附加层，不是业务前置依赖）。
+# 阈值配成 0 或负数等于关闭该条限制。
+abuse:
+  # 下单：每人每分钟最多发起几次下单请求；同一 requestId 的重试不占额度
+  order-create:
+    max: 10
+    window-seconds: 60
+  # 领券：每人每分钟最多发起几次领取请求；成功、售罄、已领过都算一次
+  coupon-receive:
+    max: 5
+    window-seconds: 60
+  # 同一用户最多同时挂几笔待支付订单，防「先把库存占住再说」
+  pending-orders:
+    max: 3
+
 coupon:
   # 过期任务：把「未使用且已过期」的券置为已过期（0 → 3）。
   # 被订单锁住的券不归它管，关单时由 OrderService.releaseCoupon 判过期后落到 3。
