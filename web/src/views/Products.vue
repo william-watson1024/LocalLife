@@ -8,14 +8,17 @@ import { usePagedList } from '../composables/usePagedList'
 const router = useRouter()
 const keyword = ref('')
 const sort = ref('price-asc')
+// 已提交的查询条件：输入框改了但没点搜索时，翻页仍按上一次的条件，不能把两组结果拼在一起
+const applied = ref({ keyword: '', sort: 'price-asc' })
 
 // 排序交给服务端：分页之后在前端排只是把当前页重排一遍，第二页会接错
 const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
-  (page, size) => api.products({ keyword: keyword.value, sort: sort.value, page, size }),
+  (page, size) => api.products({ keyword: applied.value.keyword, sort: applied.value.sort, page, size }),
   20
 )
 
 function search() {
+  applied.value = { keyword: keyword.value.trim(), sort: sort.value }
   load(true)
 }
 

@@ -7,12 +7,14 @@ import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
 const keyword = ref('')
+// 已提交的搜索词：输入框改了但没点搜索时，翻页仍按上一次的条件查
+const appliedKeyword = ref('')
 const category = ref('')
 const categories = ref([])
 
 // 首屏多一屏：12 家，正好铺满三行
 const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
-  (page, size) => api.merchants({ keyword: keyword.value, category: category.value, page, size }),
+  (page, size) => api.merchants({ keyword: appliedKeyword.value, category: category.value, page, size }),
   12
 )
 
@@ -27,10 +29,14 @@ const cover = (c) => covers[c] || 'linear-gradient(135deg,#141419,#2a2a33 52%,#0
 const glyph = (c) => glyphs[c] || '🍽'
 
 function search() {
+  // 只有「明确的筛选动作」才把输入框同步成查询条件，翻页永远复用 appliedKeyword
+  appliedKeyword.value = keyword.value.trim()
   load(true)
 }
 
 function pickCategory(c) {
+  // 点分类也算一次筛选：输入框里已经写了的词一并生效，结果才和看到的一致
+  appliedKeyword.value = keyword.value.trim()
   category.value = category.value === c ? '' : c
   load(true)
 }

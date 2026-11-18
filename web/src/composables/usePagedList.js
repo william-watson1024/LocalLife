@@ -8,7 +8,11 @@ import { ref } from 'vue'
  * - `seq` 保证「搜索/切 tab 时旧请求迟到」不会覆盖新结果；
  * - 重置只亮首屏 skeleton，加载更多只 disable 按钮，列表不闪。
  *
- * fetcher(page, size) 由页面提供，内部自己去读当前的 keyword/category/sort。
+ * 两条容易踩的约束：
+ * 1. reset 会**先清空** list / page / hasMore 再发请求。首屏失败时旧数据不会挂在新条件下面，
+ *    也不会留下一个能继续翻页的 hasMore——那边翻出来的会是新条件的第 N 页，追加到旧列表上。
+ * 2. fetcher 必须读「已提交的查询条件」，不能读输入框的实时值。否则会出现
+ *    「搜 A 之后把输入框改成 B、没点搜索就点加载更多」→ 请求 B 的第 2 页，接在 A 的第 1 页后面。
  */
 export function usePagedList(fetcher, defaultSize = 20) {
   const list = ref([])
@@ -21,11 +25,22 @@ export function usePagedList(fetcher, defaultSize = 20) {
   let seq = 0
 
   async function load(reset = true) {
-    if (!reset && (loadingMore.value || !hasMore.value)) return
-    const target = reset ? 1 : page.value + 1
+    // 首屏请求还没回来时不允许追加：追加会拿到「新条件的下一页」，而列表里还是旧数据
+    if (!reset && (loading.value || loadingMore.value || !hasMore.value)) return
+
     const current = ++seq
-    if (reset) loading.value = true
-    else loadingMore.value = true
+    if (reset) {
+      loading.value = true
+      loadingMore.value = false
+      list.value = []
+      page.value = 0
+      total.value = 0
+      hasMore.value = false
+    } else {
+      loadingMore.value = true
+    }
+
+    const target = reset ? 1 : page.value + 1
 
     try {
       const res = await fetcher(target, size.value)
