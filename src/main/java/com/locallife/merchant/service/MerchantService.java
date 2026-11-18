@@ -1,6 +1,8 @@
 package com.locallife.merchant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.merchant.entity.Merchant;
@@ -20,12 +22,29 @@ public class MerchantService {
     private final MerchantMapper merchantMapper;
     private final ProductMapper productMapper;
 
-    public List<Merchant> list(String category, String keyword) {
-        return merchantMapper.selectList(new LambdaQueryWrapper<Merchant>()
+    /**
+     * 商家列表。keyword 同时匹配店名 / 品类 / 地址 / 标签——
+     * 页面上的占位符写的是「搜店名、品类、街区」，服务端只搜店名就是骗人。
+     */
+    public PageResult<Merchant> list(String category, String keyword, PageQuery query) {
+        String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
                 .eq(Merchant::getStatus, 1)
-                .eq(StringUtils.hasText(category), Merchant::getCategory, category)
-                .like(StringUtils.hasText(keyword), Merchant::getName, keyword)
-                .orderByDesc(Merchant::getRating));
+                .eq(StringUtils.hasText(category), Merchant::getCategory, category);
+        if (kw != null) {
+            w.and(x -> x.like(Merchant::getName, kw)
+                    .or().like(Merchant::getCategory, kw)
+                    .or().like(Merchant::getAddress, kw)
+                    .or().like(Merchant::getTags, kw));
+        }
+        // id 是 tie-breaker：同评分的商家不能靠数据库默认顺序，否则翻页会重复/漏
+        w.orderByDesc(Merchant::getRating).orderByDesc(Merchant::getId);
+        return PageResult.of(merchantMapper.selectPage(query.toPage(), w));
+    }
+
+    /** 分类下拉：从全库取。分页后当前页可能只含一两个品类，不能在页面上算 */
+    public List<String> categories() {
+        return merchantMapper.selectCategories();
     }
 
     public Merchant detail(Long id) {
@@ -36,10 +55,12 @@ public class MerchantService {
         return m;
     }
 
-    public List<Product> products(Long merchantId) {
-        return productMapper.selectList(new LambdaQueryWrapper<Product>()
-                .eq(Product::getMerchantId, merchantId)
-                .eq(Product::getStatus, 1)
-                .orderByAsc(Product::getSalePrice));
+    public PageResult<Product> products(Long merchantId, PageQuery query) {
+        return PageResult.of(productMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<Product>()
+                        .eq(Product::getMerchantId, merchantId)
+                        .eq(Product::getStatus, 1)
+                        .orderByAsc(Product::getSalePrice)
+                        .orderByAsc(Product::getId)));
     }
 }

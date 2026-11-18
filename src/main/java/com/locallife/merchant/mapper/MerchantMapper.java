@@ -3,7 +3,22 @@ package com.locallife.merchant.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.locallife.merchant.entity.Merchant;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 @Mapper
 public interface MerchantMapper extends BaseMapper<Merchant> {
+
+    /**
+     * 在营商家的全部分类，按字典序。
+     * <p>
+     * 分类 chip 只能从全库取：分页之后当前页可能只包含一两个品类，
+     * 用 {@code new Set(records.map(...))} 在页面上算，第二页就会少几个分类。
+     * 走 {@code idx_category_status (category, status)}。
+     */
+    @Select("SELECT DISTINCT category FROM merchant " +
+            "WHERE status = 1 AND category IS NOT NULL AND category <> '' " +
+            "ORDER BY category")
+    List<String> selectCategories();
 }
