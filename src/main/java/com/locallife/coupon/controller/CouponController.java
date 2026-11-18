@@ -1,6 +1,8 @@
 package com.locallife.coupon.controller;
 
 import com.locallife.auth.UserContext;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
@@ -18,8 +20,8 @@ public class CouponController {
     private final CouponService couponService;
 
     @GetMapping("/templates")
-    public R<List<CouponTemplate>> templates() {
-        return R.ok(couponService.listTemplates());
+    public R<PageResult<CouponTemplate>> templates(PageQuery page) {
+        return R.ok(couponService.listTemplates(page));
     }
 
     @PostMapping("/{templateId}/receive")
@@ -27,8 +29,10 @@ public class CouponController {
         return R.ok(couponService.receive(UserContext.userId(), templateId));
     }
 
+    /** status 可重复也可逗号分隔（{@code status=2,3}），不传就是全部 */
     @GetMapping("/mine")
-    public R<List<UserCoupon>> mine() {
-        return R.ok(couponService.myCoupons(UserContext.userId()));
+    public R<PageResult<UserCoupon>> mine(@RequestParam(required = false) List<Integer> status,
+                                          PageQuery page) {
+        return R.ok(couponService.myCoupons(UserContext.userId(), status, page));
     }
 }

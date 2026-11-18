@@ -2,6 +2,9 @@ package com.locallife.order.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.coupon.entity.UserCoupon;
@@ -49,13 +52,17 @@ public class OrderService {
     @Value("${order.max-quantity:9}")
     private int maxQuantity;
 
-    public List<Order> myOrders(Long userId, Integer status) {
-        List<Order> orders = orderMapper.selectList(new LambdaQueryWrapper<Order>()
-                .eq(Order::getUserId, userId)
-                .eq(status != null, Order::getStatus, status)
-                .orderByDesc(Order::getCreatedAt));
-        fillRefundStates(orders);
-        return orders;
+    public PageResult<Order> myOrders(Long userId, Integer status, PageQuery query) {
+        Page<Order> page = orderMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<Order>()
+                        .eq(Order::getUserId, userId)
+                        .eq(status != null, Order::getStatus, status)
+                        // id 兜住同一毫秒创建的订单，翻页不重不漏
+                        .orderByDesc(Order::getCreatedAt)
+                        .orderByDesc(Order::getId));
+        // 只给当前页补退款字段：原先是在整表结果上补，分页后没必要也没法一次拿全
+        fillRefundStates(page.getRecords());
+        return PageResult.of(page);
     }
 
     public Order detail(Long userId, String orderNo) {

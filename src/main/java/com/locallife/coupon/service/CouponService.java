@@ -1,6 +1,8 @@
 package com.locallife.coupon.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.common.security.AbuseGuard;
@@ -24,16 +26,26 @@ public class CouponService {
     private final UserCouponMapper userCouponMapper;
     private final AbuseGuard abuseGuard;
 
-    public List<CouponTemplate> listTemplates() {
-        return templateMapper.selectList(new LambdaQueryWrapper<CouponTemplate>()
-                .eq(CouponTemplate::getStatus, 1)
-                .orderByAsc(CouponTemplate::getThresholdAmount));
+    public PageResult<CouponTemplate> listTemplates(PageQuery query) {
+        return PageResult.of(templateMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<CouponTemplate>()
+                        .eq(CouponTemplate::getStatus, 1)
+                        .orderByAsc(CouponTemplate::getThresholdAmount)
+                        .orderByAsc(CouponTemplate::getId)));
     }
 
-    public List<UserCoupon> myCoupons(Long userId) {
-        return userCouponMapper.selectList(new LambdaQueryWrapper<UserCoupon>()
-                .eq(UserCoupon::getUserId, userId)
-                .orderByDesc(UserCoupon::getCreatedAt));
+    /**
+     * 我的券。status 可选、可多值（{@code status=2,3}），方便页面按「可用 / 已用+过期 / 全部」切 tab；
+     * 切 tab 必须走服务端过滤，否则只能过滤当前页，翻页之后结果就错。
+     */
+    public PageResult<UserCoupon> myCoupons(Long userId, List<Integer> statuses, PageQuery query) {
+        boolean filterStatus = statuses != null && !statuses.isEmpty();
+        return PageResult.of(userCouponMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<UserCoupon>()
+                        .eq(UserCoupon::getUserId, userId)
+                        .in(filterStatus, UserCoupon::getStatus, statuses)
+                        .orderByDesc(UserCoupon::getCreatedAt)
+                        .orderByDesc(UserCoupon::getId)));
     }
 
     @Transactional

@@ -1,6 +1,8 @@
 package com.locallife.order.controller;
 
 import com.locallife.auth.UserContext;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.order.entity.Order;
 import com.locallife.order.service.OrderCreateService;
@@ -11,8 +13,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -35,8 +35,8 @@ public class OrderController {
             @Size(max = 64, message = "幂等键过长") String requestId) {}
 
     @GetMapping("/mine")
-    public R<List<Order>> mine(@RequestParam(required = false) Integer status) {
-        return R.ok(orderService.myOrders(UserContext.userId(), status));
+    public R<PageResult<Order>> mine(@RequestParam(required = false) Integer status, PageQuery page) {
+        return R.ok(orderService.myOrders(UserContext.userId(), status, page));
     }
 
     @GetMapping("/{orderNo}")
