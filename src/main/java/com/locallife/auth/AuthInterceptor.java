@@ -14,6 +14,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class AuthInterceptor implements HandlerInterceptor {
 
     private final JwtUtil jwtUtil;
+    private final UserGuard userGuard;
 
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse resp, Object handler) {
@@ -22,11 +23,18 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (header == null || !header.startsWith("Bearer ")) {
             throw new BizException(ResultCode.UNAUTHORIZED, "missing token");
         }
+
+        LoginUser login;
         try {
-            UserContext.set(jwtUtil.parse(header.substring(7).trim()));
+            // 只捕获验签/解析异常：商户 token 在 parse 里就被拒，进不了 C 端接口
+            login = jwtUtil.parse(header.substring(7).trim());
         } catch (Exception e) {
             throw new BizException(ResultCode.UNAUTHORIZED, "invalid token");
         }
+
+        // 放在 try 外面：账号被禁用抛的 401 不能被当成「token 坏了」吞掉
+        userGuard.check(login);
+        UserContext.set(login);
         return true;
     }
 
