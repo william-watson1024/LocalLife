@@ -66,7 +66,7 @@ class AdminRefundQueryTest {
         mockMvc.perform(get("/api/payments/refunds").header("Authorization", tokenOf(admin)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data").isArray());
+                .andExpect(jsonPath("$.data.records").isArray());
     }
 
     @Test
@@ -88,15 +88,17 @@ class AdminRefundQueryTest {
     }
 
     @Test
-    @DisplayName("status 参数可以指定，limit 会被夹到 200 以内")
-    void statusAndLimitAreAccepted() throws Exception {
+    @DisplayName("status 参数可以指定，size 会被夹到 100 以内")
+    void statusAndSizeAreAccepted() throws Exception {
         User admin = newUser(1);
 
         mockMvc.perform(get("/api/payments/refunds")
                         .param("status", "0")
-                        .param("limit", "9999")
+                        .param("page", "1")
+                        .param("size", "9999")
                         .header("Authorization", tokenOf(admin)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0));
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.size").value(100));
     }
 }

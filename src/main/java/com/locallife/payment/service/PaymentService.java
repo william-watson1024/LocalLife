@@ -1,6 +1,8 @@
 package com.locallife.payment.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
@@ -69,14 +71,18 @@ public class PaymentService {
     }
 
     /**
-     * 运维查询：按状态列退款单。
+     * 运维查询：按状态分页列退款单。
      * <p>
      * 默认查 {@code 4 需人工}——这是唯一一个没人自动跟进的状态，不主动看就会一直躺着。
+     * 顺序按 {@code updated_at DESC}：最近动过的排前面，人工处理时先看新变化。
      */
-    public List<PaymentRefund> findRefunds(Integer status, Integer limit) {
+    public PageResult<PaymentRefund> findRefunds(Integer status, PageQuery query) {
         int target = status == null ? PaymentRefund.MANUAL : status;
-        int size = limit == null ? 100 : Math.max(1, Math.min(limit, 200));
-        return refundMapper.findByStatus(target, size);
+        return PageResult.of(refundMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<PaymentRefund>()
+                        .eq(PaymentRefund::getStatus, target)
+                        .orderByDesc(PaymentRefund::getUpdatedAt)
+                        .orderByDesc(PaymentRefund::getId)));
     }
 
     private Order requireOwnOrder(Long userId, String orderNo) {

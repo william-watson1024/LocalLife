@@ -1,6 +1,8 @@
 package com.locallife.payment.controller;
 
 import com.locallife.auth.UserContext;
+import com.locallife.common.api.PageQuery;
+import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.common.security.AdminGuard;
 import com.locallife.payment.entity.PaymentRefund;
@@ -9,7 +11,6 @@ import com.locallife.payment.service.PaymentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -33,10 +34,10 @@ public class PaymentController {
      * 没有任何自动流程会再碰它们，只能靠人看。
      */
     @GetMapping("/refunds")
-    public R<List<PaymentRefund>> refunds(@RequestParam(required = false) Integer status,
-                                          @RequestParam(required = false) Integer limit) {
+    public R<PageResult<PaymentRefund>> refunds(@RequestParam(required = false) Integer status,
+                                                PageQuery page) {
         adminGuard.require();
-        return R.ok(paymentService.findRefunds(status, limit));
+        return R.ok(paymentService.findRefunds(status, page));
     }
 
     @GetMapping("/{orderNo}")
