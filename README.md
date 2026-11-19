@@ -44,6 +44,15 @@ DS_API_KEY=sk-...
 也可以直接运行 `.\agent\run.ps1`。
 
 没有 key 时服务仍能启动，聊天返回 HTTP 200 + body `code=1000`（「Agent 未配置模型密钥」）。
+关键约定：
+
+- 上下文只带最近 19 条历史 + 本轮 user，共 20 条。
+- 同一会话并发时，第二个请求在开流前返回 HTTP 409 + code 409。
+- 整次 DeepSeek 调用有硬截止时间（默认 30 秒），不依赖读取间隔超时。
+- 限流从用户首条有效请求起 3600 秒内 20 条；`enabled` / 缺 key 检查在扣额度之前。
+- 先保存本轮 user 消息再调模型；`meta.messageId` 是本轮 user 消息 id，上游失败时保留该消息。
+- Python 默认接受 Java 可能签发的 `HS256/HS384/HS512`，可用 `JWT_ALGORITHMS` 收紧。
+
 接口：
 
 | 方法 | 路径 | 说明 |
@@ -52,7 +61,7 @@ DS_API_KEY=sk-...
 | `GET` | `/api/agent/conversations` | 本人最近 20 个会话 |
 | `GET` | `/api/agent/conversations/{id}` | 本人会话消息，按 id 升序；别人的会话 404 |
 
-Agent 路由按真实 HTTP 状态码返回（401/400/404/429/502）；其余旧接口仍是 HTTP 200 + body code。
+Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余旧接口仍是 HTTP 200 + body code。
 
 ## 已完成
 

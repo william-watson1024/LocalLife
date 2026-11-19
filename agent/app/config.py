@@ -55,6 +55,8 @@ class Settings:
     llm_timeout_seconds: float
     llm_max_tokens: int
     jwt_secret: str = field(repr=False)
+    # Java picks HS256/HS384/HS512 from key length; accept all HMAC variants.
+    jwt_algorithms: tuple[str, ...]
     mysql_host: str
     mysql_port: int
     mysql_database: str
@@ -75,24 +77,31 @@ class Settings:
             ).split(",")
             if item.strip()
         )
+        allowed_algorithms = {"HS256", "HS384", "HS512"}
+        algorithms = tuple(
+            item.strip().upper()
+            for item in os.getenv("JWT_ALGORITHMS", "HS256,HS384,HS512").split(",")
+            if item.strip().upper() in allowed_algorithms
+        ) or ("HS256", "HS384", "HS512")
         return cls(
             enabled=_env_bool("AGENT_ENABLED", True),
             llm_base_url=os.getenv("AGENT_LLM_BASE_URL", "https://api.deepseek.com").rstrip("/"),
             llm_api_key=(os.getenv("DS_API_KEY") or os.getenv("AGENT_LLM_API_KEY") or "").strip(),
             llm_model=os.getenv("AGENT_LLM_MODEL", "deepseek-flash"),
-            llm_timeout_seconds=_env_float("AGENT_LLM_TIMEOUT_SECONDS", 30.0),
-            llm_max_tokens=_env_int("AGENT_LLM_MAX_TOKENS", 800),
+            llm_timeout_seconds=max(1.0, _env_float("AGENT_LLM_TIMEOUT_SECONDS", 30.0)),
+            llm_max_tokens=max(1, _env_int("AGENT_LLM_MAX_TOKENS", 800)),
             jwt_secret=os.getenv(
                 "JWT_SECRET", "locallife-dev-secret-key-change-in-production-2026"
             ),
+            jwt_algorithms=algorithms,
             mysql_host=os.getenv("MYSQL_HOST", "127.0.0.1"),
             mysql_port=_env_int("MYSQL_PORT", 3306),
             mysql_database=os.getenv("MYSQL_DATABASE", "locallife"),
             mysql_user=os.getenv("MYSQL_USER", "ll"),
             mysql_password=os.getenv("MYSQL_PASSWORD", "ll123456"),
             redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
-            rate_limit_per_hour=_env_int("AGENT_RATE_LIMIT_PER_HOUR", 20),
-            max_input_chars=_env_int("AGENT_MAX_INPUT_CHARS", 500),
+            rate_limit_per_hour=max(0, _env_int("AGENT_RATE_LIMIT_PER_HOUR", 20)),
+            max_input_chars=max(1, _env_int("AGENT_MAX_INPUT_CHARS", 500)),
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
         )

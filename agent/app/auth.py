@@ -28,7 +28,7 @@ class Authenticator:
             payload = jwt.decode(
                 token,
                 self._settings.jwt_secret,
-                algorithms=["HS384"],
+                algorithms=list(self._settings.jwt_algorithms),
             )
         except jwt.PyJWTError:
             raise AgentError.unauthorized("invalid token") from None

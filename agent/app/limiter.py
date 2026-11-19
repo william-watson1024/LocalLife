@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import time
 
 from redis.asyncio import Redis
 
@@ -21,6 +20,8 @@ return current
 
 
 class RateLimiter:
+    """固定窗口：从首条有效请求起 3600 秒内最多 20 条，提示 TTL 与恢复时间一致。"""
+
     def __init__(self, settings: Settings, redis: Redis) -> None:
         self._settings = settings
         self._redis = redis
@@ -30,8 +31,8 @@ class RateLimiter:
         if limit <= 0:
             return
 
-        bucket = int(time.time()) // 3600
-        key = f"agent:rate:{user_id}:{bucket}"
+        # 固定窗口从首条请求开始，key 不带小时桶，TTL 就是真实的恢复倒计时
+        key = f"agent:rate:{user_id}"
         try:
             current = int(await self._redis.eval(_INCR_WITH_TTL, 1, key, 3600))
         except Exception:
@@ -50,7 +51,7 @@ class RateLimiter:
                 return ttl
         except Exception:
             pass
-        return 3600 - int(time.time()) % 3600
+        return 3600
 
     async def close(self) -> None:
         await self._redis.aclose()

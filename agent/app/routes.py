@@ -137,7 +137,8 @@ async def _event_stream(request: Request, prepared: PreparedChat):
         "meta",
         {
             "conversationId": prepared.conversation_id,
-            "messageId": prepared.message_id,
+            # 契约：messageId 是本轮 user 消息，assistant 消息不回传给前端
+            "messageId": prepared.user_message_id,
         },
     )
     message = _sse("message", {"content": prepared.content})

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -22,9 +23,17 @@ class DeepSeekClient:
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._total_timeout = settings.llm_timeout_seconds
         self._client = httpx.AsyncClient(
             base_url=settings.llm_base_url,
-            timeout=httpx.Timeout(settings.llm_timeout_seconds),
+            # Per-phase timeouts; the hard total deadline is applied with wait_for below.
+            timeout=httpx.Timeout(
+                self._total_timeout,
+                connect=min(5.0, self._total_timeout),
+                read=self._total_timeout,
+                write=min(10.0, self._total_timeout),
+                pool=min(5.0, self._total_timeout),
+            ),
         )
 
     async def chat(
@@ -42,12 +51,20 @@ class DeepSeekClient:
         )
 
         try:
-            response = await self._client.post(
-                "/chat/completions",
-                headers={"Authorization": f"Bearer {self._settings.llm_api_key}"},
-                json=body,
+            # httpx read timeout only measures gaps between bytes; DeepSeek can
+            # keep the connection alive while queued, so enforce a wall-clock deadline.
+            response = await asyncio.wait_for(
+                self._client.post(
+                    "/chat/completions",
+                    headers={"Authorization": f"Bearer {self._settings.llm_api_key}"},
+                    json=body,
+                ),
+                timeout=self._total_timeout,
             )
             response.raise_for_status()
+        except asyncio.TimeoutError:
+            logger.warning("DeepSeek total timeout seconds=%s", self._total_timeout)
+            raise AgentError.upstream("模型服务暂时不可用，请稍后再试") from None
         except httpx.HTTPStatusError as exc:
             # Do not print the upstream body: it can echo request fragments.
             logger.warning("DeepSeek non-2xx status=%s", exc.response.status_code)

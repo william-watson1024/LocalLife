@@ -31,6 +31,11 @@ class AgentError(Exception):
         return cls(429, 429, message)
 
     @classmethod
+    def conflict(cls, message: str) -> "AgentError":
+        # 同一会话已有一轮在生成中；在开 SSE 之前返回冲突
+        return cls(409, 409, message)
+
+    @classmethod
     def unavailable(cls, message: str) -> "AgentError":
         # 未启用 / 缺 key：HTTP 200，body code=1000
         return cls(200, 1000, message)
