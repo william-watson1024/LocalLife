@@ -4,12 +4,14 @@
 
 ```powershell
 docker compose up -d          # MySQL / Redis / RocketMQ
-.\run.ps1                     # 后端 :8080（自动找 JDK 21）
+.\run.ps1                     # Java 后端 :8080（自动找 JDK 21）
+.\agent\run.cmd               # Python Agent :8000（首次自动建 .venv）
 cd web; npm install; npm run dev   # 前端 :5173
 ```
 
 - Swagger: http://127.0.0.1:8080/swagger-ui.html
-- 前端: http://127.0.0.1:5173 （已配 /api 代理到 8080）
+- Agent 健康检查: http://127.0.0.1:8000/api/agent/health
+- 前端: http://127.0.0.1:5173 （`/api/agent` 代理到 8000，其余 `/api` 代理到 8080）
 
 ## 表
 
@@ -20,9 +22,41 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoint-initdb.d/seed.sql"
 ```
 
+`schema.sql` 里全部是 `CREATE TABLE IF NOT EXISTS`，第一条命令可以重复执行；在已有数据卷上直接跑只会补缺失的表
+（`agent_conversation`、`agent_message` 也走这条），不会清空商家/订单/退款数据，不需要 `docker compose down -v`。
+`seed.sql` 不是幂等的，只在空数据卷初始化时执行。
+
+## Agent（Python）
+
+Agent 单独放在 `agent/`，是 FastAPI 服务，直连 MySQL/Redis 并校验与 Java 后端相同的 JWT。
+第一次运行会创建 `agent/.venv` 并安装依赖；DeepSeek key 填在 `agent/.env`：
+
+```powershell
+# agent\.env
+DS_API_KEY=sk-...
+```
+
+```powershell
+.\agent\run.cmd
+```
+
+`run.cmd` 只是带 `-ExecutionPolicy Bypass` 调 `run.ps1`；如果本机 PowerShell 已允许本地脚本，
+也可以直接运行 `.\agent\run.ps1`。
+
+没有 key 时服务仍能启动，聊天返回 HTTP 200 + body `code=1000`（「Agent 未配置模型密钥」）。
+接口：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| `POST` | `/api/agent/chat` | 发消息，成功返回 SSE：`meta → message → done` |
+| `GET` | `/api/agent/conversations` | 本人最近 20 个会话 |
+| `GET` | `/api/agent/conversations/{id}` | 本人会话消息，按 id 升序；别人的会话 404 |
+
+Agent 路由按真实 HTTP 状态码返回（401/400/404/429/502）；其余旧接口仍是 HTTP 200 + body code。
+
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**对账**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**对账**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
@@ -39,7 +73,8 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 
 | 服务 | 端口 |
 | --- | --- |
-| 后端 | 8080 |
+| Java 后端 | 8080 |
+| Python Agent | 8000 |
 | 前端 | 5173 |
 | MySQL | 3306 |
 | Redis | 6379 |

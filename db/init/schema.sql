@@ -210,3 +210,31 @@ CREATE TABLE IF NOT EXISTS `recon_task` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_bill` (`bill_date`, `channel`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对账记录';
+
+-- Agent 会话：只按用户隔离，不参与业务数据。
+-- 标题取首条用户消息的前 30 个字，用于会话列表展示。
+CREATE TABLE IF NOT EXISTS `agent_conversation` (
+  `id`         BIGINT       NOT NULL AUTO_INCREMENT,
+  `user_id`    BIGINT       NOT NULL,
+  `title`      VARCHAR(128) NOT NULL DEFAULT '',
+  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_user_updated` (`user_id`, `updated_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 会话';
+
+-- Agent 消息：user / assistant / tool 三种角色都落这一张表。
+-- tool_calls 存模型返回的原始 JSON 字符串，6B 执行工具时按它还原；当前版本不产生工具事件。
+CREATE TABLE IF NOT EXISTS `agent_message` (
+  `id`                BIGINT      NOT NULL AUTO_INCREMENT,
+  `conversation_id`   BIGINT      NOT NULL,
+  `role`              VARCHAR(16) NOT NULL,
+  `content`           MEDIUMTEXT  NULL,
+  `tool_calls`        MEDIUMTEXT  NULL,
+  `tool_call_id`      VARCHAR(64) NULL,
+  `prompt_tokens`     INT         NOT NULL DEFAULT 0,
+  `completion_tokens` INT         NOT NULL DEFAULT 0,
+  `created_at`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_conversation_id` (`conversation_id`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 消息';

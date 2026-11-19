@@ -14,6 +14,12 @@ node_modules/
 dist/
 web/.vite/
 
+# Python Agent
+agent/.venv/
+agent/.env
+__pycache__/
+*.py[cod]
+
 # 日志
 logs/
 *.log
