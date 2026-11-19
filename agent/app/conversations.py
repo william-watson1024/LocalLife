@@ -5,7 +5,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from pymysql.err import IntegrityError
+from pymysql.err import OperationalError
 
 from .config import Settings
 from .db import Database
@@ -86,22 +86,49 @@ class ConversationService:
         return self._to_history(rows)
 
     def claim_turn(self, conversation_id: int, token: str, ttl_seconds: int) -> bool:
-        """Claim an existing conversation; False means another turn owns it."""
+        """Atomically claim an idle/expired conversation.
+
+        Do not split this into DELETE-expired + INSERT: under REPEATABLE READ the
+        DELETE gap locks and the following INSERT can deadlock when two requests
+        race for the same idle conversation. A single upsert serializes on the
+        primary key, and the token read decides who actually won.
+        """
         with self._database.connection() as conn:
             try:
                 with conn.cursor() as cursor:
-                    # Take over an expired lock left by a crashed process.
                     cursor.execute(
-                        "DELETE FROM agent_conversation_lock "
-                        "WHERE conversation_id = %s AND expires_at < NOW()",
+                        "INSERT INTO agent_conversation_lock "
+                        "(conversation_id, token, expires_at) "
+                        "VALUES (%s, %s, DATE_ADD(NOW(), INTERVAL %s SECOND)) "
+                        "ON DUPLICATE KEY UPDATE "
+                        # Token first: the expires_at assignment below must still
+                        # see the old expiry when deciding whether to take over.
+                        "token = IF(expires_at < NOW(), %s, token), "
+                        "expires_at = IF(expires_at < NOW(), "
+                        "DATE_ADD(NOW(), INTERVAL %s SECOND), expires_at)",
+                        (
+                            conversation_id,
+                            token,
+                            ttl_seconds,
+                            token,
+                            ttl_seconds,
+                        ),
+                    )
+                    cursor.execute(
+                        "SELECT token FROM agent_conversation_lock "
+                        "WHERE conversation_id = %s",
                         (conversation_id,),
                     )
-                    self._insert_lock(cursor, conversation_id, token, ttl_seconds)
+                    row = cursor.fetchone()
                 conn.commit()
-                return True
-            except IntegrityError:
+                return row is not None and row["token"] == token
+            except OperationalError as exc:
                 conn.rollback()
-                return False
+                # 1213 deadlock / 1205 lock wait timeout: a concurrent claim won.
+                # Map it to the normal 409 path instead of a global 500.
+                if exc.args and exc.args[0] in (1205, 1213):
+                    return False
+                raise
             except Exception:
                 conn.rollback()
                 raise
