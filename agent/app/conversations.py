@@ -5,6 +5,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from pymysql.err import IntegrityError
+
 from .config import Settings
 from .db import Database
 from .errors import AgentError
@@ -83,38 +85,90 @@ class ConversationService:
         rows.reverse()
         return self._to_history(rows)
 
-    def start_turn(
+    def claim_turn(self, conversation_id: int, token: str, ttl_seconds: int) -> bool:
+        """Claim an existing conversation; False means another turn owns it."""
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    # Take over an expired lock left by a crashed process.
+                    cursor.execute(
+                        "DELETE FROM agent_conversation_lock "
+                        "WHERE conversation_id = %s AND expires_at < NOW()",
+                        (conversation_id,),
+                    )
+                    self._insert_lock(cursor, conversation_id, token, ttl_seconds)
+                conn.commit()
+                return True
+            except IntegrityError:
+                conn.rollback()
+                return False
+            except Exception:
+                conn.rollback()
+                raise
+
+    def start_new_turn(
         self,
         user_id: int,
-        conversation: dict[str, Any] | None,
         title: str,
         user_content: str,
+        token: str,
+        ttl_seconds: int,
     ) -> StartedTurn:
-        """Persist the user message before the model call.
+        """Create conversation + lock + user message in one transaction.
 
-        The original contract keeps the user message even when the upstream fails,
-        so the next turn can show what the user asked and the failure is auditable.
+        The conversation is not visible to the list/detail APIs until this commits,
+        and the lock row is committed in the same transaction. A second request
+        therefore cannot observe the new conversation without also seeing the lock.
         """
         with self._database.connection() as conn:
             try:
                 with conn.cursor() as cursor:
-                    if conversation is None:
-                        cursor.execute(
-                            "INSERT INTO agent_conversation (user_id, title) VALUES (%s, %s)",
-                            (user_id, title or "新会话"),
-                        )
-                        conversation_id = int(cursor.lastrowid)
-                    else:
-                        conversation_id = int(conversation["id"])
-                        # The conversation lock covers history + model generation;
-                        # this row lock additionally guards against deletion/owner change.
-                        cursor.execute(
-                            "SELECT user_id FROM agent_conversation WHERE id = %s FOR UPDATE",
-                            (conversation_id,),
-                        )
-                        row = cursor.fetchone()
-                        if row is None or int(row["user_id"]) != user_id:
-                            raise AgentError.not_found("会话不存在")
+                    cursor.execute(
+                        "INSERT INTO agent_conversation (user_id, title) VALUES (%s, %s)",
+                        (user_id, title or "新会话"),
+                    )
+                    conversation_id = int(cursor.lastrowid)
+                    self._insert_lock(cursor, conversation_id, token, ttl_seconds)
+                    cursor.execute(
+                        "INSERT INTO agent_message "
+                        "(conversation_id, role, content, tool_calls, tool_call_id, "
+                        " prompt_tokens, completion_tokens) "
+                        "VALUES (%s, 'user', %s, NULL, NULL, 0, 0)",
+                        (conversation_id, user_content),
+                    )
+                    user_message_id = int(cursor.lastrowid)
+                    cursor.execute(
+                        "UPDATE agent_conversation SET updated_at = NOW() WHERE id = %s",
+                        (conversation_id,),
+                    )
+                conn.commit()
+                return StartedTurn(
+                    conversation_id=conversation_id,
+                    user_message_id=user_message_id,
+                )
+            except Exception:
+                conn.rollback()
+                raise
+
+    def start_existing_turn(
+        self,
+        user_id: int,
+        conversation_id: int,
+        user_content: str,
+        token: str,
+    ) -> StartedTurn:
+        """Persist the user message while holding the already-claimed turn lock."""
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT user_id FROM agent_conversation WHERE id = %s FOR UPDATE",
+                        (conversation_id,),
+                    )
+                    row = cursor.fetchone()
+                    if row is None or int(row["user_id"]) != user_id:
+                        raise AgentError.not_found("会话不存在")
+                    self._require_lock(cursor, conversation_id, token)
 
                     cursor.execute(
                         "INSERT INTO agent_message "
@@ -145,8 +199,9 @@ class ConversationService:
         tool_calls: list[ToolCall],
         prompt_tokens: int,
         completion_tokens: int,
+        token: str,
     ) -> int:
-        """Persist the assistant message after a successful model call."""
+        """Persist the assistant message and release the turn lock atomically."""
         tool_calls_json = (
             json.dumps([call.to_payload() for call in tool_calls], ensure_ascii=False)
             if tool_calls
@@ -163,6 +218,7 @@ class ConversationService:
                     row = cursor.fetchone()
                     if row is None or int(row["user_id"]) != user_id:
                         raise AgentError.not_found("会话不存在")
+                    self._require_lock(cursor, conversation_id, token)
 
                     cursor.execute(
                         "INSERT INTO agent_message "
@@ -182,11 +238,62 @@ class ConversationService:
                         "UPDATE agent_conversation SET updated_at = NOW() WHERE id = %s",
                         (conversation_id,),
                     )
+                    self._delete_lock(cursor, conversation_id, token)
                 conn.commit()
                 return assistant_message_id
             except Exception:
                 conn.rollback()
                 raise
+
+    def release_turn(self, conversation_id: int, token: str) -> None:
+        if not token:
+            return
+        try:
+            with self._database.connection() as conn:
+                try:
+                    with conn.cursor() as cursor:
+                        self._delete_lock(cursor, conversation_id, token)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+        except Exception:
+            logger.warning(
+                "Failed to release agent turn lock conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
+
+    def _insert_lock(
+        self,
+        cursor: Any,
+        conversation_id: int,
+        token: str,
+        ttl_seconds: int,
+    ) -> None:
+        cursor.execute(
+            "INSERT INTO agent_conversation_lock (conversation_id, token, expires_at) "
+            "VALUES (%s, %s, DATE_ADD(NOW(), INTERVAL %s SECOND))",
+            (conversation_id, token, ttl_seconds),
+        )
+
+    def _require_lock(self, cursor: Any, conversation_id: int, token: str) -> None:
+        cursor.execute(
+            "SELECT token FROM agent_conversation_lock "
+            "WHERE conversation_id = %s FOR UPDATE",
+            (conversation_id,),
+        )
+        row = cursor.fetchone()
+        if row is None or row["token"] != token:
+            raise AgentError.conflict("会话正在生成回复，请稍后再试")
+
+    @staticmethod
+    def _delete_lock(cursor: Any, conversation_id: int, token: str) -> None:
+        cursor.execute(
+            "DELETE FROM agent_conversation_lock "
+            "WHERE conversation_id = %s AND token = %s",
+            (conversation_id, token),
+        )
 
     def _to_history(self, rows: list[dict[str, Any]]) -> list[LlmMessage]:
         messages: list[LlmMessage] = []

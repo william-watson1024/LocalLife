@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import uuid
 from dataclasses import dataclass
 from typing import Any, Coroutine
 
@@ -14,7 +15,6 @@ from .errors import AgentError, ClientDisconnected
 from .limiter import RateLimiter
 from .llm.deepseek import DeepSeekClient
 from .llm.models import LlmMessage, LlmResponse, Usage
-from .locks import ConversationLocks
 from .tools.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -45,14 +45,12 @@ class ChatService:
         tools: ToolRegistry,
         conversations: ConversationService,
         limiter: RateLimiter,
-        locks: ConversationLocks,
     ) -> None:
         self._settings = settings
         self._llm = llm
         self._tools = tools
         self._conversations = conversations
         self._limiter = limiter
-        self._locks = locks
 
     async def prepare(
         self,
@@ -75,32 +73,47 @@ class ChatService:
         if not self._settings.has_api_key:
             raise AgentError.unavailable("Agent 未配置模型密钥")
 
-        # 同一会话只允许一轮生成：锁覆盖历史读取、模型调用和落库
-        lock_token = ""
-        if conversation is not None:
-            lock_token = await self._locks.acquire(int(conversation["id"]))
-            if lock_token is None:
+        # 数据库行锁：同一会话只允许一轮生成。
+        # 新会话的 conversation + lock + user 在同一个事务里提交，提交前列表查不到，
+        # 提交后锁已经在，所以不会出现「会话可见但第一轮没上锁」的窗口。
+        token = uuid.uuid4().hex
+        lock_ttl = max(60, int(self._settings.llm_timeout_seconds) + 30)
+        existing_id = int(conversation["id"]) if conversation is not None else None
+
+        if existing_id is not None:
+            claimed = await asyncio.to_thread(
+                self._conversations.claim_turn, existing_id, token, lock_ttl
+            )
+            if not claimed:
                 raise AgentError.conflict("会话正在生成回复，请稍后再试")
 
+        started: StartedTurn | None = None
         try:
             await self._limiter.acquire(user_id)
 
             history: list[LlmMessage] = []
-            if conversation is not None:
+            if existing_id is not None:
                 history = await asyncio.to_thread(
                     self._conversations.history,
-                    int(conversation["id"]),
+                    existing_id,
                     HISTORY_MESSAGE_LIMIT,
                 )
-
-            # 先落 user，再调模型；上游失败时保留本轮提问
-            started: StartedTurn = await asyncio.to_thread(
-                self._conversations.start_turn,
-                user_id,
-                conversation,
-                self._title(message),
-                message,
-            )
+                started = await asyncio.to_thread(
+                    self._conversations.start_existing_turn,
+                    user_id,
+                    existing_id,
+                    message,
+                    token,
+                )
+            else:
+                started = await asyncio.to_thread(
+                    self._conversations.start_new_turn,
+                    user_id,
+                    self._title(message),
+                    message,
+                    token,
+                    lock_ttl,
+                )
 
             messages: list[LlmMessage] = [LlmMessage.system(SYSTEM_PROMPT)]
             messages.extend(history)
@@ -126,6 +139,7 @@ class ChatService:
                 response.tool_calls,
                 response.usage.prompt_tokens,
                 response.usage.completion_tokens,
+                token,
             )
 
             logger.info(
@@ -145,8 +159,12 @@ class ChatService:
                 usage=response.usage,
             )
         finally:
-            if conversation is not None and lock_token:
-                await self._locks.release(int(conversation["id"]), lock_token)
+            # finish_turn 正常路径已删除锁；这里兜住模型失败、断线、落库失败。
+            release_id = started.conversation_id if started is not None else existing_id
+            if release_id is not None:
+                await asyncio.to_thread(
+                    self._conversations.release_turn, release_id, token
+                )
 
     def _normalize(self, raw: object) -> str:
         if not isinstance(raw, str) or not raw.strip():

@@ -238,3 +238,14 @@ CREATE TABLE IF NOT EXISTS `agent_message` (
   PRIMARY KEY (`id`),
   KEY `idx_conversation_id` (`conversation_id`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 消息';
+
+-- Agent 生成锁：数据库行锁，不依赖 Redis。
+-- 新会话在同一个事务里写 conversation + lock + user，提交后才对列表可见，因此不会出现
+-- 「会话已能查到、但第一轮还没上锁」的窗口。进程崩溃时 expires_at 到期后可被接管。
+CREATE TABLE IF NOT EXISTS `agent_conversation_lock` (
+  `conversation_id` BIGINT      NOT NULL,
+  `token`           VARCHAR(64) NOT NULL,
+  `expires_at`      DATETIME    NOT NULL,
+  PRIMARY KEY (`conversation_id`),
+  KEY `idx_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 会话生成锁';

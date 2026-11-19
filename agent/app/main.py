@@ -19,7 +19,6 @@ from .db import Database
 from .errors import AgentError, ClientDisconnected, error_body
 from .limiter import RateLimiter
 from .llm.deepseek import DeepSeekClient
-from .locks import ConversationLocks
 from .routes import router
 from .tools.registry import ToolRegistry
 from .trace import TraceIdMiddleware, configure_logging, trace_id_var
@@ -32,8 +31,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     database = Database(settings)
-    # Short socket timeouts: rate limit and conversation lock must fail open fast
-    # instead of blocking a chat request while Redis is unavailable.
+    # Short socket timeouts: the rate limiter fails open quickly if Redis is down.
+    # Conversation ordering uses the DB lock table, not Redis.
     redis = Redis.from_url(
         settings.redis_url,
         decode_responses=True,
@@ -45,11 +44,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     limiter = RateLimiter(settings, redis)
     conversations = ConversationService(settings, database)
     tools = ToolRegistry([])
-    # Lock must outlive the model's hard deadline; a crash still releases by TTL.
-    locks = ConversationLocks(
-        redis, ttl_seconds=max(60, int(settings.llm_timeout_seconds) + 30)
-    )
-    chat_service = ChatService(settings, llm, tools, conversations, limiter, locks)
+    chat_service = ChatService(settings, llm, tools, conversations, limiter)
 
     app.state.settings = settings
     app.state.authenticator = Authenticator(settings, database)
