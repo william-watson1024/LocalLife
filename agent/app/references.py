@@ -351,11 +351,9 @@ def _marker_sequence(
 ) -> tuple[list[Candidate] | None, bool]:
     """返回（有序候选, 是否应清空）。
 
-    - 2+ 个候选且全是显式序号：必须按 1..K 出现，否则清空；
-    - 2+ 个候选且全是顺序词：按出现顺序；
-    - 显式序号与顺序词混排：清空；
-    - 只有一个候选：显式“第一家”可用，显式“第二家”清空，
-      顺序词交给后续单推荐。
+    显式序号按 1..K 全局连续；未命中的序号也占位，不能因为候选没匹配上
+    就把重复序号当成有效。每个类型的最终位置还必须和显式序号一致，
+    避免「第一家 Alpha，第二个套餐 Lunch，第三家 Bravo」把 Bravo 压到第二位。
     """
     markers: list[tuple[int, str]] = []
     position = 0
@@ -378,37 +376,56 @@ def _marker_sequence(
     if not markers:
         return None, False
 
-    clauses: list[tuple[int | None, Candidate]] = []
+    entries: list[tuple[int | None, list[Candidate]]] = []
     for index, (start, marker) in enumerate(markers):
         end = markers[index + 1][0] if index + 1 < len(markers) else len(reply)
         clause = reply[start + len(marker) : end]
         hits, ambiguous = _match(clause, merchants, products)
         if ambiguous:
             return None, True
-        if not hits:
-            continue
-        if len(hits) != 1 or _negated(clause):
+        if hits and _negated(clause):
             return None, True
-        clauses.append((_explicit_ordinal(marker), hits[0]))
+        if len(hits) > 1:
+            return None, True
+        entries.append((_explicit_ordinal(marker), hits))
 
+    explicit_numbers = [number for number, _ in entries if number is not None]
+    if explicit_numbers:
+        # 只有“第二家是哪家？”这类没有候选的序号：不当作候选名单
+        if not any(hits for _, hits in entries):
+            return None, False
+        # 未命中的显式序号也要占位，否则 1、2、Unknown、2 会被误判成 1、2
+        if explicit_numbers != list(range(1, len(explicit_numbers) + 1)):
+            return None, True
+        # 显式序号与顺序词混排时，顺序词子句不能再带候选
+        if any(number is None and hits for number, hits in entries):
+            return None, True
+
+        clauses = [
+            (number, hits[0])
+            for number, hits in entries
+            if number is not None and hits
+        ]
+        if not clauses:
+            return None, False
+
+        # 每个类型的压缩位置必须等于显式序号；否则「第三家」会被放到第二位
+        per_kind: dict[str, list[int]] = {}
+        for number, candidate in clauses:
+            per_kind.setdefault(candidate.kind, []).append(number)
+        for numbers in per_kind.values():
+            if numbers != list(range(1, len(numbers) + 1)):
+                return None, True
+
+        return [candidate for _, candidate in clauses], False
+
+    # 没有显式序号：全是顺序词，按出现顺序；单个候选交给单推荐
+    clauses = [hits[0] for _, hits in entries if hits]
     if not clauses:
         return None, False
     if len(clauses) == 1:
-        number, candidate = clauses[0]
-        if number is None:
-            return None, False
-        if number == 1:
-            return [candidate], False
-        return None, True
-
-    numbers = [number for number, _ in clauses]
-    if all(number is None for number in numbers):
-        return [candidate for _, candidate in clauses], False
-    if any(number is None for number in numbers):
-        return None, True
-    if numbers != list(range(1, len(numbers) + 1)):
-        return None, True
-    return [candidate for _, candidate in clauses], False
+        return None, False
+    return clauses, False
 
 
 def _single_recommendation(
