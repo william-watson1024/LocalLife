@@ -78,6 +78,15 @@ class Candidate:
         return {"id": self.id, "title": self.name}
 
 
+@dataclass(frozen=True)
+class _ListItem:
+    """列表项；number 是显式序号（没有则为 None）。"""
+
+    text: str
+    number: int | None
+    new_block: bool
+
+
 class CandidateIndex:
     """只收本轮 search_merchants / search_products 成功返回的 ui 卡片。"""
 
@@ -137,7 +146,17 @@ def build_reference_payload(
 
     # 列表符号、全角数字先在整段文本上归一化，再解析顺序
     reply = unicodedata.normalize("NFKC", reply or "")
+
+    # 同名/包含关系无法判断时，整轮引用都不建；避免“明确候选 + 歧义候选”被当成唯一命中
+    mentioned, ambiguous = _match(reply, merchants, products)
+    if ambiguous:
+        return _empty_payload(), "cleared"
+
     items = _list_items(reply)
+    if items and not _numbering_valid(items):
+        # 显式序号跳号、乱序或与无编号条目混排：数组位置对不上，清空
+        return _empty_payload(), "cleared"
+
     if len(items) >= 2:
         ordered = _ordered_from_list(items, merchants, products)
         if ordered:
@@ -146,8 +165,10 @@ def build_reference_payload(
         return _empty_payload(), "cleared"
 
     if len(items) == 1:
-        hits = _match(items[0], merchants, products)
-        if len(hits) == 1 and not _negated(items[0]):
+        hits, item_ambiguous = _match(items[0].text, merchants, products)
+        if item_ambiguous:
+            return _empty_payload(), "cleared"
+        if len(hits) == 1 and not _negated(items[0].text):
             return _payload(hits, max_items), "ok"
         if len(hits) > 1:
             return _empty_payload(), "cleared"
@@ -160,7 +181,6 @@ def build_reference_payload(
     if single is not None:
         return _payload([single], max_items), "ok"
 
-    mentioned = _match(reply, merchants, products)
     if len(mentioned) >= 2:
         # 只是并列提及（如「A、B、C 都不错」），不建立顺序引用
         return _empty_payload(), "cleared"
@@ -171,36 +191,107 @@ def payload_is_empty(payload: dict[str, list[dict[str, Any]]]) -> bool:
     return not payload.get(MERCHANTS) and not payload.get(PRODUCTS)
 
 
-def _list_items(reply: str) -> list[str]:
-    items: list[str] = []
+def _list_items(reply: str) -> list[_ListItem]:
+    items: list[_ListItem] = []
+    saw_item = False
+    saw_break = False
+
     for line in reply.splitlines():
         text = line.strip()
         if not text:
+            if saw_item:
+                saw_break = True
             continue
-        match = (
-            _NUMBERED.match(text)
-            or _BULLET.match(text)
-            or _CHINESE_NUMBERED.match(text)
-            or _ORDINAL.match(text)
-        )
-        if match is None:
+
+        match = _NUMBERED.match(text)
+        if match is not None:
+            number = _as_int(match.group(1))
+            if number is None and match.group(2):
+                number = _circled_number(match.group(2))
+            items.append(
+                _ListItem(match.group(3).strip(), number, saw_item and saw_break)
+            )
+            saw_item = True
+            saw_break = False
             continue
-        items.append((match.group(match.lastindex or 1) or "").strip())
-    return [item for item in items if item]
+
+        match = _BULLET.match(text)
+        if match is not None:
+            items.append(
+                _ListItem(match.group(1).strip(), None, saw_item and saw_break)
+            )
+            saw_item = True
+            saw_break = False
+            continue
+
+        match = _CHINESE_NUMBERED.match(text)
+        if match is not None:
+            items.append(
+                _ListItem(
+                    match.group(2).strip(),
+                    _chinese_number(match.group(1)),
+                    saw_item and saw_break,
+                )
+            )
+            saw_item = True
+            saw_break = False
+            continue
+
+        match = _ORDINAL.match(text)
+        if match is not None:
+            items.append(
+                _ListItem(
+                    match.group(2).strip(),
+                    _ordinal_number(match.group(1)),
+                    saw_item and saw_break,
+                )
+            )
+            saw_item = True
+            saw_break = False
+            continue
+
+        if saw_item:
+            saw_break = True
+
+    return [item for item in items if item.text]
+
+
+def _numbering_valid(items: list[_ListItem]) -> bool:
+    """显式序号必须从 1 开始连续；允许在空行/标题后另起一段 1..N。
+
+    跳号、乱序、重复序号，或编号条目与无编号条目混排，都让数组位置不可信。
+    """
+    numbers = [item.number for item in items]
+    if all(number is None for number in numbers):
+        return True
+    if any(number is None for number in numbers):
+        return False
+
+    expected = 1
+    for item in items:
+        number = item.number
+        if number == expected:
+            expected += 1
+        elif number == 1 and item.new_block:
+            # 新一段列表从 1 重新开始
+            expected = 2
+        else:
+            return False
+    return True
 
 
 def _ordered_from_list(
-    items: list[str],
+    items: list[_ListItem],
     merchants: list[Candidate],
     products: list[Candidate],
 ) -> list[Candidate] | None:
     ordered: list[Candidate] = []
     for item in items:
         # 否定项意味着序号里有「不推荐的第 N 家」，后续序号不可直接映射
-        if _negated(item):
+        if _negated(item.text):
             return None
-        hits = _match(item, merchants, products)
-        if len(hits) != 1:
+        hits, ambiguous = _match(item.text, merchants, products)
+        if ambiguous or len(hits) != 1:
             return None
         ordered.append(hits[0])
     return ordered or None
@@ -236,7 +327,9 @@ def _marker_sequence(
     for index, (start, marker) in enumerate(markers):
         end = markers[index + 1][0] if index + 1 < len(markers) else len(reply)
         clause = reply[start + len(marker) : end]
-        hits = _match(clause, merchants, products)
+        hits, ambiguous = _match(clause, merchants, products)
+        if ambiguous:
+            return None
         if not hits:
             continue
         if len(hits) != 1 or _negated(clause):
@@ -254,7 +347,9 @@ def _single_recommendation(
     for clause in _CLAUSE_SPLIT.split(reply):
         if not clause or _negated(clause):
             continue
-        hits = _match(clause, merchants, products)
+        hits, ambiguous = _match(clause, merchants, products)
+        if ambiguous:
+            return None
         if len(hits) == 1 and any(word in clause for word in _RECOMMEND_WORDS):
             found.append(hits[0])
     distinct = _distinct(found)
@@ -265,11 +360,17 @@ def _match(
     text: str,
     merchants: list[Candidate],
     products: list[Candidate],
-) -> list[Candidate]:
+) -> tuple[list[Candidate], bool]:
+    """返回（命中候选, 是否存在歧义命中）。
+
+    歧义命中指：命中了同名不同 id，或命中短名但短名是另一个候选名的真子串。
+    这类命中会被丢弃，但调用方必须知道它存在——否则「Alpha + 歧义的 Bravo」
+    会被误当成「只命中 Alpha」。
+    """
     candidates = list(merchants) + list(products)
     normalized = _normalize(text)
     if not normalized:
-        return []
+        return [], False
 
     names = {
         (candidate.kind, candidate.id): _normalize(candidate.name)
@@ -277,7 +378,7 @@ def _match(
     }
     names = {key: value for key, value in names.items() if value}
     if not names:
-        return []
+        return [], False
 
     spans: list[tuple[int, int, Candidate]] = []
     for candidate in candidates:
@@ -301,6 +402,7 @@ def _match(
     accepted.sort(key=lambda span: span[0])
 
     filtered: list[tuple[int, int, Candidate]] = []
+    ambiguous_found = False
     for span in accepted:
         candidate = span[2]
         name = names[(candidate.kind, candidate.id)]
@@ -315,10 +417,12 @@ def _match(
             ):
                 ambiguous = True
                 break
-        if not ambiguous:
-            filtered.append(span)
+        if ambiguous:
+            ambiguous_found = True
+            continue
+        filtered.append(span)
 
-    return _distinct([span[2] for span in filtered])
+    return _distinct([span[2] for span in filtered]), ambiguous_found
 
 
 def _distinct(candidates: Iterable[Candidate]) -> list[Candidate]:
@@ -356,6 +460,58 @@ def _normalize(text: str) -> str:
 
 def _negated(text: str) -> bool:
     return bool(_NEGATION.search(text))
+
+
+_CN_DIGITS = {
+    "一": 1,
+    "二": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+    "十": 10,
+}
+
+
+def _chinese_number(value: str) -> int | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return int(text)
+    if text == "十":
+        return 10
+    if "十" in text:
+        left, _, right = text.partition("十")
+        tens = _CN_DIGITS.get(left, 0) if left else 1
+        ones = _CN_DIGITS.get(right, 0) if right else 0
+        if not tens:
+            return None
+        return tens * 10 + ones
+    return _CN_DIGITS.get(text)
+
+
+def _ordinal_number(marker: str) -> int | None:
+    """「第一」「第 2 家」有显式序号；「首先」「最后」只表示顺序词，不算序号。"""
+    text = (marker or "").replace(" ", "")
+    if not text.startswith("第"):
+        return None
+    value = text[1:]
+    if value.endswith(("家", "个")):
+        value = value[:-1]
+    return _chinese_number(value)
+
+
+def _circled_number(value: str) -> int | None:
+    if len(value) != 1:
+        return None
+    code = ord(value)
+    if 0x2460 <= code <= 0x2473:
+        return code - 0x2460 + 1
+    return None
 
 
 def _as_int(value: Any) -> int | None:
