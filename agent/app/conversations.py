@@ -101,7 +101,11 @@ class ConversationService:
     def _trim_history(
         rows: list[dict[str, Any]], max_chars: int
     ) -> list[dict[str, Any]]:
-        """从最旧开始按字符裁剪，但至少保留最近一组 user/assistant。"""
+        """保留最近完整问答，再按剩余额度回放较新的未答消息和更早上下文。
+
+        连续失败的回合会留下多条没有 assistant 的 user 消息；旧实现把它们和
+        最近一组 user/assistant 一起当成“必须保留”，总字符数会超过上限。
+        """
         if not rows:
             return rows
 
@@ -116,26 +120,48 @@ class ConversationService:
             ),
             None,
         )
+
         if last_assistant is None:
-            # 没有 assistant：至少保留最后一条（正常是 user）
-            tail_start = len(rows) - 1
-        else:
-            tail_start = last_assistant
-            for index in range(last_assistant - 1, -1, -1):
-                if rows[index]["role"] == "user":
-                    tail_start = index
+            # 没有完整问答：只保留最近的未答消息，至少保留最后一条
+            start = len(rows)
+            total = 0
+            for index in range(len(rows) - 1, -1, -1):
+                length = size(rows[index])
+                if start < len(rows) and total + length > max_chars:
                     break
+                total += length
+                start = index
+            return _from_user(rows[start:])
 
-        total = sum(size(row) for row in rows)
-        start = 0
-        while start < tail_start and total > max_chars:
-            total -= size(rows[start])
-            start += 1
+        # 最近一组 user/assistant 是必须保留的核心
+        core_start = last_assistant
+        for index in range(last_assistant - 1, -1, -1):
+            if rows[index]["role"] == "user":
+                core_start = index
+                break
+        core = rows[core_start : last_assistant + 1]
+        total = sum(size(row) for row in core)
 
-        # 回放必须从 user 开始；丢掉截断后落单的 assistant / tool
-        while start < len(rows) and rows[start]["role"] != "user":
-            start += 1
-        return rows[start:]
+        # 1) 核心之后是未答 user 消息：从新到旧保留一个连续后缀
+        tail_start = len(rows)
+        for index in range(len(rows) - 1, last_assistant, -1):
+            length = size(rows[index])
+            if total + length > max_chars:
+                break
+            total += length
+            tail_start = index
+
+        # 2) 更早的上下文：从新到旧继续加，直到额度用完
+        head_start = core_start
+        for index in range(core_start - 1, -1, -1):
+            length = size(rows[index])
+            if total + length > max_chars:
+                break
+            total += length
+            head_start = index
+
+        selected = rows[head_start:core_start] + core + rows[tail_start:]
+        return _from_user(selected)
 
     def latest_assistant_id(self, conversation_id: int) -> int | None:
         """当前最新 assistant 消息 id；推荐引用只能和它对齐。"""
@@ -414,3 +440,11 @@ class ConversationService:
         if not isinstance(data, list):
             return []
         return [ToolCall.from_payload(item) for item in data if isinstance(item, dict)]
+
+
+def _from_user(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """回放必须从 user 开始；丢掉截断后落单的 assistant / tool。"""
+    start = 0
+    while start < len(rows) and rows[start]["role"] != "user":
+        start += 1
+    return rows[start:]
