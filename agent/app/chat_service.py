@@ -115,20 +115,22 @@ class ChatService:
         # 整轮 150s + 30s 余量：锁至少比整轮活得久，避免多轮模型调用期间被接管
         lock_ttl = int(self._settings.turn_timeout_seconds) + 30
         existing_id = int(conversation["id"]) if conversation is not None else None
-        owner_id: int | None = None
+        # 先登记 owner，再把 claim 放进清理范围：claim 的 DB 线程可能已经写入锁，
+        # 随后协程被取消；此时只有按本轮 token release 才能把锁还回去。
+        owner_id: int | None = existing_id
 
-        if existing_id is not None:
-            self._require_remaining(deadline)
-            claimed = await self._await_thread_shielded(
-                self._conversations.claim_turn,
-                existing_id,
-                token,
-                lock_ttl,
-            )
-            if not claimed:
-                raise AgentError.conflict("会话正在生成回复，请稍后再试")
-            owner_id = existing_id
         try:
+            if existing_id is not None:
+                self._require_remaining(deadline)
+                claimed = await self._await_thread_shielded(
+                    self._conversations.claim_turn,
+                    existing_id,
+                    token,
+                    lock_ttl,
+                )
+                if not claimed:
+                    raise AgentError.conflict("会话正在生成回复，请稍后再试")
+
             await self._limiter.acquire(auth.user_id)
 
             history: list[LlmMessage] = []
@@ -282,15 +284,16 @@ class ChatService:
                             request, call, prepared
                         )
                         messages.append(LlmMessage.tool(call.id, result.model_text))
-                        yield (
-                            "tool",
-                            {
-                                "callId": call_id,
-                                "name": name,
-                                "status": "ok" if ok else "error",
-                                "summary": result.summary,
-                            },
-                        )
+                        tool_event: dict[str, Any] = {
+                            "callId": call_id,
+                            "name": name,
+                            "status": "ok" if ok else "error",
+                            "summary": result.summary,
+                        }
+                        if ok and result.ui is not None:
+                            # 卡片数据同样来自 cards.py 白名单，不直接透传 Java 实体
+                            tool_event["data"] = result.ui
+                        yield ("tool", tool_event)
                         logger.info(
                             "Agent tool done conversation_id=%s name=%s status=%s elapsed_ms=%d",
                             prepared.conversation_id,
@@ -316,11 +319,15 @@ class ChatService:
             if content is None:
                 raise TurnError("模型没有生成最终回复")
 
-            # 成功路径：必须先落库成功，才允许发 message / done
+            # 成功路径：必须先落库成功，才允许发 message / done。
+            # _finish_turn 会按剩余截止等待 DB；超时则不再发 message/done。
             if await request.is_disconnected():
                 raise ClientDisconnected()
+            assistant_id = await self._finish_turn(
+                prepared, content, usage, prepared.deadline
+            )
+            # 落库过程中可能刚好越过截止时间：先确认还在窗口内，再记成功、发事件
             self._require_remaining(prepared.deadline)
-            assistant_id = await self._finish_turn(prepared, content, usage)
             logger.info(
                 "Chat completed user_id=%s conversation_id=%s user_message_id=%s "
                 "assistant_message_id=%s prompt_tokens=%s completion_tokens=%s "
@@ -337,6 +344,8 @@ class ChatService:
             # 客户端已断开时 DB 仍要等完，但不要再往断掉的连接写事件
             if await request.is_disconnected():
                 return
+            # 再做一次检查，避免 is_disconnected 的等待跨过截止时间
+            self._require_remaining(prepared.deadline)
             yield ("message", {"content": content})
             yield (
                 "done",
@@ -471,19 +480,55 @@ class ChatService:
             )
 
     async def _finish_turn(
-        self, prepared: PreparedTurn, content: str, usage: Usage
+        self, prepared: PreparedTurn, content: str, usage: Usage, deadline: float
     ) -> int:
-        # to_thread 一旦开始，取消 await 不等于事务回滚；必须等 DB 线程真正结束
-        return await self._await_thread_shielded(
-            self._conversations.finish_turn,
-            prepared.user_id,
-            prepared.conversation_id,
-            content,
-            [],
-            usage.prompt_tokens,
-            usage.completion_tokens,
-            prepared.lock_token,
+        """落库收尾：开始前检查截止，开始后等 DB 线程结束，超时不再发成功事件。
+
+        to_thread 一旦开始，取消 await 不等于事务回滚；所以这里先按 remaining
+        等待，超时后仍 await 线程结束，再把 TurnTimeout 抛给 SSE 层。
+        """
+        remaining = self._remaining(deadline)
+        if remaining <= 0.05:
+            raise TurnTimeout()
+
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                self._conversations.finish_turn,
+                prepared.user_id,
+                prepared.conversation_id,
+                content,
+                [],
+                usage.prompt_tokens,
+                usage.completion_tokens,
+                prepared.lock_token,
+            )
         )
+        try:
+            assistant_id = await asyncio.wait_for(
+                asyncio.shield(task), timeout=remaining
+            )
+        except asyncio.TimeoutError:
+            # wait_for 只取消 shield，不取消线程；等 DB 真正结束再按超时收尾
+            with contextlib.suppress(Exception):
+                await self._wait_thread_task(task)
+            logger.warning(
+                "Agent persistence exceeded turn deadline conversation_id=%s",
+                prepared.conversation_id,
+            )
+            raise TurnTimeout() from None
+        except asyncio.CancelledError:
+            # 客户端断开：等 DB 线程结束，避免把它当成已回滚
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._wait_thread_task(task)
+            raise
+
+        if self._remaining(deadline) <= 0:
+            logger.warning(
+                "Agent persistence finished after deadline conversation_id=%s",
+                prepared.conversation_id,
+            )
+            raise TurnTimeout()
+        return assistant_id
 
     async def _run_db(self, deadline: float, fn: Any, *args: Any) -> Any:
         self._require_remaining(deadline)
@@ -515,8 +560,8 @@ class ChatService:
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
-                await task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._wait_thread_task(task)
             conversation_id = holder.get("conversation_id")
             if conversation_id is not None:
                 await self._release_safely(conversation_id, token)
@@ -528,9 +573,34 @@ class ChatService:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             # 先等线程结束，再把取消继续抛给生成器
-            with contextlib.suppress(Exception):
-                await task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._wait_thread_task(task)
             raise
+
+    async def _wait_thread_task(self, task: "asyncio.Task[Any]") -> Any:
+        """等待 DB 线程任务结束；重复取消也不提前返回。
+
+        取消只影响 await，不会让线程回滚。这里把取消记下来，等 task 真正结束后
+        再把 CancelledError 抛回去，避免提前 release 后 DB 线程又写入。
+        """
+        cancelled = False
+        while True:
+            try:
+                result = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+                if task.done():
+                    with contextlib.suppress(Exception):
+                        task.result()
+                    raise
+                continue
+            except Exception:
+                if cancelled:
+                    raise asyncio.CancelledError() from None
+                raise
+            if cancelled:
+                raise asyncio.CancelledError()
+            return result
 
     async def _release_safely(self, conversation_id: int | None, token: str) -> None:
         if conversation_id is None or not token:
@@ -543,8 +613,8 @@ class ChatService:
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
-                await task
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._wait_thread_task(task)
             raise
         except Exception:
             logger.warning(

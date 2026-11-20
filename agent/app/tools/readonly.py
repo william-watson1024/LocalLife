@@ -28,6 +28,9 @@ from .cards import (
 )
 
 ORDER_STATUSES = {10, 20, 30, 40, 50, 60, 70, 80}
+# 只有这两个状态的订单还能在现有订单页查看/出示到店券；已退款、退款中、取消、超时等
+# 即使 orders.voucher_code 还留着历史值，也不能报告为「有券」。
+VOUCHER_VISIBLE_STATUSES = {20, 60}
 ORDER_NO_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 PRODUCT_SORTS = {"price-asc", "price-desc", "stock"}
 
@@ -436,8 +439,10 @@ class GetOrder(_BackendTool):
 class GetVoucherStatus(_BackendTool):
     name = "get_voucher_status"
     description = (
-        "查订单到店券状态：是否有券码、订单状态、核销时间、订单页入口。"
-        "绝对不返回 8 位券码。用户问券码是多少时，只能回答「到订单详情页查看到店券」并给出 orderUrl。"
+        "查订单到店券状态：是否有可查看的券、订单状态、核销时间、订单页入口。"
+        "hasVoucher=true 只表示订单状态为已支付或已核销且仍有券记录：已支付=可用，"
+        "已核销=已使用，退款中/已退款/取消/超时等一律 false。绝对不返回 8 位券码。"
+        "用户问券码是多少时，只能回答「到订单详情页查看到店券」并给出 orderUrl。"
     )
 
     def parameters(self) -> dict[str, Any]:
@@ -455,34 +460,42 @@ class GetVoucherStatus(_BackendTool):
                 f"/api/orders/{order_no}/voucher", context.token
             )
             voucher = _dict(data)
+            status = _as_status(voucher.get("status"))
             card = voucher_status_card(
                 order_no,
-                has_voucher=bool(voucher.get("voucherCode")),
-                order_status=_as_status(voucher.get("status")),
+                has_voucher=_voucher_visible(status, voucher),
+                order_status=status,
                 verified_at=voucher.get("verifiedAt"),
             )
         except BackendError:
-            # 未支付/已取消等状态 voucher 接口会拒；退回订单详情给状态，不给券码
+            # 未支付/已取消/已退款等状态 voucher 接口会拒；退回订单详情给状态，
+            # 但不能用历史的 voucher_code 是否非空来判断可用性。
             order = _dict(
                 await self._backend.get(f"/api/orders/{order_no}", context.token)
             )
+            status = _as_status(order.get("status"))
             card = voucher_status_card(
                 order_no,
-                has_voucher=bool(order.get("voucherCode")),
-                order_status=_as_status(order.get("status")),
+                has_voucher=_voucher_visible(status, order),
+                order_status=status,
                 verified_at=order.get("verifiedAt"),
             )
 
         status_text = card.get("orderStatus") or "未知"
-        summary = (
-            f"有券码，订单状态：{status_text}"
-            if card["hasVoucher"]
-            else f"暂无可用券码，订单状态：{status_text}"
-        )
+        if card["hasVoucher"] and status == 60:
+            summary = "券码已核销，订单状态：已核销"
+        elif card["hasVoucher"]:
+            summary = f"有可用券码，订单状态：{status_text}"
+        else:
+            summary = f"暂无可用券码，订单状态：{status_text}"
         return success(
             {
                 "voucherStatus": card,
-                "note": "券码不在对话中展示，请到订单详情页查看。",
+                "note": (
+                    "hasVoucher=true 且 orderStatus=已支付 表示可用；"
+                    "orderStatus=已核销 表示已核销；其余状态为已失效。"
+                    "券码不在对话中展示，请到订单详情页查看。"
+                ),
             },
             summary,
             {"type": "voucherStatus", "item": card},
@@ -503,6 +516,11 @@ def _as_status(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _voucher_visible(status: int | None, raw: dict[str, Any]) -> bool:
+    """订单状态允许查看且确有券记录，才算 hasVoucher；不看已退款单的历史券码。"""
+    return status in VOUCHER_VISIBLE_STATUSES and bool(raw.get("voucherCode"))
 
 
 def _order_status_text(status: Any) -> str:
