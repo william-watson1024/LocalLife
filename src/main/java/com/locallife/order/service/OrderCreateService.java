@@ -3,19 +3,20 @@ package com.locallife.order.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.common.redis.RedisLock;
 import com.locallife.common.security.AbuseGuard;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RLock;
+import org.redisson.api.RedissonClient;
+import org.redisson.client.RedisException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
-import java.util.UUID;
 
 /**
  * 下单入口：幂等 → 防刷（频控 + 用户级锁 + 待支付上限）→ 真正下单，真正的落库在 {@link OrderService#create}。
@@ -37,7 +38,7 @@ import java.util.UUID;
  *   <li><b>待支付上限</b>兜住「不停下单占库存」，最多同时挂 3 笔。</li>
  * </ol>
  * 后两道是配对的：没有锁，两个并发请求可以同时数到 2 笔、各自插入，最后挂 4 笔。
- * 锁的 TTL 只做崩溃兜底，正常路径在 finally 里释放。
+ * 持锁时由 Redisson 看门狗续期，正常路径在 finally 里释放。
  */
 @Slf4j
 @Service
@@ -52,16 +53,13 @@ public class OrderCreateService {
     private final StringRedisTemplate redis;
     private final OrderTimeoutPublisher timeoutPublisher;
     private final AbuseGuard abuseGuard;
-    private final RedisLock redisLock;
+    private final RedissonClient redisson;
 
     @Value("${order.idempotent-ttl-minutes:30}")
     private long idempotentTtlMinutes;
 
     @Value("${abuse.pending-orders.max:3}")
     private int maxPendingOrders;
-
-    @Value("${abuse.pending-orders.lock-ttl-seconds:10}")
-    private long pendingLockTtlSeconds;
 
     /** 这次请求对幂等键的处置结果 */
     private enum Claim {
@@ -86,15 +84,9 @@ public class OrderCreateService {
             // 先幂等、后限流：重试命中已有订单在上面的 DONE 分支就返回了，不会被多算一次额度
             abuseGuard.checkOrderCreate(userId);
 
-            // 把「数待支付 → 插单」串行化。锁只在这几行之间持有，TTL 只防进程崩溃。
-            String lockKey = PENDING_LOCK_PREFIX + userId;
-            String owner = UUID.randomUUID().toString();
-            RedisLock.Acquire acquired = redisLock.tryLock(lockKey, owner,
-                    Duration.ofSeconds(Math.max(1, pendingLockTtlSeconds)));
-            if (acquired == RedisLock.Acquire.BUSY) {
-                // 不排队：等锁只是把线程挂在这里，拿不到就给用户一个明确的「稍后重试」
-                throw new BizException(ResultCode.BIZ_ERROR, "下单处理中，请稍后重试");
-            }
+            // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
+            RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
+            boolean acquired = tryPendingOrderLock(lock);
             Order order;
             try {
                 requirePendingOrdersBelow(userId);
@@ -102,11 +94,10 @@ public class OrderCreateService {
                 order = orderService.create(userId, productId, quantity, userCouponId);
                 if (claim == Claim.HELD) markDone(key, order.getOrderNo());
             } finally {
-                // Redis 不可用时本来就没拿到锁，不需要释放
-                if (acquired == RedisLock.Acquire.LOCKED) redisLock.unlock(lockKey, owner);
+                if (acquired) unlockPendingOrderLock(lock);
             }
 
-            // 锁已释放：发消息再慢也拖不住同一个用户的下一次下单。
+            // 发消息放在解锁之后，缩短持锁时间。
             // 走到这里事务已经提交（代理在 create 返回前提交），所以这才是「提交后发消息」。
             // 发送失败由发布器自己吞掉，绝不能反过来影响已经建好的订单。
             timeoutPublisher.scheduleClose(order);
@@ -115,6 +106,24 @@ public class OrderCreateService {
             // 这次没下成，把认领还回去，让用户能用同一个 requestId 重试
             if (claim == Claim.HELD) release(key);
             throw e;
+        }
+    }
+
+    private boolean tryPendingOrderLock(RLock lock) {
+        try {
+            if (lock.tryLock()) return true;
+        } catch (RedisException e) {
+            log.warn("[下单锁] Redis 不可用，本次不串行化 key={}", lock.getName(), e);
+            return false;
+        }
+        throw new BizException(ResultCode.BIZ_ERROR, "下单处理中，请稍后重试");
+    }
+
+    private void unlockPendingOrderLock(RLock lock) {
+        try {
+            lock.unlock();
+        } catch (RedisException | IllegalMonitorStateException e) {
+            log.warn("[下单锁] 释放失败 key={}", lock.getName(), e);
         }
     }
 
@@ -127,8 +136,7 @@ public class OrderCreateService {
      * <p>
      * <b>调用方必须已经持有 {@code lock:order:pending:{userId}}</b>。先查后插之间没有行锁：
      * 两个并发请求可以同时读到 2 笔、各自插入，最后挂 4 笔。串行化靠外面那把用户级锁，
-     * 不能靠这里再查一次。Redis 挂掉时锁拿不到，这条上限会退化成「尽力而为」——见
-     * {@link RedisLock.Acquire#UNAVAILABLE}。
+     * 不能靠这里再查一次。Redis 不可用时，这条上限会退化成「尽力而为」。
      */
     private void requirePendingOrdersBelow(Long userId) {
         if (maxPendingOrders <= 0) return;
