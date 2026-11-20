@@ -690,7 +690,8 @@ class ChatService:
                 budget_remaining=budget_remaining,
                 error_code=error_code,
             ).log()
-            # finish_turn 正常路径已删锁；这里兜住超时、断线、上游失败、落库冲突。
+            # finish_turn 不再删锁：引用写完后才在这里按 owner token 释放，
+            # 避免下一轮在 assistant 已落库、Redis 引用还没写的窗口里被接纳。
             await self._release_safely(
                 prepared.conversation_id, prepared.lock_token
             )
@@ -845,6 +846,9 @@ class ChatService:
                 usage.prompt_tokens,
                 usage.completion_tokens,
                 prepared.lock_token,
+                # 锁留到引用写完后由 generator finally 释放，避免下一轮在
+                # assistant 已落库、Redis 引用还没写的窗口里被接纳
+                release_lock=False,
             )
         )
         try:

@@ -318,8 +318,13 @@ class ConversationService:
         prompt_tokens: int,
         completion_tokens: int,
         token: str,
+        release_lock: bool = True,
     ) -> int:
-        """Persist the assistant message and release the turn lock atomically."""
+        """Persist the assistant message; optionally release the turn lock.
+
+        ``release_lock=False`` keeps the lock after the assistant commit so the
+        stream can write Redis references before another turn is admitted.
+        """
         tool_calls_json = (
             json.dumps([call.to_payload() for call in tool_calls], ensure_ascii=False)
             if tool_calls
@@ -356,7 +361,8 @@ class ConversationService:
                         "UPDATE agent_conversation SET updated_at = NOW() WHERE id = %s",
                         (conversation_id,),
                     )
-                    self._delete_lock(cursor, conversation_id, token)
+                    if release_lock:
+                        self._delete_lock(cursor, conversation_id, token)
                 conn.commit()
                 return assistant_message_id
             except Exception:
