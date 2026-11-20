@@ -12,6 +12,7 @@ from redis.asyncio import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .auth import Authenticator
+from .backend import BackendClient
 from .chat_service import ChatService
 from .config import Settings
 from .conversations import ConversationService
@@ -20,6 +21,7 @@ from .errors import AgentError, ClientDisconnected, error_body
 from .limiter import RateLimiter
 from .llm.deepseek import DeepSeekClient
 from .routes import router
+from .tools.readonly import build_readonly_tools
 from .tools.registry import ToolRegistry
 from .trace import TraceIdMiddleware, configure_logging, trace_id_var
 
@@ -43,13 +45,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm = DeepSeekClient(settings)
     limiter = RateLimiter(settings, redis)
     conversations = ConversationService(settings, database)
-    tools = ToolRegistry([])
+    backend = BackendClient(settings)
+    tools = ToolRegistry(build_readonly_tools(backend))
     chat_service = ChatService(settings, llm, tools, conversations, limiter)
 
     app.state.settings = settings
     app.state.authenticator = Authenticator(settings, database)
     app.state.conversations = conversations
     app.state.chat_service = chat_service
+    app.state.backend = backend
 
     logger.info(
         "Agent service started model=%s enabled=%s api_key=%s",
@@ -60,6 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await backend.close()
         await llm.close()
         await limiter.close()
 

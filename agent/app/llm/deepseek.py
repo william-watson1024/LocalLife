@@ -37,11 +37,20 @@ class DeepSeekClient:
         )
 
     async def chat(
-        self, messages: list[LlmMessage], tools: list[AgentTool]
+        self,
+        messages: list[LlmMessage],
+        tools: list[AgentTool],
+        timeout: float | None = None,
     ) -> LlmResponse:
         if not self._settings.has_api_key:
             raise AgentError.unavailable("Agent 未配置模型密钥")
 
+        # 整轮截止可能比单次模型上限更早到：谁小用谁
+        effective_timeout = (
+            self._total_timeout
+            if timeout is None
+            else max(0.1, min(self._total_timeout, timeout))
+        )
         body = self._build_body(messages, tools)
         logger.debug(
             "DeepSeek request model=%s stream=false thinking=disabled tools=%s messages=%d",
@@ -59,11 +68,11 @@ class DeepSeekClient:
                     headers={"Authorization": f"Bearer {self._settings.llm_api_key}"},
                     json=body,
                 ),
-                timeout=self._total_timeout,
+                timeout=effective_timeout,
             )
             response.raise_for_status()
         except asyncio.TimeoutError:
-            logger.warning("DeepSeek total timeout seconds=%s", self._total_timeout)
+            logger.warning("DeepSeek total timeout seconds=%s", effective_timeout)
             raise AgentError.upstream("模型服务暂时不可用，请稍后再试") from None
         except httpx.HTTPStatusError as exc:
             # Do not print the upstream body: it can echo request fragments.

@@ -8,8 +8,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
-from .chat_service import ChatService, PreparedChat
+from .auth import AuthContext
+from .chat_service import ChatService, PreparedTurn
 from .errors import AgentError, ClientDisconnected
 from .trace import trace_id_var
 
@@ -18,8 +20,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agent")
 
 
-async def require_user(request: Request) -> int:
-    return await request.app.state.authenticator.user_id(request)
+async def require_auth(request: Request) -> AuthContext:
+    return await request.app.state.authenticator.authenticate(request)
 
 
 @router.get("/health")
@@ -35,36 +37,49 @@ async def health(request: Request) -> JSONResponse:
 
 
 @router.post("/chat")
-async def chat(request: Request, user_id: int = Depends(require_user)) -> Response:
+async def chat(
+    request: Request, auth: AuthContext = Depends(require_auth)
+) -> Response:
     payload = await _read_json(request)
     conversation_id = _optional_int(payload.get("conversationId"), "conversationId")
 
+    service: ChatService = request.app.state.chat_service
     try:
-        prepared = await request.app.state.chat_service.prepare(
-            request, user_id, conversation_id, payload.get("message")
+        prepared = await service.prepare(
+            request, auth, conversation_id, payload.get("message")
         )
     except ClientDisconnected:
-        logger.info("Client disconnected before model completed user_id=%s", user_id)
+        logger.info("Client disconnected before model completed user_id=%s", auth.user_id)
         return Response(status_code=499)
 
+    # begin 成功、首帧前断开：控制器用 owner token 释放，不等 TTL
     if await request.is_disconnected():
+        await service.discard(prepared)
         return Response(status_code=499)
 
-    return StreamingResponse(
-        _event_stream(request, prepared),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    try:
+        return StreamingResponse(
+            _event_stream(service, request, prepared),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+            # 生成器可能一帧都没开始就被取消；BackgroundTask 仍会按 owner token 兜底释放
+            background=BackgroundTask(service.discard, prepared),
+        )
+    except Exception:
+        await service.discard(prepared)
+        raise
 
 
 @router.get("/conversations")
-async def conversations(request: Request, user_id: int = Depends(require_user)) -> JSONResponse:
+async def conversations(
+    request: Request, auth: AuthContext = Depends(require_auth)
+) -> JSONResponse:
     rows = await asyncio.to_thread(
-        request.app.state.conversations.recent, user_id, 20
+        request.app.state.conversations.recent, auth.user_id, 20
     )
     data = [
         {
@@ -82,11 +97,11 @@ async def conversations(request: Request, user_id: int = Depends(require_user)) 
 async def conversation_detail(
     request: Request,
     conversation_id: int,
-    user_id: int = Depends(require_user),
+    auth: AuthContext = Depends(require_auth),
 ) -> JSONResponse:
     service = request.app.state.conversations
     conversation = await asyncio.to_thread(
-        service.require_owned, user_id, conversation_id
+        service.require_owned, auth.user_id, conversation_id
     )
     rows = await asyncio.to_thread(service.messages, conversation_id)
     data = {
@@ -132,44 +147,18 @@ def _ok(request: Request, data: Any) -> dict[str, Any]:
     }
 
 
-async def _event_stream(request: Request, prepared: PreparedChat):
-    meta = _sse(
-        "meta",
-        {
-            "conversationId": prepared.conversation_id,
-            # 契约：messageId 是本轮 user 消息，assistant 消息不回传给前端
-            "messageId": prepared.user_message_id,
-        },
-    )
-    message = _sse("message", {"content": prepared.content})
-    done = _sse(
-        "done",
-        {
-            "usage": {
-                "promptTokens": prepared.usage.prompt_tokens,
-                "completionTokens": prepared.usage.completion_tokens,
-                "totalTokens": prepared.usage.total_tokens,
-            }
-        },
-    )
-    error = _sse("error", {"code": 1000, "message": "回复生成中断"})
-
+async def _event_stream(
+    service: ChatService, request: Request, prepared: PreparedTurn
+):
     try:
-        if await request.is_disconnected():
-            return
-        yield meta
-        if await request.is_disconnected():
-            return
-        yield message
-        if await request.is_disconnected():
-            return
-        yield done
+        async for event, data in service.stream_turn(request, prepared):
+            yield _sse(event, data)
     except asyncio.CancelledError:
         raise
     except Exception:
         logger.exception("SSE write failed")
         try:
-            yield error
+            yield _sse("error", {"code": 1000, "message": "回复生成中断"})
         except Exception:
             pass
 

@@ -2,39 +2,73 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import uuid
-from dataclasses import dataclass
-from typing import Any, Coroutine
+from dataclasses import dataclass, field
+from typing import Any, AsyncIterator, Coroutine, TypeVar
 
 from fastapi import Request
 
+from .auth import AuthContext
 from .config import Settings
 from .conversations import ConversationService, StartedTurn
 from .errors import AgentError, ClientDisconnected
 from .limiter import RateLimiter
 from .llm.deepseek import DeepSeekClient
-from .llm.models import LlmMessage, LlmResponse, Usage
+from .llm.models import LlmMessage, LlmResponse, ToolCall, Usage
+from .tools.base import AgentTool, ToolContext, ToolResult, failure
 from .tools.registry import ToolRegistry
+from .trace import trace_id_var
 
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (
-    "你是本地生活消费平台的智能助手。用简洁、准确的中文回答用户关于商家、套餐、优惠券和订单的问题；"
-    "不确定的信息不要编造。"
+    "你是本地生活消费平台的智能助手。用简洁、准确的中文回答商家、套餐、优惠券和订单问题。\n"
+    "【取数与筛选规则】\n"
+    "1. 商家、套餐、券、订单、到店券状态必须通过工具查询，不能编造；工具返回 error 时不要假装成功。\n"
+    "2. search_merchants 的 keyword 是地址/店名/标签的文本匹配：「国贸附近」传 keyword=国贸，"
+    "不是距离检索；菜系用 category。\n"
+    "3. 「两人 300」是总预算，不要传 maxAvgPrice；只有用户明确说「人均 300」才传人均预算。\n"
+    "4. search_products 的 maxPrice 是套餐单价，不是订单总价；订单总价必须用 quote_order 估算。\n"
+    "5. 工具只返回服务端筛选后的前 N 条，不承诺覆盖全量候选；回答时说「以下是我筛选到的」，"
+    "不要说「只有这些」或「全部」。\n"
+    "6. list_my_coupons 只查未使用券；券是否最终可抵扣以 quote_order 的 couponApplied 为准。\n"
+    "7. quote_order 是估算，不扣库存、不锁券；inStock=false 时明确告诉用户买不了及剩余库存。\n"
+    "【订单状态】10 待支付，20 已支付，30 已取消，40 已超时关闭，50 异常，60 已核销，"
+    "70 退款中，80 已退款。\n"
+    "【指代】用户说「第二家」「刚才那家」时，只有历史文本能明确解析出店名/顺序才查询；"
+    "解析不了必须先问「您指哪一家/哪个套餐」，不要猜。\n"
+    "【券码安全】任何情况下都不要输出 8 位券码，也不要把券码写进回复。"
+    "用户问券码时，只回答「到订单详情页查看到店券」，并给出订单页入口。\n"
+    "【回复】先给结论，再给关键信息；不要罗列内部字段或 id，除非用户明确需要。"
 )
 
 # 本轮 user 也计入上限：最多回放 19 条历史 + 1 条本轮 user = 20 条。
 CONTEXT_MESSAGE_LIMIT = 20
 HISTORY_MESSAGE_LIMIT = CONTEXT_MESSAGE_LIMIT - 1
 
+_T = TypeVar("_T")
+
 
 @dataclass(frozen=True)
-class PreparedChat:
+class PreparedTurn:
     conversation_id: int
     user_message_id: int
-    content: str
-    usage: Usage
+    user_id: int
+    trace_id: str
+    lock_token: str = field(repr=False)
+    auth_token: str = field(repr=False)
+    messages: list[LlmMessage]
+    deadline: float
+
+
+class TurnTimeout(Exception):
+    """整轮 150s 硬截止已到。"""
+
+
+class TurnError(Exception):
+    """开流后的可预期业务失败；只发 SSE error。"""
 
 
 class ChatService:
@@ -55,16 +89,20 @@ class ChatService:
     async def prepare(
         self,
         request: Request,
-        user_id: int,
+        auth: AuthContext,
         conversation_id: int | None,
         raw_message: object,
-    ) -> PreparedChat:
+    ) -> PreparedTurn:
+        deadline = asyncio.get_running_loop().time() + self._settings.turn_timeout_seconds
         message = self._normalize(raw_message)
 
         conversation: dict[str, Any] | None = None
         if conversation_id is not None:
-            conversation = await asyncio.to_thread(
-                self._conversations.require_owned, user_id, conversation_id
+            conversation = await self._run_db(
+                deadline,
+                self._conversations.require_owned,
+                auth.user_id,
+                conversation_id,
             )
 
         # 未启用 / 缺 key 不占用限流额度
@@ -73,98 +111,480 @@ class ChatService:
         if not self._settings.has_api_key:
             raise AgentError.unavailable("Agent 未配置模型密钥")
 
-        # 数据库行锁：同一会话只允许一轮生成。
-        # 新会话的 conversation + lock + user 在同一个事务里提交，提交前列表查不到，
-        # 提交后锁已经在，所以不会出现「会话可见但第一轮没上锁」的窗口。
         token = uuid.uuid4().hex
-        lock_ttl = max(60, int(self._settings.llm_timeout_seconds) + 30)
+        # 整轮 150s + 30s 余量：锁至少比整轮活得久，避免多轮模型调用期间被接管
+        lock_ttl = int(self._settings.turn_timeout_seconds) + 30
         existing_id = int(conversation["id"]) if conversation is not None else None
+        owner_id: int | None = None
 
         if existing_id is not None:
-            claimed = await asyncio.to_thread(
-                self._conversations.claim_turn, existing_id, token, lock_ttl
+            self._require_remaining(deadline)
+            claimed = await self._await_thread_shielded(
+                self._conversations.claim_turn,
+                existing_id,
+                token,
+                lock_ttl,
             )
             if not claimed:
                 raise AgentError.conflict("会话正在生成回复，请稍后再试")
-
-        started: StartedTurn | None = None
+            owner_id = existing_id
         try:
-            await self._limiter.acquire(user_id)
+            await self._limiter.acquire(auth.user_id)
 
             history: list[LlmMessage] = []
             if existing_id is not None:
-                history = await asyncio.to_thread(
+                history = await self._run_db(
+                    deadline,
                     self._conversations.history,
                     existing_id,
                     HISTORY_MESSAGE_LIMIT,
                 )
-                started = await asyncio.to_thread(
+                self._require_remaining(deadline)
+                started = await self._await_thread_shielded(
                     self._conversations.start_existing_turn,
-                    user_id,
+                    auth.user_id,
                     existing_id,
                     message,
                     token,
                 )
             else:
-                started = await asyncio.to_thread(
-                    self._conversations.start_new_turn,
-                    user_id,
+                self._require_remaining(deadline)
+                started = await self._start_new_turn(
+                    auth.user_id,
                     self._title(message),
                     message,
                     token,
                     lock_ttl,
                 )
 
+            owner_id = started.conversation_id
             messages: list[LlmMessage] = [LlmMessage.system(SYSTEM_PROMPT)]
             messages.extend(history)
             messages.append(LlmMessage.user(message))
 
-            response = await self._await_with_disconnect(
-                request, self._llm.chat(messages, self._tools.all())
-            )
-            content = response.content
-            if content is None or not content.strip():
-                if response.has_tool_calls:
-                    raise AgentError.upstream("模型请求了暂不支持的工具")
-                raise AgentError.upstream("模型没有返回内容")
-
-            if await request.is_disconnected():
-                raise ClientDisconnected()
-
-            assistant_id = await asyncio.to_thread(
-                self._conversations.finish_turn,
-                user_id,
-                started.conversation_id,
-                content,
-                response.tool_calls,
-                response.usage.prompt_tokens,
-                response.usage.completion_tokens,
-                token,
-            )
-
-            logger.info(
-                "Chat completed user_id=%s conversation_id=%s user_message_id=%s "
-                "assistant_message_id=%s prompt_tokens=%s completion_tokens=%s",
-                user_id,
-                started.conversation_id,
-                started.user_message_id,
-                assistant_id,
-                response.usage.prompt_tokens,
-                response.usage.completion_tokens,
-            )
-            return PreparedChat(
+            return PreparedTurn(
                 conversation_id=started.conversation_id,
                 user_message_id=started.user_message_id,
-                content=content,
-                usage=response.usage,
+                user_id=auth.user_id,
+                trace_id=trace_id_var.get(),
+                lock_token=token,
+                auth_token=auth.token,
+                messages=messages,
+                deadline=deadline,
             )
-        finally:
-            # finish_turn 正常路径已删除锁；这里兜住模型失败、断线、落库失败。
-            release_id = started.conversation_id if started is not None else existing_id
-            if release_id is not None:
-                await asyncio.to_thread(
-                    self._conversations.release_turn, release_id, token
+        except TurnTimeout:
+            await self._release_safely(owner_id, token)
+            raise AgentError.system("服务繁忙，请稍后再试") from None
+        except BaseException:
+            # 429 / 404 / 断线 / 落库失败都要把本轮锁按 owner token 还回去
+            await self._release_safely(owner_id, token)
+            raise
+
+    async def discard(self, prepared: PreparedTurn) -> None:
+        """首帧前客户端断开：控制器用 owner token 释放锁。"""
+        await self._release_safely(prepared.conversation_id, prepared.lock_token)
+
+    async def stream_turn(
+        self, request: Request, prepared: PreparedTurn
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        """成功固定顺序：meta → tool* → 落库 → message → done。
+
+        开流后所有失败只发 SSE error，不再试图改变 HTTP 状态。
+        """
+        messages = list(prepared.messages)
+        usage = Usage.empty()
+        tool_calls_used = 0
+        tools_disabled = False
+        content: str | None = None
+
+        try:
+            if await request.is_disconnected():
+                return
+            yield (
+                "meta",
+                {
+                    "conversationId": prepared.conversation_id,
+                    # 契约：messageId 是本轮 user 消息，assistant 消息不回传给前端
+                    "messageId": prepared.user_message_id,
+                },
+            )
+            if await request.is_disconnected():
+                return
+
+            for step in range(1, self._settings.tool_max_steps + 1):
+                self._require_remaining(prepared.deadline)
+                if await request.is_disconnected():
+                    raise ClientDisconnected()
+
+                final_step = step == self._settings.tool_max_steps
+                allow_tools = (
+                    not final_step
+                    and not tools_disabled
+                    and bool(self._tools.all())
                 )
+                response = await self._call_llm(
+                    request,
+                    messages,
+                    self._tools.all() if allow_tools else [],
+                    prepared.deadline,
+                )
+                usage = _add_usage(usage, response.usage)
+
+                if response.tool_calls:
+                    # 第 4 次模型调用必须无工具；禁用后仍要工具也只发 error
+                    if final_step or tools_disabled:
+                        raise TurnError("模型在最终总结中仍请求工具")
+
+                    calls = self._normalize_tool_calls(response.tool_calls, step)
+                    messages.append(LlmMessage.assistant(response.content, calls))
+                    budget_exhausted = False
+                    for call in calls:
+                        call_id = call.id
+                        name = call.function.name
+                        yield (
+                            "tool",
+                            {"callId": call_id, "name": name, "status": "start"},
+                        )
+
+                        if tool_calls_used >= self._settings.tool_max_calls:
+                            # 未执行的调用也必须补 tool 消息，否则下一次模型调用会缺 tool_call_id
+                            result = failure(
+                                "tool_budget_exhausted",
+                                "工具调用预算已用尽",
+                                "工具调用预算已用尽",
+                            )
+                            messages.append(LlmMessage.tool(call.id, result.model_text))
+                            budget_exhausted = True
+                            logger.info(
+                                "Agent tool budget exhausted conversation_id=%s name=%s",
+                                prepared.conversation_id,
+                                name,
+                            )
+                            yield (
+                                "tool",
+                                {
+                                    "callId": call_id,
+                                    "name": name,
+                                    "status": "error",
+                                    "summary": result.summary,
+                                },
+                            )
+                            continue
+
+                        tool_calls_used += 1
+                        started_at = asyncio.get_running_loop().time()
+                        logger.info(
+                            "Agent tool start conversation_id=%s name=%s",
+                            prepared.conversation_id,
+                            name,
+                        )
+                        result, ok = await self._execute_tool(
+                            request, call, prepared
+                        )
+                        messages.append(LlmMessage.tool(call.id, result.model_text))
+                        yield (
+                            "tool",
+                            {
+                                "callId": call_id,
+                                "name": name,
+                                "status": "ok" if ok else "error",
+                                "summary": result.summary,
+                            },
+                        )
+                        logger.info(
+                            "Agent tool done conversation_id=%s name=%s status=%s elapsed_ms=%d",
+                            prepared.conversation_id,
+                            name,
+                            "ok" if ok else "error",
+                            int(
+                                (
+                                    asyncio.get_running_loop().time() - started_at
+                                )
+                                * 1000
+                            ),
+                        )
+
+                    if budget_exhausted:
+                        tools_disabled = True
+                    continue
+
+                content = (response.content or "").strip()
+                if not content:
+                    raise TurnError("模型没有返回内容")
+                break
+
+            if content is None:
+                raise TurnError("模型没有生成最终回复")
+
+            # 成功路径：必须先落库成功，才允许发 message / done
+            if await request.is_disconnected():
+                raise ClientDisconnected()
+            self._require_remaining(prepared.deadline)
+            assistant_id = await self._finish_turn(prepared, content, usage)
+            logger.info(
+                "Chat completed user_id=%s conversation_id=%s user_message_id=%s "
+                "assistant_message_id=%s prompt_tokens=%s completion_tokens=%s "
+                "tool_calls=%s",
+                prepared.user_id,
+                prepared.conversation_id,
+                prepared.user_message_id,
+                assistant_id,
+                usage.prompt_tokens,
+                usage.completion_tokens,
+                tool_calls_used,
+            )
+
+            # 客户端已断开时 DB 仍要等完，但不要再往断掉的连接写事件
+            if await request.is_disconnected():
+                return
+            yield ("message", {"content": content})
+            yield (
+                "done",
+                {
+                    "usage": {
+                        "promptTokens": usage.prompt_tokens,
+                        "completionTokens": usage.completion_tokens,
+                        "totalTokens": usage.total_tokens,
+                    }
+                },
+            )
+        except ClientDisconnected:
+            logger.info(
+                "Client disconnected during agent turn conversation_id=%s",
+                prepared.conversation_id,
+            )
+        except TurnTimeout:
+            logger.warning(
+                "Agent turn timeout conversation_id=%s", prepared.conversation_id
+            )
+            yield ("error", {"code": 1000, "message": "回复生成超时，请稍后再试"})
+        except TurnError as exc:
+            logger.warning(
+                "Agent turn ended early conversation_id=%s reason=%s",
+                prepared.conversation_id,
+                exc,
+            )
+            yield ("error", {"code": 1000, "message": str(exc)})
+        except AgentError as exc:
+            logger.warning(
+                "Agent turn failed conversation_id=%s code=%s",
+                prepared.conversation_id,
+                exc.code,
+            )
+            yield ("error", {"code": 1000, "message": exc.message})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "Agent turn failed unexpectedly conversation_id=%s",
+                prepared.conversation_id,
+            )
+            with contextlib.suppress(Exception):
+                yield (
+                    "error",
+                    {"code": 1000, "message": "回复生成中断，请稍后再试"},
+                )
+        finally:
+            # finish_turn 正常路径已删锁；这里兜住超时、断线、上游失败、落库冲突。
+            await self._release_safely(
+                prepared.conversation_id, prepared.lock_token
+            )
+
+    async def _call_llm(
+        self,
+        request: Request,
+        messages: list[LlmMessage],
+        tools: list[AgentTool],
+        deadline: float,
+    ) -> LlmResponse:
+        remaining = self._remaining(deadline)
+        if remaining <= 0:
+            raise TurnTimeout()
+        timeout = min(self._settings.llm_timeout_seconds, remaining)
+        try:
+            return await self._await_with_disconnect(
+                request,
+                self._llm.chat(messages, tools, timeout=timeout),
+                timeout,
+            )
+        except asyncio.TimeoutError:
+            if self._remaining(deadline) <= 0:
+                raise TurnTimeout() from None
+            raise AgentError.upstream("模型服务暂时不可用，请稍后再试") from None
+        except AgentError:
+            if self._remaining(deadline) <= 0:
+                raise TurnTimeout() from None
+            raise
+
+    async def _execute_tool(
+        self, request: Request, call: ToolCall, prepared: PreparedTurn
+    ) -> tuple[ToolResult, bool]:
+        name = call.function.name
+        tool = self._tools.find(name)
+        if tool is None:
+            return failure("unknown_tool", f"未知工具：{name}", "未知工具"), False
+
+        try:
+            arguments = json.loads(call.function.arguments or "{}")
+        except (TypeError, ValueError):
+            return (
+                failure("invalid_arguments", "工具参数不是合法 JSON", "参数错误"),
+                False,
+            )
+        if not isinstance(arguments, dict):
+            return (
+                failure("invalid_arguments", "工具参数必须是对象", "参数错误"),
+                False,
+            )
+
+        remaining = self._remaining(prepared.deadline)
+        if remaining <= 0:
+            raise TurnTimeout()
+        timeout = min(self._settings.tool_timeout_seconds, remaining)
+        context = ToolContext(
+            user_id=prepared.user_id,
+            conversation_id=prepared.conversation_id,
+            trace_id=prepared.trace_id,
+            token=prepared.auth_token,
+        )
+        try:
+            result = await self._await_with_disconnect(
+                request,
+                tool.execute(arguments, context),
+                timeout,
+            )
+            return result, result.ok
+        except asyncio.TimeoutError:
+            if self._remaining(prepared.deadline) <= 0:
+                raise TurnTimeout() from None
+            return (
+                failure("tool_timeout", "工具执行超时", "工具执行超时"),
+                False,
+            )
+        except ClientDisconnected:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 工具异常不能打断整轮
+            logger.warning("Tool execution failed name=%s type=%s", name, type(exc).__name__)
+            return (
+                failure("tool_failed", "工具执行失败", "工具执行失败"),
+                False,
+            )
+
+    async def _finish_turn(
+        self, prepared: PreparedTurn, content: str, usage: Usage
+    ) -> int:
+        # to_thread 一旦开始，取消 await 不等于事务回滚；必须等 DB 线程真正结束
+        return await self._await_thread_shielded(
+            self._conversations.finish_turn,
+            prepared.user_id,
+            prepared.conversation_id,
+            content,
+            [],
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            prepared.lock_token,
+        )
+
+    async def _run_db(self, deadline: float, fn: Any, *args: Any) -> Any:
+        self._require_remaining(deadline)
+        return await asyncio.to_thread(fn, *args)
+
+    async def _start_new_turn(
+        self,
+        user_id: int,
+        title: str,
+        message: str,
+        token: str,
+        lock_ttl: int,
+    ) -> StartedTurn:
+        """新会话首轮是写操作：即使 await 被取消，也要等事务结束并按 owner token 释放。
+
+        否则会出现「事务已提交、但 prepare 还没拿到 conversation_id」的窗口，
+        锁只能靠 180s TTL 回收。
+        """
+        holder: dict[str, int] = {}
+
+        def run() -> StartedTurn:
+            started = self._conversations.start_new_turn(
+                user_id, title, message, token, lock_ttl
+            )
+            holder["conversation_id"] = started.conversation_id
+            return started
+
+        task = asyncio.create_task(asyncio.to_thread(run))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await task
+            conversation_id = holder.get("conversation_id")
+            if conversation_id is not None:
+                await self._release_safely(conversation_id, token)
+            raise
+
+    async def _await_thread_shielded(self, fn: Any, *args: Any) -> Any:
+        task = asyncio.create_task(asyncio.to_thread(fn, *args))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # 先等线程结束，再把取消继续抛给生成器
+            with contextlib.suppress(Exception):
+                await task
+            raise
+
+    async def _release_safely(self, conversation_id: int | None, token: str) -> None:
+        if conversation_id is None or not token:
+            return
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                self._conversations.release_turn, conversation_id, token
+            )
+        )
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await task
+            raise
+        except Exception:
+            logger.warning(
+                "Failed to release agent turn lock conversation_id=%s",
+                conversation_id,
+                exc_info=True,
+            )
+
+    async def _await_with_disconnect(
+        self,
+        request: Request,
+        coroutine: Coroutine[Any, Any, _T],
+        timeout: float,
+    ) -> _T:
+        """等待模型/工具，同时响应整轮超时和客户端断开。"""
+        task = asyncio.create_task(coroutine)
+        end = asyncio.get_running_loop().time() + timeout
+        try:
+            while True:
+                if task.done():
+                    return task.result()
+                left = end - asyncio.get_running_loop().time()
+                if left <= 0:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+                    raise asyncio.TimeoutError()
+                done, _ = await asyncio.wait({task}, timeout=min(0.2, left))
+                if task in done:
+                    return task.result()
+                if await request.is_disconnected():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+                    raise ClientDisconnected()
+        except asyncio.CancelledError:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            raise
 
     def _normalize(self, raw: object) -> str:
         if not isinstance(raw, str) or not raw.strip():
@@ -180,25 +600,37 @@ class ChatService:
     def _title(message: str) -> str:
         return message if len(message) <= 30 else message[:30] + "…"
 
-    async def _await_with_disconnect(
-        self, request: Request, coroutine: Coroutine[Any, Any, LlmResponse]
-    ) -> LlmResponse:
-        """Wait for the model, but cancel it as soon as the client goes away."""
-        task = asyncio.create_task(coroutine)
-        try:
-            while True:
-                if task.done():
-                    return task.result()
-                done, _ = await asyncio.wait({task}, timeout=0.2)
-                if task in done:
-                    return task.result()
-                if await request.is_disconnected():
-                    task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
-                    raise ClientDisconnected()
-        except asyncio.CancelledError:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-            raise
+    @staticmethod
+    def _normalize_tool_calls(
+        calls: list[ToolCall], step: int
+    ) -> list[ToolCall]:
+        """保证每个 tool_call 都有 id，后面的 tool 消息才能按 id 对上。"""
+        normalized: list[ToolCall] = []
+        for index, call in enumerate(calls):
+            if call.id:
+                normalized.append(call)
+            else:
+                normalized.append(
+                    ToolCall(
+                        id=f"call_{step}_{index}",
+                        type=call.type,
+                        function=call.function,
+                    )
+                )
+        return normalized
+
+    @staticmethod
+    def _remaining(deadline: float) -> float:
+        return deadline - asyncio.get_running_loop().time()
+
+    def _require_remaining(self, deadline: float, minimum: float = 0.05) -> None:
+        if self._remaining(deadline) <= minimum:
+            raise TurnTimeout()
+
+
+def _add_usage(left: Usage, right: Usage) -> Usage:
+    return Usage(
+        prompt_tokens=left.prompt_tokens + right.prompt_tokens,
+        completion_tokens=left.completion_tokens + right.completion_tokens,
+        total_tokens=left.total_tokens + right.total_tokens,
+    )
