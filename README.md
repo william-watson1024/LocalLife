@@ -3,6 +3,17 @@
 ## 跑起来
 
 ```powershell
+make                          # 一键：容器 + 后端 + Agent + 前端，健康检查通过后返回
+make status                   # 端口 / 容器 / 进程
+make stop                     # 停三个服务，容器保留（make down 连容器一起停）
+```
+
+三个长驻服务各开一个窗口，`make` 自己只负责拉起和等健康检查。
+全部目标见 `make help`，编排脚本是 `scripts/dev.ps1`。
+
+不想用 make 就照旧手动开：
+
+```powershell
 docker compose up -d          # MySQL / Redis / RocketMQ
 .\run.ps1                     # Java 后端 :8080（自动找 JDK 21）
 .\agent\run.cmd               # Python Agent :8000（首次自动建 .venv）
