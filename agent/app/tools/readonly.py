@@ -1,0 +1,509 @@
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from ..backend import BackendClient, BackendError
+from .base import (
+    AgentTool,
+    ToolArgumentError,
+    ToolContext,
+    ToolResult,
+    optional_bool,
+    optional_int,
+    optional_number,
+    optional_str,
+    required_int,
+    required_str,
+    success,
+)
+from .cards import (
+    ORDER_STATUS,
+    coupon_card,
+    merchant_card,
+    order_card,
+    product_card,
+    quote_card,
+    voucher_status_card,
+)
+
+ORDER_STATUSES = {10, 20, 30, 40, 50, 60, 70, 80}
+ORDER_NO_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+PRODUCT_SORTS = {"price-asc", "price-desc", "stock"}
+
+
+def build_readonly_tools(backend: BackendClient) -> list[AgentTool]:
+    return [
+        SearchMerchants(backend),
+        GetMerchant(backend),
+        SearchProducts(backend),
+        GetProduct(backend),
+        ListMyCoupons(backend),
+        QuoteOrder(backend),
+        ListMyOrders(backend),
+        GetOrder(backend),
+        GetVoucherStatus(backend),
+    ]
+
+
+class _BackendTool(AgentTool):
+    def __init__(self, backend: BackendClient) -> None:
+        self._backend = backend
+
+
+def _schema(
+    properties: dict[str, Any], required: list[str] | None = None
+) -> dict[str, Any]:
+    schema: dict[str, Any] = {"type": "object", "properties": properties}
+    if required:
+        schema["required"] = required
+    return schema
+
+
+def _page(size: int, **filters: Any) -> dict[str, Any]:
+    params: dict[str, Any] = {"page": 1, "size": size}
+    params.update({key: value for key, value in filters.items() if value is not None})
+    return params
+
+
+def _dict(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise BackendError("后端返回异常")
+    return data
+
+
+def _records(data: Any) -> tuple[list[dict[str, Any]], int]:
+    payload = _dict(data)
+    raw = payload.get("records")
+    records = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    total = payload.get("total")
+    total_int = int(total) if isinstance(total, (int, float)) and not isinstance(total, bool) else len(records)
+    return records, total_int
+
+
+class SearchMerchants(_BackendTool):
+    name = "search_merchants"
+    description = (
+        "按条件搜索商家，服务端在分页之前过滤，只返回评分最高的前 5 家。"
+        "keyword 是文本匹配（店名/地址/标签/品类），例如「国贸附近」传 keyword=国贸，不是距离检索；"
+        "菜系用 category，例如火锅。maxAvgPrice 是人均预算，只有用户明确说「人均 300」时才传；"
+        "「两人 300」是总预算，不要传 maxAvgPrice。hasPrivateRoom=true 表示需要包间；"
+        "maxMetroDistanceM 是距地铁的米数上限。结果不是全量候选，不能承诺覆盖所有商家。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {
+                "keyword": {
+                    "type": "string",
+                    "description": "地址/店名/标签/品类的文本关键词，如「国贸」",
+                },
+                "category": {"type": "string", "description": "品类，如火锅、咖啡"},
+                "maxAvgPrice": {
+                    "type": "number",
+                    "description": "人均预算上限（元），仅在用户说「人均」时使用",
+                },
+                "minRating": {"type": "number", "description": "最低评分，0–5"},
+                "hasPrivateRoom": {
+                    "type": "boolean",
+                    "description": "true 只返回有包间的商家",
+                },
+                "maxMetroDistanceM": {
+                    "type": "integer",
+                    "description": "距地铁站的最大米数",
+                },
+            }
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        keyword = optional_str(arguments, "keyword", max_length=64)
+        category = optional_str(arguments, "category", max_length=32)
+        max_avg_price = optional_number(arguments, "maxAvgPrice", minimum=0)
+        min_rating = optional_number(arguments, "minRating", minimum=0)
+        if min_rating is not None and min_rating > 5:
+            raise ToolArgumentError("minRating 不能大于 5")
+        has_private_room = optional_bool(arguments, "hasPrivateRoom")
+        max_metro = optional_int(arguments, "maxMetroDistanceM", minimum=0)
+
+        data = await self._backend.get(
+            "/api/merchants",
+            context.token,
+            _page(
+                5,
+                keyword=keyword,
+                category=category,
+                maxAvgPrice=max_avg_price,
+                minRating=min_rating,
+                hasPrivateRoom=has_private_room,
+                maxMetroDistanceM=max_metro,
+            ),
+        )
+        records, total = _records(data)
+        items = [merchant_card(item) for item in records]
+        summary = f"找到 {total} 家商家" if items else "没有符合条件的商家"
+        return success(
+            {
+                "total": total,
+                "returned": len(items),
+                "items": items,
+                "note": "服务端已按条件筛选，按评分排序，最多返回 5 家，不是全量候选。",
+            },
+            summary,
+            {"type": "merchants", "items": items},
+        )
+
+
+class GetMerchant(_BackendTool):
+    name = "get_merchant"
+    description = "按 merchantId 查商家详情。只返回商家公开信息，不返回内部状态。"
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {"merchantId": {"type": "integer", "description": "商家 id"}},
+            ["merchantId"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        merchant_id = required_int(arguments, "merchantId", minimum=1)
+        data = await self._backend.get(f"/api/merchants/{merchant_id}", context.token)
+        merchant = merchant_card(_dict(data))
+        return success(
+            {"merchant": merchant},
+            f"商家详情：{merchant.get('name') or merchant_id}",
+            {"type": "merchant", "item": merchant},
+        )
+
+
+class SearchProducts(_BackendTool):
+    name = "search_products"
+    description = (
+        "搜索套餐，服务端在分页之前过滤，最多返回 8 个。maxPrice 是套餐单价上限，不是订单总价；"
+        "订单总价必须用 quote_order 估算。inStockOnly=true 只返回有库存的套餐；"
+        "sort 只支持 price-asc / price-desc / stock。结果不是全量候选。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {
+                "merchantId": {"type": "integer", "description": "限定商家 id"},
+                "keyword": {"type": "string", "description": "套餐标题关键词"},
+                "maxPrice": {
+                    "type": "number",
+                    "description": "套餐单价上限（元），不是订单总价",
+                },
+                "inStockOnly": {
+                    "type": "boolean",
+                    "description": "true 只返回 stock > 0 的套餐",
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": ["price-asc", "price-desc", "stock"],
+                    "description": "排序方式",
+                },
+            }
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        merchant_id = optional_int(arguments, "merchantId", minimum=1)
+        keyword = optional_str(arguments, "keyword", max_length=64)
+        max_price = optional_number(arguments, "maxPrice", minimum=0)
+        in_stock_only = optional_bool(arguments, "inStockOnly")
+        sort = optional_str(arguments, "sort", max_length=16)
+        if sort is not None and sort not in PRODUCT_SORTS:
+            raise ToolArgumentError("sort 只能是 price-asc、price-desc 或 stock")
+
+        data = await self._backend.get(
+            "/api/products",
+            context.token,
+            _page(
+                8,
+                merchantId=merchant_id,
+                keyword=keyword,
+                maxPrice=max_price,
+                inStockOnly=in_stock_only,
+                sort=sort,
+            ),
+        )
+        records, total = _records(data)
+        items = [product_card(item) for item in records]
+        summary = f"找到 {total} 个套餐" if items else "没有符合条件的套餐"
+        return success(
+            {
+                "total": total,
+                "returned": len(items),
+                "items": items,
+                "note": "服务端已按条件筛选和排序，最多返回 8 个，不是全量候选。",
+            },
+            summary,
+            {"type": "products", "items": items},
+        )
+
+
+class GetProduct(_BackendTool):
+    name = "get_product"
+    description = "按 productId 查套餐详情，返回价格、库存、已售数量等。"
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {"productId": {"type": "integer", "description": "套餐 id"}},
+            ["productId"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        product_id = required_int(arguments, "productId", minimum=1)
+        data = await self._backend.get(f"/api/products/{product_id}", context.token)
+        product = product_card(_dict(data))
+        return success(
+            {"product": product},
+            f"套餐详情：{product.get('title') or product_id}",
+            {"type": "product", "item": product},
+        )
+
+
+class ListMyCoupons(_BackendTool):
+    name = "list_my_coupons"
+    description = (
+        "查当前用户未使用（status=0）的优惠券，服务端过滤，最多 20 张。"
+        "不返回 userId、券模板 id 或订单号。券最终能不能抵扣必须以 quote_order 为准。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema({})
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        data = await self._backend.get(
+            "/api/coupons/mine",
+            context.token,
+            _page(20, status=0),
+        )
+        records, total = _records(data)
+        items = [coupon_card(item) for item in records]
+        summary = f"查到 {len(items)} 张未使用券"
+        return success(
+            {
+                "total": total,
+                "returned": len(items),
+                "items": items,
+                "note": "只查未使用券，最多 20 张；是否适用由 quote_order 最终校验。",
+            },
+            summary,
+            {"type": "coupons", "items": items},
+        )
+
+
+class QuoteOrder(_BackendTool):
+    name = "quote_order"
+    description = (
+        "只读估算订单金额，不扣库存、不锁券、不走下单防刷。返回原价、优惠、应付、库存和券是否适用。"
+        "userCouponId 是「我的券」里的 id，不是券模板 id。库存不足时 inStock=false；"
+        "券不可用时 couponApplied=false 且仍给出未用券报价。estimated=true 表示这是估算。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {
+                "productId": {"type": "integer", "description": "套餐 id"},
+                "quantity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "购买数量，默认 1",
+                },
+                "userCouponId": {
+                    "type": "integer",
+                    "description": "用户券 id（不是模板 id）",
+                },
+            },
+            ["productId"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        if "couponId" in arguments or "templateId" in arguments:
+            raise ToolArgumentError("优惠券参数请使用 userCouponId")
+        product_id = required_int(arguments, "productId", minimum=1)
+        quantity = optional_int(arguments, "quantity", minimum=1, maximum=99)
+        user_coupon_id = optional_int(arguments, "userCouponId", minimum=1)
+
+        body: dict[str, Any] = {"productId": product_id}
+        if quantity is not None:
+            body["quantity"] = quantity
+        if user_coupon_id is not None:
+            body["userCouponId"] = user_coupon_id
+
+        data = await self._backend.post("/api/orders/quote", context.token, body)
+        quote = quote_card(_dict(data))
+        pay_amount = quote.get("payAmount")
+        pay_text = f"{pay_amount:.2f}" if isinstance(pay_amount, (int, float)) else "-"
+        if not quote["inStock"]:
+            summary = f"库存不足，仅剩 {quote['availableStock']} 份"
+        elif quote["couponApplied"]:
+            summary = f"估算应付 ¥{pay_text}"
+        elif quote["couponReason"]:
+            summary = "优惠券不可用，按未用券估算"
+        else:
+            summary = f"估算应付 ¥{pay_text}"
+        return success(
+            {
+                "quote": quote,
+                "note": "estimated=true，仅估算；不扣库存、不锁券。",
+            },
+            summary,
+            {"type": "quote", "item": quote},
+        )
+
+
+class ListMyOrders(_BackendTool):
+    name = "list_my_orders"
+    description = (
+        "查当前用户最近 5 笔订单，可按订单状态过滤。状态：10待支付 20已支付 30已取消 "
+        "40已超时关闭 50异常 60已核销 70退款中 80已退款。不返回 userId、优惠券 id 或券码。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {
+                "status": {
+                    "type": "integer",
+                    "enum": sorted(ORDER_STATUSES),
+                    "description": "订单状态；不传则查全部",
+                }
+            }
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        status = optional_int(arguments, "status")
+        if status is not None and status not in ORDER_STATUSES:
+            raise ToolArgumentError("status 不是有效的订单状态")
+        data = await self._backend.get(
+            "/api/orders/mine",
+            context.token,
+            _page(5, status=status),
+        )
+        records, total = _records(data)
+        items = [order_card(item) for item in records]
+        summary = f"查到 {len(items)} 笔最近订单"
+        return success(
+            {
+                "total": total,
+                "returned": len(items),
+                "items": items,
+                "note": "仅返回最近 5 笔本人在该状态下的订单。",
+            },
+            summary,
+            {"type": "orders", "items": items},
+        )
+
+
+class GetOrder(_BackendTool):
+    name = "get_order"
+    description = (
+        "按 orderNo 查当前用户的一笔订单。只返回订单白名单字段，不返回券码、userId、"
+        "优惠券 id 或内部字段。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {"orderNo": {"type": "string", "description": "订单号"}},
+            ["orderNo"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        order_no = _order_no(arguments)
+        data = await self._backend.get(f"/api/orders/{order_no}", context.token)
+        order = order_card(_dict(data))
+        return success(
+            {"order": order},
+            f"订单 {order_no} 当前状态：{_order_status_text(order.get('status'))}",
+            {"type": "order", "item": order},
+        )
+
+
+class GetVoucherStatus(_BackendTool):
+    name = "get_voucher_status"
+    description = (
+        "查订单到店券状态：是否有券码、订单状态、核销时间、订单页入口。"
+        "绝对不返回 8 位券码。用户问券码是多少时，只能回答「到订单详情页查看到店券」并给出 orderUrl。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {"orderNo": {"type": "string", "description": "订单号"}},
+            ["orderNo"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        order_no = _order_no(arguments)
+        try:
+            data = await self._backend.get(
+                f"/api/orders/{order_no}/voucher", context.token
+            )
+            voucher = _dict(data)
+            card = voucher_status_card(
+                order_no,
+                has_voucher=bool(voucher.get("voucherCode")),
+                order_status=_as_status(voucher.get("status")),
+                verified_at=voucher.get("verifiedAt"),
+            )
+        except BackendError:
+            # 未支付/已取消等状态 voucher 接口会拒；退回订单详情给状态，不给券码
+            order = _dict(
+                await self._backend.get(f"/api/orders/{order_no}", context.token)
+            )
+            card = voucher_status_card(
+                order_no,
+                has_voucher=bool(order.get("voucherCode")),
+                order_status=_as_status(order.get("status")),
+                verified_at=order.get("verifiedAt"),
+            )
+
+        status_text = card.get("orderStatus") or "未知"
+        summary = (
+            f"有券码，订单状态：{status_text}"
+            if card["hasVoucher"]
+            else f"暂无可用券码，订单状态：{status_text}"
+        )
+        return success(
+            {
+                "voucherStatus": card,
+                "note": "券码不在对话中展示，请到订单详情页查看。",
+            },
+            summary,
+            {"type": "voucherStatus", "item": card},
+        )
+
+
+def _order_no(arguments: dict[str, Any]) -> str:
+    order_no = required_str(arguments, "orderNo", max_length=32)
+    if not ORDER_NO_PATTERN.fullmatch(order_no):
+        raise ToolArgumentError("orderNo 格式不正确")
+    return order_no
+
+
+def _as_status(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _order_status_text(status: Any) -> str:
+    return ORDER_STATUS.get(status, "未知")
