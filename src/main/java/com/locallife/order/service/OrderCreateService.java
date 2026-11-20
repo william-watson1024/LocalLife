@@ -72,6 +72,7 @@ public class OrderCreateService {
     }
 
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId, String requestId) {
+        // 1. 按 userId 和 requestId 对提交去重，已建单的重复请求直接返回原订单。
         String key = (requestId == null || requestId.isBlank())
                 ? null : "order:idem:" + userId + ":" + requestId;
 
@@ -81,9 +82,10 @@ public class OrderCreateService {
         }
 
         try {
-            // 先幂等、后限流：重试命中已有订单在上面的 DONE 分支就返回了，不会被多算一次额度
+            // 2. 限制用户短时间内尝试新建订单的次数，命中原订单的重试已提前返回。
             abuseGuard.checkOrderCreate(userId);
 
+            // 3. 按用户加锁后检查待支付订单数，防止并发请求同时通过上限检查后各建一单。
             // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
             RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
             boolean acquired = tryPendingOrderLock(lock);
@@ -91,15 +93,15 @@ public class OrderCreateService {
             try {
                 requirePendingOrdersBelow(userId);
 
+                // 4. 在同一事务里扣库存、锁券并创建订单，提交后回写订单号再释放用户锁。
                 order = orderService.create(userId, productId, quantity, userCouponId);
                 if (claim == Claim.HELD) markDone(key, order.getOrderNo());
             } finally {
                 if (acquired) unlockPendingOrderLock(lock);
             }
 
-            // 发消息放在解锁之后，缩短持锁时间。
-            // 走到这里事务已经提交（代理在 create 返回前提交），所以这才是「提交后发消息」。
-            // 发送失败由发布器自己吞掉，绝不能反过来影响已经建好的订单。
+            // 5. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
+            // 发布器处理发送异常，漏发的订单由定时扫描兜底。
             timeoutPublisher.scheduleClose(order);
             return order;
         } catch (RuntimeException e) {
