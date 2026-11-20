@@ -11,6 +11,22 @@ from .references import MERCHANTS, PRODUCTS
 
 logger = logging.getLogger(__name__)
 
+# 新 version 严格大于当前 version 才写入；TTL 只在接受写入时刷新。
+# 旧轮晚到（version 小）会被忽略，新轮先写后旧轮也覆盖不了。
+_WRITE_IF_NEWER = """
+local current = tonumber(redis.call('HGET', KEYS[1], 'version'))
+local incoming = tonumber(ARGV[1])
+if current and incoming and current >= incoming then
+  return 0
+end
+redis.call('HSET', KEYS[1],
+  'version', ARGV[1],
+  'payload', ARGV[2],
+  'state', ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+return 1
+"""
+
 
 @dataclass(frozen=True)
 class ReferenceSnapshot:
@@ -66,23 +82,28 @@ class ReferenceStore:
         key = _key(conversation_id)
         body = _payload_json(payload, self._max_items)
         try:
-            async with self._redis.pipeline(transaction=True) as pipe:
-                pipe.hset(
-                    key,
-                    mapping={
-                        "version": int(version),
-                        "payload": body,
-                        "state": state,
-                    },
-                )
-                pipe.expire(key, self._ttl_seconds)
-                await pipe.execute()
+            accepted = await self._redis.eval(
+                _WRITE_IF_NEWER,
+                1,
+                key,
+                int(version),
+                body,
+                state,
+                self._ttl_seconds,
+            )
         except Exception:
             logger.warning(
                 "Failed to write agent references conversation_id=%s version=%s",
                 conversation_id,
                 version,
                 exc_info=True,
+            )
+            return False
+        if int(accepted) != 1:
+            logger.info(
+                "Ignored stale agent references conversation_id=%s version=%s",
+                conversation_id,
+                version,
             )
             return False
         return True
