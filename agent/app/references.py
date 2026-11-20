@@ -17,15 +17,15 @@ _STRIP = re.compile(
     r"/\\|\-_~～*#>]+"
 )
 
-# 行首列表项：1. / （1） / 一、 / 项目符号 / 第2家
+# 行首列表项：1. / （1） / 一、 / 项目符号 / 第2家；允许 Markdown 粗体/标题前缀
 _LINE_ITEM = re.compile(
-    r"^[ \t]*(?:"
+    r"^[ \t]*(?:[*_~`>#]+[ \t]*)*(?:"
     r"(?P<numbered>[（(]?(?P<arabic>\d{1,2})[)）.、．])"
     r"|(?P<cnnum>[一二三四五六七八九十]{1,2})[、.．]"
     r"|(?P<bullet>[-*•·▪◦][ \t]+)"
     r"|(?P<ordinal>第\s*(?P<ordinal_num>\d{1,2}|[一二三四五六七八九十]{1,2})"
     r"(?!\d)\s*[家个]?)"
-    r")[ \t]*"
+    r")[ \t]*(?:\*\*|__)?[ \t]*"
 )
 
 # 行内显式序号：第二家 / 第2个 / 第 3
@@ -41,15 +41,22 @@ _NEGATION = re.compile(
     r"不推荐|不建议|不选|不考虑|不太行|不怎么样|不划算|避雷|踩雷|还不如"
     r"|不要(?!错过)|别去|别选"
     r"|仅作对比|只作对比|仅供对比|仅做对比|只做对比|仅供比较"
-    r"|仅供参考|价格对比|仅对比|只对比|不作推荐|不构成推荐"
+    r"|(?:仅|只)(?:用)?作?价格对比|仅供价格对比|仅用于价格对比|价格对比用|用于价格对比"
+    r"|仅对比|只对比|不作推荐|不构成推荐"
 )
-# 标题/前言层面的否定或“仅对比”，不能因为列表项本身编号正常就当成推荐
+# 标题/前言层面的否定或“仅对比”，不能因为列表项本身编号正常就当成推荐。
+# “仅供参考”是常见报价免责声明，不在这里拦截。
 _NON_RECOMMENDATION_CONTEXT = re.compile(
     r"(?:以下|上述|上面|这些|全部|都)[^。\n]{0,16}(?:不推荐|不建议)"
     r"|仅作对比|只作对比|仅供对比|仅做对比|只做对比|仅供比较"
-    r"|仅供参考|价格对比|仅对比|只对比|不作推荐|不构成推荐"
+    r"|(?:仅|只)(?:用)?作?价格对比|仅供价格对比|仅用于价格对比|价格对比用|用于价格对比"
+    r"|仅对比|只对比|不作推荐|不构成推荐"
     r"|^[ \t]*不推荐[：:，,。]?\s*$",
     re.MULTILINE,
+)
+# 列表前的否定前缀；不要用全量 _NEGATION，避免“不要忘记预订”这类提醒误伤
+_NEGATIVE_PREFIX = re.compile(
+    r"不推荐|不建议|不选|不考虑|别去|别选|不去|不要选|不要考虑"
 )
 # ①② 这类圈号在 NFKC 后会变成不带分隔符的数字，需要先转成 1. 再归一化
 _CIRCLED_LINE = re.compile(r"(?m)^([ \t]*)([①-⑳])")
@@ -162,6 +169,10 @@ def build_reference_payload(
     if ambiguous:
         return _empty_payload(), "cleared"
 
+    # 标题/前言/免责声明层面的明确否定或“仅对比”：没有 token 时也要拦
+    if _NON_RECOMMENDATION_CONTEXT.search(reply):
+        return _empty_payload(), "cleared"
+
     ordered, invalid = _parse_ordered(reply, merchants, products)
     if invalid:
         return _empty_payload(), "cleared"
@@ -209,9 +220,17 @@ def _parse_ordered(
     if not tokens:
         return None, False
 
-    # 标题/前言明确否定或“仅对比”时，后面的列表也不能当推荐
-    if _NON_RECOMMENDATION_CONTEXT.search(reply):
-        return None, True
+    # 标题/前言明确否定，且首个位置是列表项（编号/项目符号/第N家）：
+    # 「不建议去第一家 Alpha…」「不建议选择：\n1. …」整轮不建引用。
+    # 首个位置是「推荐」这类正向 marker 时不清空，避免误杀
+    # 「不推荐 Unknown，推荐 Alpha」。
+    first = tokens[0]
+    prefix = reply[: first.start]
+    if prefix and _NEGATIVE_PREFIX.search(prefix):
+        prefix_hits, _ = _match(prefix, merchants, products)
+        first_is_list_item = first.number is not None or first.marker is None
+        if not prefix_hits and first_is_list_item:
+            return None, True
 
     entries: list[tuple[_Token, Candidate | None]] = []
     for index, token in enumerate(tokens):
