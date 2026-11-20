@@ -79,6 +79,7 @@ class _Token:
     end: int
     number: int | None
     line: int
+    marker: str | None = None
 
 
 class CandidateIndex:
@@ -250,10 +251,24 @@ def _parse_ordered(
         return ordered, False
 
     # 没有显式序号：顺序词/项目符号按出现顺序
-    candidates = [candidate for _, candidate in entries if candidate is not None]
+    candidates = [
+        (token, candidate)
+        for token, candidate in entries
+        if candidate is not None
+    ]
     if not candidates:
         return None, False
-    return candidates, False
+    if len(candidates) == 1:
+        token, candidate = candidates[0]
+        # 单个“其次/最后”这类顺序词不是完整推荐，交回单推荐规则
+        if (
+            token.number is None
+            and token.marker is not None
+            and token.marker not in _RECOMMEND_WORDS
+        ):
+            return None, False
+        return [candidate], False
+    return [candidate for _, candidate in candidates], False
 
 
 def _tokens(reply: str) -> list[_Token]:
@@ -308,6 +323,7 @@ def _line_tokens(content: str, offset: int, line: int) -> list[_Token]:
                     offset + marker.end(),
                     None,
                     line,
+                    marker.group(0),
                 )
             )
 
