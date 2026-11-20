@@ -46,8 +46,9 @@ DS_API_KEY=sk-...
 没有 key 时服务仍能启动，聊天返回 HTTP 200 + body `code=1000`（「Agent 未配置模型密钥」）。
 关键约定：
 
-- 上下文只带最近 19 条历史 + 本轮 user，共 20 条。
+- 上下文只带最近 19 条历史 + 本轮 user，共 20 条；再按 `AGENT_HISTORY_MAX_CHARS` 从最旧开始裁剪，至少保留最近一组 user/assistant。
 - 同一会话并发时，第二个请求在开流前返回 HTTP 409 + code 409；锁在 MySQL 锁表里，不依赖 Redis。
+- token 预算和推荐引用只存 Redis，不落库；引用版本是本轮 assistant 消息 id。
 - 整次 DeepSeek 调用有硬截止时间（默认 30 秒），不依赖读取间隔超时。
 - 限流从用户首条有效请求起 3600 秒内 20 条；`enabled` / 缺 key 检查在扣额度之前。
 - 先保存本轮 user 消息再调模型；`meta.messageId` 是本轮 user 消息 id，上游失败时保留该消息。
