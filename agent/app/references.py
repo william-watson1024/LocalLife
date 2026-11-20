@@ -38,8 +38,23 @@ _MARKER_TOKEN = re.compile(r"首选|首推|首先|推荐|其次|再次|接着|�
 
 _CLAUSE_SPLIT = re.compile(r"[，,。；;！!？?\n]+")
 _NEGATION = re.compile(
-    r"不推荐|不建议|不选|不考虑|不太行|不怎么样|不划算|避雷|踩雷|还不如|不要(?!错过)|别去|别选"
+    r"不推荐|不建议|不选|不考虑|不太行|不怎么样|不划算|避雷|踩雷|还不如"
+    r"|不要(?!错过)|别去|别选"
+    r"|仅作对比|只作对比|仅供对比|仅做对比|只做对比|仅供比较"
+    r"|仅供参考|价格对比|仅对比|只对比|不作推荐|不构成推荐"
 )
+# 标题/前言层面的否定或“仅对比”，不能因为列表项本身编号正常就当成推荐
+_NON_RECOMMENDATION_CONTEXT = re.compile(
+    r"(?:以下|上述|上面|这些|全部|都)[^。\n]{0,16}(?:不推荐|不建议)"
+    r"|仅作对比|只作对比|仅供对比|仅做对比|只做对比|仅供比较"
+    r"|仅供参考|价格对比|仅对比|只对比|不作推荐|不构成推荐"
+    r"|^[ \t]*不推荐[：:，,。]?\s*$",
+    re.MULTILINE,
+)
+# ①② 这类圈号在 NFKC 后会变成不带分隔符的数字，需要先转成 1. 再归一化
+_CIRCLED_LINE = re.compile(r"(?m)^([ \t]*)([①-⑳])")
+# 空行是段落边界：列表项之后的“另外还有…”不应参与该条候选匹配
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
 _RECOMMEND_WORDS = (
     "推荐",
     "建议",
@@ -138,8 +153,9 @@ def build_reference_payload(
     if not merchants and not products:
         return None
 
-    # 列表符号、全角数字先在整段文本上归一化，再解析顺序
-    reply = unicodedata.normalize("NFKC", reply or "")
+    # 圈号先转成 1.，否则 NFKC 会变成“1 Alpha”而丢掉列表标记
+    reply = _prepare_reply(reply or "")
+    reply = unicodedata.normalize("NFKC", reply)
 
     # 同名/包含关系无法判断时，整轮引用都不建；避免“明确候选 + 歧义候选”被当成唯一命中
     mentioned, ambiguous = _match(reply, merchants, products)
@@ -166,6 +182,16 @@ def payload_is_empty(payload: dict[str, list[dict[str, Any]]]) -> bool:
     return not payload.get(MERCHANTS) and not payload.get(PRODUCTS)
 
 
+def _prepare_reply(reply: str) -> str:
+    """把行首圈号转成普通编号，避免 NFKC 后失去分隔符。"""
+
+    def replace(match: re.Match[str]) -> str:
+        number = ord(match.group(2)) - 0x2460 + 1
+        return f"{match.group(1)}{number}. "
+
+    return _CIRCLED_LINE.sub(replace, reply)
+
+
 def _parse_ordered(
     reply: str,
     merchants: list[Candidate],
@@ -183,10 +209,15 @@ def _parse_ordered(
     if not tokens:
         return None, False
 
+    # 标题/前言明确否定或“仅对比”时，后面的列表也不能当推荐
+    if _NON_RECOMMENDATION_CONTEXT.search(reply):
+        return None, True
+
     entries: list[tuple[_Token, Candidate | None]] = []
     for index, token in enumerate(tokens):
-        end = tokens[index + 1].start if index + 1 < len(tokens) else len(reply)
-        clause = reply[token.end : end]
+        limit = tokens[index + 1].start if index + 1 < len(tokens) else len(reply)
+        clause_end = _blank_line_start(reply, token.end, limit)
+        clause = reply[token.end : clause_end]
         hits, ambiguous = _match(clause, merchants, products)
         if ambiguous:
             return None, True
@@ -269,6 +300,11 @@ def _parse_ordered(
             return None, False
         return [candidate], False
     return [candidate for _, candidate in candidates], False
+
+
+def _blank_line_start(reply: str, start: int, end: int) -> int:
+    match = _BLANK_LINE.search(reply, start, end)
+    return match.start() if match is not None else end
 
 
 def _tokens(reply: str) -> list[_Token]:
