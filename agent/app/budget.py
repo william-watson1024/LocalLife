@@ -39,11 +39,11 @@ class DailyTokenBudget:
         key = _budget_key(user_id)
         try:
             raw = await self._redis.get(key)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 预算不能阻断聊天
             logger.warning(
-                "Redis unavailable, skip agent token budget check user_id=%s",
+                "Redis unavailable, skip agent token budget check user_id=%s type=%s",
                 user_id,
-                exc_info=True,
+                type(exc).__name__,
             )
             return None
         try:
@@ -72,11 +72,11 @@ class DailyTokenBudget:
                     _end_of_day_epoch(),
                 )
             )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 预算不能阻断聊天
             logger.warning(
-                "Redis unavailable, skip agent token budget add user_id=%s",
+                "Redis unavailable, skip agent token budget add user_id=%s type=%s",
                 user_id,
-                exc_info=True,
+                type(exc).__name__,
             )
             return None
         return budget - cumulative
