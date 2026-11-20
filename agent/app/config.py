@@ -74,6 +74,8 @@ class Settings:
     # 0 = 不限制；只存 Redis，不落库
     daily_token_budget: int
     history_max_chars: int
+    reference_ttl_seconds: int
+    reference_max: int
     cors_origins: tuple[str, ...]
     log_level: str
 
@@ -123,6 +125,10 @@ class Settings:
             max_input_chars=max(1, _env_int("AGENT_MAX_INPUT_CHARS", 500)),
             daily_token_budget=max(0, _env_int("AGENT_DAILY_TOKEN_BUDGET", 100000)),
             history_max_chars=max(200, _env_int("AGENT_HISTORY_MAX_CHARS", 6000)),
+            reference_ttl_seconds=max(
+                1, _env_int("AGENT_REFERENCE_TTL_SECONDS", 7200)
+            ),
+            reference_max=max(1, _env_int("AGENT_REFERENCE_MAX", 5)),
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
         )

@@ -21,6 +21,7 @@ from .db import Database
 from .errors import AgentError, ClientDisconnected, error_body
 from .limiter import RateLimiter
 from .llm.deepseek import DeepSeekClient
+from .reference_store import ReferenceStore
 from .routes import router
 from .tools.readonly import build_readonly_tools
 from .tools.registry import ToolRegistry
@@ -46,11 +47,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm = DeepSeekClient(settings)
     limiter = RateLimiter(settings, redis)
     budget = DailyTokenBudget(settings, redis)
+    references = ReferenceStore(
+        redis, settings.reference_ttl_seconds, settings.reference_max
+    )
     conversations = ConversationService(settings, database)
     backend = BackendClient(settings)
     tools = ToolRegistry(build_readonly_tools(backend))
     chat_service = ChatService(
-        settings, llm, tools, conversations, limiter, budget
+        settings, llm, tools, conversations, limiter, budget, references
     )
 
     app.state.settings = settings

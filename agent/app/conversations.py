@@ -130,6 +130,19 @@ class ConversationService:
             start += 1
         return rows[start:]
 
+    def latest_assistant_id(self, conversation_id: int) -> int | None:
+        """当前最新 assistant 消息 id；推荐引用只能和它对齐。"""
+        with self._database.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM agent_message "
+                    "WHERE conversation_id = %s AND role = 'assistant' "
+                    "ORDER BY id DESC LIMIT 1",
+                    (conversation_id,),
+                )
+                row = cursor.fetchone()
+        return int(row["id"]) if row is not None else None
+
     def claim_turn(self, conversation_id: int, token: str, ttl_seconds: int) -> bool:
         """Atomically claim an idle/expired conversation.
 
