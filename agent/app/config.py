@@ -54,6 +54,12 @@ class Settings:
     llm_model: str
     llm_timeout_seconds: float
     llm_max_tokens: int
+    turn_timeout_seconds: float
+    tool_timeout_seconds: float
+    tool_max_steps: int
+    tool_max_calls: int
+    backend_base_url: str
+    backend_timeout_seconds: float
     jwt_secret: str = field(repr=False)
     # Java picks HS256/HS384/HS512 from key length; accept all HMAC variants.
     jwt_algorithms: tuple[str, ...]
@@ -88,8 +94,18 @@ class Settings:
             llm_base_url=os.getenv("AGENT_LLM_BASE_URL", "https://api.deepseek.com").rstrip("/"),
             llm_api_key=(os.getenv("DS_API_KEY") or os.getenv("AGENT_LLM_API_KEY") or "").strip(),
             llm_model=os.getenv("AGENT_LLM_MODEL", "deepseek-flash"),
-            llm_timeout_seconds=max(1.0, _env_float("AGENT_LLM_TIMEOUT_SECONDS", 30.0)),
+            llm_timeout_seconds=max(1.0, _env_float("AGENT_LLM_TIMEOUT_SECONDS", 25.0)),
             llm_max_tokens=max(1, _env_int("AGENT_LLM_MAX_TOKENS", 800)),
+            turn_timeout_seconds=max(1.0, _env_float("AGENT_TURN_TIMEOUT_SECONDS", 150.0)),
+            tool_timeout_seconds=max(0.5, _env_float("AGENT_TOOL_TIMEOUT_SECONDS", 3.0)),
+            tool_max_steps=max(1, _env_int("AGENT_TOOL_MAX_STEPS", 4)),
+            tool_max_calls=max(0, _env_int("AGENT_TOOL_MAX_CALLS", 8)),
+            backend_base_url=os.getenv(
+                "AGENT_BACKEND_BASE_URL", "http://127.0.0.1:8080"
+            ).rstrip("/"),
+            backend_timeout_seconds=max(
+                0.5, _env_float("AGENT_BACKEND_TIMEOUT_SECONDS", 3.0)
+            ),
             jwt_secret=os.getenv(
                 "JWT_SECRET", "locallife-dev-secret-key-change-in-production-2026"
             ),
