@@ -104,6 +104,8 @@ def mask_voucher_codes(content: str, order_related: bool) -> tuple[str, int]:
 CONTEXT_MESSAGE_LIMIT = 20
 HISTORY_MESSAGE_LIMIT = CONTEXT_MESSAGE_LIMIT - 1
 
+# 落库成功后给 message/done 留出的收尾时间；引用写入不能吃掉这段
+_SSE_TAIL_SECONDS = 0.5
 _T = TypeVar("_T")
 
 
@@ -338,11 +340,13 @@ class ChatService:
             return 0, False
         payload, state = result
 
-        remaining = self._remaining(prepared.deadline)
+        remaining = self._remaining(prepared.deadline) - _SSE_TAIL_SECONDS
         if remaining <= 0.1:
-            logger.warning(
-                "Agent references skipped after deadline conversation_id=%s",
+            # 回答已经提交，引用只是附加数据；时间不足时保留成功响应
+            logger.info(
+                "Agent references skipped for SSE tail conversation_id=%s remaining_ms=%d",
                 prepared.conversation_id,
+                max(0, int(remaining * 1000)),
             )
             return assistant_id, False
         try:
