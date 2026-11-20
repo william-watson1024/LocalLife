@@ -11,6 +11,7 @@ from typing import Any, AsyncIterator, Coroutine, TypeVar
 from fastapi import Request
 
 from .auth import AuthContext
+from .budget import DailyTokenBudget
 from .config import Settings
 from .conversations import ConversationService, StartedTurn
 from .errors import AgentError, ClientDisconnected
@@ -61,6 +62,7 @@ class PreparedTurn:
     auth_token: str = field(repr=False)
     messages: list[LlmMessage]
     deadline: float
+    budget_remaining: int | None = None
 
 
 class TurnTimeout(Exception):
@@ -79,12 +81,14 @@ class ChatService:
         tools: ToolRegistry,
         conversations: ConversationService,
         limiter: RateLimiter,
+        budget: DailyTokenBudget,
     ) -> None:
         self._settings = settings
         self._llm = llm
         self._tools = tools
         self._conversations = conversations
         self._limiter = limiter
+        self._budget = budget
 
     async def prepare(
         self,
@@ -110,6 +114,11 @@ class ChatService:
             raise AgentError.unavailable("Agent 未启用")
         if not self._settings.has_api_key:
             raise AgentError.unavailable("Agent 未配置模型密钥")
+
+        # begin 阶段先看当天额度：已用完在建立 SSE 之前就返回 429
+        budget_remaining = await self._budget.remaining(auth.user_id)
+        if budget_remaining is not None and budget_remaining <= 0:
+            raise AgentError.too_many_requests("今日 token 预算已用尽，请明天再试")
 
         token = uuid.uuid4().hex
         # 整轮 150s + 30s 余量：锁至少比整轮活得久，避免多轮模型调用期间被接管
@@ -140,6 +149,7 @@ class ChatService:
                     self._conversations.history,
                     existing_id,
                     HISTORY_MESSAGE_LIMIT,
+                    self._settings.history_max_chars,
                 )
                 self._require_remaining(deadline)
                 started = await self._await_thread_shielded(
@@ -173,6 +183,7 @@ class ChatService:
                 auth_token=auth.token,
                 messages=messages,
                 deadline=deadline,
+                budget_remaining=budget_remaining,
             )
         except TurnTimeout:
             await self._release_safely(owner_id, token)
@@ -198,6 +209,7 @@ class ChatService:
         tool_calls_used = 0
         tools_disabled = False
         content: str | None = None
+        budget_remaining = prepared.budget_remaining
 
         try:
             if await request.is_disconnected():
@@ -224,6 +236,10 @@ class ChatService:
                     and not tools_disabled
                     and bool(self._tools.all())
                 )
+                # 每次模型调用前再看一次额度：本轮前面的调用可能刚好把额度用完
+                budget_remaining = await self._check_budget(
+                    prepared.user_id, budget_remaining
+                )
                 response = await self._call_llm(
                     request,
                     messages,
@@ -231,6 +247,12 @@ class ChatService:
                     prepared.deadline,
                 )
                 usage = _add_usage(usage, response.usage)
+                # 已经拿到 usage 就先记账，哪怕这次响应后面被判定为失败
+                budget_remaining = await self._add_budget(
+                    prepared.user_id,
+                    response.usage.total_tokens,
+                    budget_remaining,
+                )
 
                 if response.tool_calls:
                     # 第 4 次模型调用必须无工具；禁用后仍要工具也只发 error
@@ -424,6 +446,34 @@ class ChatService:
             if self._remaining(deadline) <= 0:
                 raise TurnTimeout() from None
             raise
+
+    async def _check_budget(
+        self, user_id: int, remaining_hint: int | None
+    ) -> int | None:
+        """下一次模型调用前的额度检查；None 表示未启用或 Redis 放行。"""
+        remaining = await self._budget.remaining(user_id)
+        if remaining is None:
+            return remaining_hint
+        if remaining <= 0:
+            raise TurnError("今日 token 预算已用尽，请明天再试")
+        return remaining
+
+    async def _add_budget(
+        self, user_id: int, tokens: int, remaining_hint: int | None
+    ) -> int | None:
+        remaining = await self._budget.add(user_id, tokens)
+        if remaining is None:
+            return remaining_hint
+        used = self._settings.daily_token_budget - remaining
+        # 只记 token 数与额度，不记 prompt / 用户原话
+        logger.info(
+            "Agent token budget user_id=%s turn_tokens=%s used=%s remaining=%s",
+            user_id,
+            tokens,
+            used,
+            remaining,
+        )
+        return remaining
 
     async def _execute_tool(
         self, request: Request, call: ToolCall, prepared: PreparedTurn

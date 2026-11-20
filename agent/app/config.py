@@ -71,6 +71,9 @@ class Settings:
     redis_url: str
     rate_limit_per_hour: int
     max_input_chars: int
+    # 0 = 不限制；只存 Redis，不落库
+    daily_token_budget: int
+    history_max_chars: int
     cors_origins: tuple[str, ...]
     log_level: str
 
@@ -118,6 +121,8 @@ class Settings:
             redis_url=os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0"),
             rate_limit_per_hour=max(0, _env_int("AGENT_RATE_LIMIT_PER_HOUR", 20)),
             max_input_chars=max(1, _env_int("AGENT_MAX_INPUT_CHARS", 500)),
+            daily_token_budget=max(0, _env_int("AGENT_DAILY_TOKEN_BUDGET", 100000)),
+            history_max_chars=max(200, _env_int("AGENT_HISTORY_MAX_CHARS", 6000)),
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
         )

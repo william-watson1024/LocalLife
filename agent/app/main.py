@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .auth import Authenticator
 from .backend import BackendClient
+from .budget import DailyTokenBudget
 from .chat_service import ChatService
 from .config import Settings
 from .conversations import ConversationService
@@ -44,10 +45,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     llm = DeepSeekClient(settings)
     limiter = RateLimiter(settings, redis)
+    budget = DailyTokenBudget(settings, redis)
     conversations = ConversationService(settings, database)
     backend = BackendClient(settings)
     tools = ToolRegistry(build_readonly_tools(backend))
-    chat_service = ChatService(settings, llm, tools, conversations, limiter)
+    chat_service = ChatService(
+        settings, llm, tools, conversations, limiter, budget
+    )
 
     app.state.settings = settings
     app.state.authenticator = Authenticator(settings, database)

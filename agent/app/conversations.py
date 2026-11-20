@@ -65,11 +65,15 @@ class ConversationService:
                 )
                 return list(cursor.fetchall())
 
-    def history(self, conversation_id: int, limit: int = 20) -> list[LlmMessage]:
+    def history(
+        self, conversation_id: int, limit: int = 20, max_chars: int = 6000
+    ) -> list[LlmMessage]:
         """Last N stored messages, returned oldest-first for the model.
 
-        This must not use the detail query: feeding the whole transcript grows the
-        input cost every turn and can eventually exceed the model context window.
+        条数和字符双限制：先取最近 N 条，再从最旧开始丢到总字符数以内，
+        至少保留最近一组 user/assistant。This must not use the detail query:
+        feeding the whole transcript grows the input cost every turn and can
+        eventually exceed the model context window.
         """
         safe_limit = max(1, min(int(limit), 50))
         with self._database.connection() as conn:
@@ -83,7 +87,48 @@ class ConversationService:
                 )
                 rows = list(cursor.fetchall())
         rows.reverse()
+        rows = self._trim_history(rows, max(1, int(max_chars)))
         return self._to_history(rows)
+
+    @staticmethod
+    def _trim_history(
+        rows: list[dict[str, Any]], max_chars: int
+    ) -> list[dict[str, Any]]:
+        """从最旧开始按字符裁剪，但至少保留最近一组 user/assistant。"""
+        if not rows:
+            return rows
+
+        def size(row: dict[str, Any]) -> int:
+            return len(row["content"] or "")
+
+        last_assistant = next(
+            (
+                index
+                for index in range(len(rows) - 1, -1, -1)
+                if rows[index]["role"] == "assistant"
+            ),
+            None,
+        )
+        if last_assistant is None:
+            # 没有 assistant：至少保留最后一条（正常是 user）
+            tail_start = len(rows) - 1
+        else:
+            tail_start = last_assistant
+            for index in range(last_assistant - 1, -1, -1):
+                if rows[index]["role"] == "user":
+                    tail_start = index
+                    break
+
+        total = sum(size(row) for row in rows)
+        start = 0
+        while start < tail_start and total > max_chars:
+            total -= size(rows[start])
+            start += 1
+
+        # 回放必须从 user 开始；丢掉截断后落单的 assistant / tool
+        while start < len(rows) and rows[start]["role"] != "user":
+            start += 1
+        return rows[start:]
 
     def claim_turn(self, conversation_id: int, token: str, ttl_seconds: int) -> bool:
         """Atomically claim an idle/expired conversation.
