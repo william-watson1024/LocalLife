@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -25,12 +26,23 @@ public class MerchantService {
     /**
      * 商家列表。keyword 同时匹配店名 / 品类 / 地址 / 标签——
      * 页面上的占位符写的是「搜店名、品类、街区」，服务端只搜店名就是骗人。
+     * <p>
+     * 价格、评分、包间、地铁距离同样写进 WHERE，先过滤再 {@code selectPage}；
+     * 不能先取前 N 条再由调用方过滤，否则「符合条件的商家」会被分页截断。
      */
-    public PageResult<Merchant> list(String category, String keyword, PageQuery query) {
+    public PageResult<Merchant> list(String category, String keyword,
+                                     BigDecimal maxAvgPrice, BigDecimal minRating,
+                                     Boolean hasPrivateRoom, Integer maxMetroDistanceM,
+                                     PageQuery query) {
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
         LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
                 .eq(Merchant::getStatus, 1)
-                .eq(StringUtils.hasText(category), Merchant::getCategory, category);
+                .eq(StringUtils.hasText(category), Merchant::getCategory, category)
+                .le(maxAvgPrice != null, Merchant::getAvgPrice, maxAvgPrice)
+                .ge(minRating != null, Merchant::getRating, minRating)
+                .eq(hasPrivateRoom != null, Merchant::getHasPrivateRoom,
+                        Boolean.TRUE.equals(hasPrivateRoom) ? 1 : 0)
+                .le(maxMetroDistanceM != null, Merchant::getMetroDistanceM, maxMetroDistanceM);
         if (kw != null) {
             w.and(x -> x.like(Merchant::getName, kw)
                     .or().like(Merchant::getCategory, kw)

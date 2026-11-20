@@ -147,6 +147,79 @@ public class OrderService {
             String businessHours,
             String usageNote) {}
 
+    /** 只读报价：不扣库存、不锁券、不走下单防刷。 */
+    public record Quote(
+            Long productId,
+            String productTitle,
+            Long merchantId,
+            String merchantName,
+            Integer quantity,
+            BigDecimal originalAmount,
+            BigDecimal discountAmount,
+            BigDecimal payAmount,
+            boolean inStock,
+            int availableStock,
+            Long userCouponId,
+            boolean couponApplied,
+            String couponReason,
+            boolean estimated) {}
+
+    /**
+     * 估算报价。规则与 {@link #create} 共用：数量范围、单价 × 数量、券的适用条件；
+     * 区别只在于这里全是读操作，库存和券状态都不会被改写。
+     * <p>
+     * 券不可用时对外只说「优惠券不可用」，不区分不存在与非本人，避免拿券 id 试探归属；
+     * 同时仍返回未用券的价格，让 Agent 能明确告诉用户这张券没抵扣。
+     */
+    public Quote quote(Long userId, Long productId, Integer quantity, Long userCouponId) {
+        int qty = normalizeQuantity(quantity);
+
+        Product product = productMapper.selectById(productId);
+        if (product == null || product.getStatus() == null || product.getStatus() != 1) {
+            throw new BizException(ResultCode.NOT_FOUND, "套餐不存在或已下架");
+        }
+        Merchant merchant = merchantMapper.selectById(product.getMerchantId());
+        if (merchant == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
+        }
+
+        BigDecimal originalAmount = originalAmount(product, qty);
+        BigDecimal discountAmount = BigDecimal.ZERO;
+        boolean couponApplied = false;
+        String couponReason = null;
+        Long appliedCouponId = null;
+
+        if (userCouponId != null) {
+            UserCoupon coupon = userCouponMapper.selectById(userCouponId);
+            if (couponIssue(coupon, userId, product, originalAmount) == null) {
+                couponApplied = true;
+                discountAmount = coupon.getDiscountAmount().min(originalAmount);
+                appliedCouponId = coupon.getId();
+            } else {
+                couponReason = "优惠券不可用";
+            }
+        }
+
+        int availableStock = product.getStock() == null ? 0 : product.getStock();
+        BigDecimal payAmount = originalAmount.subtract(discountAmount)
+                .setScale(2, RoundingMode.HALF_UP);
+        return new Quote(
+                product.getId(),
+                product.getTitle(),
+                merchant.getId(),
+                merchant.getName(),
+                qty,
+                originalAmount,
+                discountAmount,
+                payAmount,
+                availableStock >= qty,
+                availableStock,
+                appliedCouponId,
+                couponApplied,
+                couponReason,
+                true);
+    }
+
     /**
      * 下单。
      * <p>
@@ -169,9 +242,7 @@ public class OrderService {
             throw new BizException(ResultCode.BIZ_ERROR, "库存不足");
         }
 
-        BigDecimal originalAmount = product.getSalePrice()
-                .multiply(BigDecimal.valueOf(qty))
-                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal originalAmount = originalAmount(product, qty);
 
         String orderNo = orderNoGenerator.next();
         BigDecimal discountAmount = BigDecimal.ZERO;
@@ -179,7 +250,10 @@ public class OrderService {
 
         if (userCouponId != null) {
             UserCoupon coupon = userCouponMapper.selectById(userCouponId);
-            requireUsableCoupon(coupon, userId, product, originalAmount);
+            CouponIssue issue = couponIssue(coupon, userId, product, originalAmount);
+            if (issue != null) {
+                throw new BizException(ResultCode.BIZ_ERROR, couponMessage(issue, coupon));
+            }
             if (userCouponMapper.lock(coupon.getId(), userId, orderNo) == 0) {
                 throw new BizException(ResultCode.BIZ_ERROR, "优惠券刚被别的订单占用，请重新选择");
             }
@@ -213,30 +287,58 @@ public class OrderService {
         return qty;
     }
 
-    /**
-     * 逐条给出「为什么不能用」，比一句「优惠券不可用」好排查。
-     * 这些判断都是只读的，真正能不能用仍由 {@code lock} 的 WHERE 决定。
-     */
-    private void requireUsableCoupon(UserCoupon coupon, Long userId, Product product, BigDecimal originalAmount) {
+    private BigDecimal originalAmount(Product product, int quantity) {
+        return product.getSalePrice()
+                .multiply(BigDecimal.valueOf(quantity))
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 券不可用的原因；null 表示可用。下单和报价共用同一套判定顺序。 */
+    private enum CouponIssue {
+        MISSING,
+        NOT_OWNER,
+        NOT_UNUSED,
+        EXPIRED,
+        MERCHANT_MISMATCH,
+        BELOW_THRESHOLD
+    }
+
+    private CouponIssue couponIssue(UserCoupon coupon, Long userId, Product product,
+                                    BigDecimal originalAmount) {
         if (coupon == null) {
-            throw new BizException(ResultCode.BIZ_ERROR, "优惠券不存在");
+            return CouponIssue.MISSING;
         }
         if (!coupon.getUserId().equals(userId)) {
-            // 不区分「不存在」和「不是你的」，免得拿别人的券 id 来试探
-            throw new BizException(ResultCode.BIZ_ERROR, "优惠券不可用");
+            return CouponIssue.NOT_OWNER;
         }
         if (coupon.getStatus() == null || coupon.getStatus() != 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "优惠券已被使用或已锁定");
+            return CouponIssue.NOT_UNUSED;
         }
         if (coupon.getExpireAt() == null || coupon.getExpireAt().isBefore(LocalDateTime.now())) {
-            throw new BizException(ResultCode.BIZ_ERROR, "优惠券已过期");
+            return CouponIssue.EXPIRED;
         }
         if (coupon.getMerchantId() != null && !coupon.getMerchantId().equals(product.getMerchantId())) {
-            throw new BizException(ResultCode.BIZ_ERROR, "该券不适用于此商家");
+            return CouponIssue.MERCHANT_MISMATCH;
         }
-        if (coupon.getThresholdAmount() != null && coupon.getThresholdAmount().compareTo(originalAmount) > 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "未满 " + coupon.getThresholdAmount() + " 元，无法使用该券");
+        if (coupon.getThresholdAmount() != null
+                && coupon.getThresholdAmount().compareTo(originalAmount) > 0) {
+            return CouponIssue.BELOW_THRESHOLD;
         }
+        return null;
+    }
+
+    /**
+     * 下单侧的券错误文案。不存在与不是本人统一成「优惠券不可用」，
+     * 不让调用方靠错误信息区分「这张券不存在」和「这张券是别人的」。
+     */
+    private String couponMessage(CouponIssue issue, UserCoupon coupon) {
+        return switch (issue) {
+            case MISSING, NOT_OWNER -> "优惠券不可用";
+            case NOT_UNUSED -> "优惠券已被使用或已锁定";
+            case EXPIRED -> "优惠券已过期";
+            case MERCHANT_MISMATCH -> "该券不适用于此商家";
+            case BELOW_THRESHOLD -> "未满 " + coupon.getThresholdAmount() + " 元，无法使用该券";
+        };
     }
 
     /** 取消：条件更新做守卫，影响行数为 0 就是状态不允许 */

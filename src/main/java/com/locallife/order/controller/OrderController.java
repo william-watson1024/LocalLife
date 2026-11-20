@@ -34,9 +34,24 @@ public class OrderController {
             Long userCouponId,
             @Size(max = 64, message = "幂等键过长") String requestId) {}
 
+    /**
+     * 只读报价。字段统一用 userCouponId，和 create 的券参数同名，
+     * 避免 Agent 把券模板 id（templateId）误传进来。
+     */
+    public record QuoteReq(
+            @NotNull(message = "缺少商品") Long productId,
+            Integer quantity,
+            Long userCouponId) {}
+
     @GetMapping("/mine")
     public R<PageResult<Order>> mine(@RequestParam(required = false) Integer status, PageQuery page) {
         return R.ok(orderService.myOrders(UserContext.userId(), status, page));
+    }
+
+    @PostMapping("/quote")
+    public R<OrderService.Quote> quote(@RequestBody @Valid QuoteReq req) {
+        return R.ok(orderService.quote(UserContext.userId(), req.productId(),
+                req.quantity(), req.userCouponId()));
     }
 
     @GetMapping("/{orderNo}")
