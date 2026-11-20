@@ -17,36 +17,26 @@ _STRIP = re.compile(
     r"/\\|\-_~～*#>]+"
 )
 
-# 行首列表：编号、项目符号、中文序号
-_NUMBERED = re.compile(r"^\s*(?:[（(]?(\d{1,2})[)）.、．]\s*|([①-⑳]))(.+?)\s*$")
-_BULLET = re.compile(r"^\s*[-*•·▪◦]\s+(.+?)\s*$")
-_CHINESE_NUMBERED = re.compile(r"^\s*([一二三四五六七八九十]{1,2})[、.．]\s*(.+?)\s*$")
-_ORDINAL = re.compile(
-    r"^\s*(第\s*[一二三四五六七八九十\d]{1,2}\s*[家个]?|首先|其次|再次|接着|然后|最后|首选|首推)"
-    r"\s*[:：、.．]\s*(.+?)\s*$"
+# 行首列表项：1. / （1） / 一、 / 项目符号 / 第2家
+_LINE_ITEM = re.compile(
+    r"^[ \t]*(?:"
+    r"(?P<numbered>[（(]?(?P<arabic>\d{1,2})[)）.、．])"
+    r"|(?P<cnnum>[一二三四五六七八九十]{1,2})[、.．]"
+    r"|(?P<bullet>[-*•·▪◦][ \t]+)"
+    r"|(?P<ordinal>第\s*(?P<ordinal_num>\d{1,2}|[一二三四五六七八九十]{1,2})"
+    r"(?!\d)\s*[家个]?)"
+    r")[ \t]*"
 )
 
-# 单句里的顺序标记，用于“推荐 C，其次 A”这种写法
-_SEQUENCE_MARKERS = (
-    "首选",
-    "首推",
-    "首先",
-    "推荐",
-    "其次",
-    "再次",
-    "接着",
-    "然后",
-    "最后",
-    "第一",
-    "第二",
-    "第三",
-    "第四",
-    "第五",
+# 行内显式序号：第二家 / 第2个 / 第 3
+_INLINE_ORDINAL = re.compile(
+    r"第\s*(?P<num>\d{1,2}|[一二三四五六七八九十]{1,2})(?!\d)\s*[家个]?"
 )
+
+# 只有顺序词、没有显式数字的 marker
+_MARKER_TOKEN = re.compile(r"首选|首推|首先|推荐|其次|再次|接着|然后|最后")
 
 _CLAUSE_SPLIT = re.compile(r"[，,。；;！!？?\n]+")
-# 同一行里用逗号/分号续写的显式序号，如「第一：Bravo，第二：Alpha」
-_SAME_LINE_ORDINAL = re.compile(r"[，,；;]\s*第[一二三四五]")
 _NEGATION = re.compile(
     r"不推荐|不建议|不选|不考虑|不太行|不怎么样|不划算|避雷|踩雷|还不如|不要(?!错过)|别去|别选"
 )
@@ -82,12 +72,13 @@ class Candidate:
 
 
 @dataclass(frozen=True)
-class _ListItem:
-    """列表项；number 是显式序号（没有则为 None）。"""
+class _Token:
+    """回复里的一个序号位置；number 为 None 表示只有顺序词/项目符号。"""
 
-    text: str
+    start: int
+    end: int
     number: int | None
-    new_block: bool
+    line: int
 
 
 class CandidateIndex:
@@ -138,9 +129,8 @@ def build_reference_payload(
 ) -> tuple[dict[str, list[dict[str, Any]]], str] | None:
     """只从最终回复解析推荐顺序。
 
-    返回 ``(payload, state)``：state 是 ``ok``（有可验证顺序）或 ``cleared``
-    （出现了新的候选名单但解析不出顺序，写空引用 tombstone）。
-    返回 None 表示本轮没有新名单，不写引用。
+    先从整条回复提取所有显式序号（分行、同行、中文、阿拉伯数字统一处理），
+    再做序号连续性和按类型位置校验；解析不出就写空引用 tombstone。
     """
     merchants = index.candidates(MERCHANTS)
     products = index.candidates(PRODUCTS)
@@ -155,32 +145,8 @@ def build_reference_payload(
     if ambiguous:
         return _empty_payload(), "cleared"
 
-    items = _list_items(reply)
-    if items and not _numbering_valid(items):
-        # 显式序号跳号、乱序或与无编号条目混排：数组位置对不上，清空
-        return _empty_payload(), "cleared"
-
-    if len(items) >= 2:
-        ordered = _ordered_from_list(items, merchants, products)
-        if ordered:
-            # 同类列表重启编号，或同一块里各类型的序号不是 1..K：两个“第二家”
-            if _kind_positions_invalid(items, ordered):
-                return _empty_payload(), "cleared"
-            return _payload(ordered, max_items), "ok"
-        # 列表项里出现多个候选、否定项或没有候选，序号已经不可验证
-        return _empty_payload(), "cleared"
-
-    if len(items) == 1:
-        hits, item_ambiguous = _match(items[0].text, merchants, products)
-        if item_ambiguous:
-            return _empty_payload(), "cleared"
-        if len(hits) == 1 and not _negated(items[0].text):
-            return _payload(hits, max_items), "ok"
-        if len(hits) > 1:
-            return _empty_payload(), "cleared"
-
-    ordered, marker_invalid = _marker_sequence(reply, merchants, products)
-    if marker_invalid:
+    ordered, invalid = _parse_ordered(reply, merchants, products)
+    if invalid:
         return _empty_payload(), "cleared"
     if ordered:
         return _payload(ordered, max_items), "ok"
@@ -199,187 +165,27 @@ def payload_is_empty(payload: dict[str, list[dict[str, Any]]]) -> bool:
     return not payload.get(MERCHANTS) and not payload.get(PRODUCTS)
 
 
-def _list_items(reply: str) -> list[_ListItem]:
-    items: list[_ListItem] = []
-    saw_item = False
-    saw_break = False
-
-    for line in reply.splitlines():
-        text = line.strip()
-        if not text:
-            if saw_item:
-                saw_break = True
-            continue
-
-        match = _NUMBERED.match(text)
-        if match is not None:
-            number = _as_int(match.group(1))
-            if number is None and match.group(2):
-                number = _circled_number(match.group(2))
-            items.append(
-                _ListItem(match.group(3).strip(), number, saw_item and saw_break)
-            )
-            saw_item = True
-            saw_break = False
-            continue
-
-        match = _BULLET.match(text)
-        if match is not None:
-            items.append(
-                _ListItem(match.group(1).strip(), None, saw_item and saw_break)
-            )
-            saw_item = True
-            saw_break = False
-            continue
-
-        match = _CHINESE_NUMBERED.match(text)
-        if match is not None:
-            items.append(
-                _ListItem(
-                    match.group(2).strip(),
-                    _chinese_number(match.group(1)),
-                    saw_item and saw_break,
-                )
-            )
-            saw_item = True
-            saw_break = False
-            continue
-
-        match = _ORDINAL.match(text)
-        if match is not None:
-            item_text = match.group(2).strip()
-            # 同一行还有别的显式序号（如“第一：Bravo，第二：Alpha”）：
-            # 不当作单个列表项，交给 marker 序列按整行校验
-            if _SAME_LINE_ORDINAL.search(item_text):
-                if saw_item:
-                    saw_break = True
-                continue
-            items.append(
-                _ListItem(
-                    item_text,
-                    _ordinal_number(match.group(1)),
-                    saw_item and saw_break,
-                )
-            )
-            saw_item = True
-            saw_break = False
-            continue
-
-        if saw_item:
-            saw_break = True
-
-    return [item for item in items if item.text]
-
-
-def _numbering_valid(items: list[_ListItem]) -> bool:
-    """显式序号必须从 1 开始连续；允许在空行/标题后另起一段 1..N。
-
-    跳号、乱序、重复序号，或编号条目与无编号条目混排，都让数组位置不可信。
-    """
-    numbers = [item.number for item in items]
-    if all(number is None for number in numbers):
-        return True
-    if any(number is None for number in numbers):
-        return False
-
-    expected = 1
-    for item in items:
-        number = item.number
-        if number == expected:
-            expected += 1
-        elif number == 1 and item.new_block:
-            # 新一段列表从 1 重新开始
-            expected = 2
-        else:
-            return False
-    return True
-
-
-def _kind_positions_invalid(
-    items: list[_ListItem], ordered: list[Candidate]
-) -> bool:
-    """同类列表重启编号，或同一段里某类型的序号不是 1..K 时，位置不可信。"""
-    if all(item.number is None for item in items):
-        return False
-
-    block = 0
-    kind_blocks: dict[str, set[int]] = {}
-    block_numbers: dict[int, dict[str, list[int]]] = {}
-    for index, item in enumerate(items):
-        if index > 0 and item.number == 1 and item.new_block:
-            block += 1
-        candidate = ordered[index]
-        kind_blocks.setdefault(candidate.kind, set()).add(block)
-        block_numbers.setdefault(block, {}).setdefault(candidate.kind, []).append(
-            item.number or 0
-        )
-
-    # 同一类出现在两个编号段：两个“第二家”，数组只能保留一个位置
-    if any(len(blocks) > 1 for blocks in kind_blocks.values()):
-        return True
-
-    # 同一段里每类必须从 1 连续；例如 1.商家 2.套餐 3.商家，
-    # 商家数组会压成两家，和原来的第 1/3 家对不上
-    for kinds in block_numbers.values():
-        for numbers in kinds.values():
-            if numbers != list(range(1, len(numbers) + 1)):
-                return True
-    return False
-
-
-def _ordered_from_list(
-    items: list[_ListItem],
-    merchants: list[Candidate],
-    products: list[Candidate],
-) -> list[Candidate] | None:
-    ordered: list[Candidate] = []
-    for item in items:
-        # 否定项意味着序号里有「不推荐的第 N 家」，后续序号不可直接映射
-        if _negated(item.text):
-            return None
-        hits, ambiguous = _match(item.text, merchants, products)
-        if ambiguous or len(hits) != 1:
-            return None
-        ordered.append(hits[0])
-    return ordered or None
-
-
-def _marker_sequence(
+def _parse_ordered(
     reply: str,
     merchants: list[Candidate],
     products: list[Candidate],
 ) -> tuple[list[Candidate] | None, bool]:
     """返回（有序候选, 是否应清空）。
 
-    显式序号按 1..K 全局连续；未命中的序号也占位，不能因为候选没匹配上
-    就把重复序号当成有效。每个类型的最终位置还必须和显式序号一致，
-    避免「第一家 Alpha，第二个套餐 Lunch，第三家 Bravo」把 Bravo 压到第二位。
+    有显式序号时：
+    - 未命中的序号也占位，序号必须按段落 1..K 连续；
+    - 同一段里每个类型的压缩位置必须等于显式序号；
+    - 同类在两段里重启编号（两个“第二家”）清空。
+    没有显式序号时：顺序词/项目符号按出现顺序。
     """
-    markers: list[tuple[int, str]] = []
-    position = 0
-    while position < len(reply):
-        found = None
-        for marker in _SEQUENCE_MARKERS:
-            if reply.startswith(marker, position):
-                if found is None or len(marker) > len(found):
-                    found = marker
-        if found is None:
-            position += 1
-            continue
-        # 「不推荐」里的“推荐”不是顺序标记
-        if position > 0 and reply[position - 1] in "不别勿非":
-            position += 1
-            continue
-        markers.append((position, found))
-        position += len(found)
-
-    if not markers:
+    tokens = _tokens(reply)
+    if not tokens:
         return None, False
 
-    entries: list[tuple[int | None, list[Candidate]]] = []
-    for index, (start, marker) in enumerate(markers):
-        end = markers[index + 1][0] if index + 1 < len(markers) else len(reply)
-        clause = reply[start + len(marker) : end]
+    entries: list[tuple[_Token, Candidate | None]] = []
+    for index, token in enumerate(tokens):
+        end = tokens[index + 1].start if index + 1 < len(tokens) else len(reply)
+        clause = reply[token.end : end]
         hits, ambiguous = _match(clause, merchants, products)
         if ambiguous:
             return None, True
@@ -387,45 +193,136 @@ def _marker_sequence(
             return None, True
         if len(hits) > 1:
             return None, True
-        entries.append((_explicit_ordinal(marker), hits))
+        entries.append((token, hits[0] if hits else None))
 
-    explicit_numbers = [number for number, _ in entries if number is not None]
-    if explicit_numbers:
+    explicit = [entry for entry in entries if entry[0].number is not None]
+    if explicit:
         # 只有“第二家是哪家？”这类没有候选的序号：不当作候选名单
-        if not any(hits for _, hits in entries):
+        if not any(candidate is not None for _, candidate in entries):
             return None, False
-        # 未命中的显式序号也要占位，否则 1、2、Unknown、2 会被误判成 1、2
-        if explicit_numbers != list(range(1, len(explicit_numbers) + 1)):
-            return None, True
-        # 显式序号与顺序词混排时，顺序词子句不能再带候选
-        if any(number is None and hits for number, hits in entries):
+        # 有显式序号时，未编号的 marker/项目符号不能再带候选
+        if any(
+            token.number is None and candidate is not None
+            for token, candidate in entries
+        ):
             return None, True
 
-        clauses = [
-            (number, hits[0])
-            for number, hits in entries
-            if number is not None and hits
-        ]
-        if not clauses:
-            return None, False
+        sections: list[list[tuple[int, Candidate | None]]] = []
+        current: list[tuple[int, Candidate | None]] = []
+        previous_line: int | None = None
+        for token, candidate in explicit:
+            number = token.number
+            if (
+                current
+                and number == 1
+                and previous_line is not None
+                and token.line > previous_line + 1
+            ):
+                sections.append(current)
+                current = []
+            current.append((number, candidate))
+            previous_line = token.line
+        if current:
+            sections.append(current)
 
-        # 每个类型的压缩位置必须等于显式序号；否则「第三家」会被放到第二位
-        per_kind: dict[str, list[int]] = {}
-        for number, candidate in clauses:
-            per_kind.setdefault(candidate.kind, []).append(number)
-        for numbers in per_kind.values():
+        ordered: list[Candidate] = []
+        kind_sections: dict[str, set[int]] = {}
+        for section_index, section in enumerate(sections):
+            numbers = [number for number, _ in section]
             if numbers != list(range(1, len(numbers) + 1)):
                 return None, True
+            per_kind: dict[str, list[int]] = {}
+            for number, candidate in section:
+                if candidate is None:
+                    continue
+                per_kind.setdefault(candidate.kind, []).append(number)
+                ordered.append(candidate)
+                kind_sections.setdefault(candidate.kind, set()).add(section_index)
+            for kind_numbers in per_kind.values():
+                if kind_numbers != list(range(1, len(kind_numbers) + 1)):
+                    return None, True
 
-        return [candidate for _, candidate in clauses], False
+        # 同类出现在两个编号段：两个“第二家”，数组只能保留一个位置
+        if any(len(seen) > 1 for seen in kind_sections.values()):
+            return None, True
+        if not ordered:
+            return None, False
+        return ordered, False
 
-    # 没有显式序号：全是顺序词，按出现顺序；单个候选交给单推荐
-    clauses = [hits[0] for _, hits in entries if hits]
-    if not clauses:
+    # 没有显式序号：顺序词/项目符号按出现顺序
+    candidates = [candidate for _, candidate in entries if candidate is not None]
+    if not candidates:
         return None, False
-    if len(clauses) == 1:
-        return None, False
-    return clauses, False
+    return candidates, False
+
+
+def _tokens(reply: str) -> list[_Token]:
+    tokens: list[_Token] = []
+    offset = 0
+    for line_number, raw in enumerate(reply.splitlines(keepends=True)):
+        content = raw.rstrip("\r\n")
+        tokens.extend(_line_tokens(content, offset, line_number))
+        offset += len(raw)
+    return tokens
+
+
+def _line_tokens(content: str, offset: int, line: int) -> list[_Token]:
+    match = _LINE_ITEM.match(content)
+    tokens: list[_Token] = []
+    rest_start = 0
+
+    if match is not None:
+        number = _line_item_number(match)
+        if number is not None or match.group("bullet") is not None:
+            tokens.append(
+                _Token(offset + match.start(), offset + match.end(), number, line)
+            )
+            rest_start = match.end()
+
+    # 行首条目之后允许同一行续写显式序号，如「第二：Cedar，第三：Unknown」
+    for inline in _INLINE_ORDINAL.finditer(content, rest_start):
+        inline_number = _chinese_number(inline.group("num"))
+        if inline_number is None:
+            continue
+        tokens.append(
+            _Token(
+                offset + inline.start(),
+                offset + inline.end(),
+                inline_number,
+                line,
+            )
+        )
+
+    # 行首不是列表项时，才把顺序词当作独立位置；列表项正文里的“推荐”只是正文
+    if match is None:
+        for marker in _MARKER_TOKEN.finditer(content):
+            if (
+                marker.group(0) == "推荐"
+                and marker.start() > 0
+                and content[marker.start() - 1] in "不别勿非"
+            ):
+                continue
+            tokens.append(
+                _Token(
+                    offset + marker.start(),
+                    offset + marker.end(),
+                    None,
+                    line,
+                )
+            )
+
+    tokens.sort(key=lambda token: token.start)
+    return tokens
+
+
+def _line_item_number(match: re.Match[str]) -> int | None:
+    if match.group("arabic") is not None:
+        return int(match.group("arabic"))
+    if match.group("cnnum") is not None:
+        return _chinese_number(match.group("cnnum"))
+    if match.group("ordinal_num") is not None:
+        return _chinese_number(match.group("ordinal_num"))
+    return None
 
 
 def _single_recommendation(
@@ -516,7 +413,7 @@ def _match(
 
 
 def _distinct(candidates: Iterable[Candidate]) -> list[Candidate]:
-    seen: set[int] = set()
+    seen: set[tuple[str, int]] = set()
     result: list[Candidate] = []
     for candidate in candidates:
         key = (candidate.kind, candidate.id)
@@ -552,19 +449,6 @@ def _negated(text: str) -> bool:
     return bool(_NEGATION.search(text))
 
 
-_EXPLICIT_ORDINAL_NUMBERS = {
-    "第一": 1,
-    "第二": 2,
-    "第三": 3,
-    "第四": 4,
-    "第五": 5,
-}
-
-
-def _explicit_ordinal(marker: str) -> int | None:
-    return _EXPLICIT_ORDINAL_NUMBERS.get(marker)
-
-
 _CN_DIGITS = {
     "一": 1,
     "二": 2,
@@ -595,26 +479,6 @@ def _chinese_number(value: str) -> int | None:
             return None
         return tens * 10 + ones
     return _CN_DIGITS.get(text)
-
-
-def _ordinal_number(marker: str) -> int | None:
-    """「第一」「第 2 家」有显式序号；「首先」「最后」只表示顺序词，不算序号。"""
-    text = (marker or "").replace(" ", "")
-    if not text.startswith("第"):
-        return None
-    value = text[1:]
-    if value.endswith(("家", "个")):
-        value = value[:-1]
-    return _chinese_number(value)
-
-
-def _circled_number(value: str) -> int | None:
-    if len(value) != 1:
-        return None
-    code = ord(value)
-    if 0x2460 <= code <= 0x2473:
-        return code - 0x2460 + 1
-    return None
 
 
 def _as_int(value: Any) -> int | None:
