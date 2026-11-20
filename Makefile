@@ -10,13 +10,19 @@
 PS := powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
 
 .DEFAULT_GOAL := up
-.PHONY: up up-fast infra build backend agent web status logs stop down clean db-schema db-seed help
+.PHONY: up up-fast start run infra build backend agent web status logs stop down clean db-schema db-seed help
 
 up:
 	@$(PS) up
 
 up-fast:
 	@$(PS) up-fast
+
+start:
+	@$(PS) start
+
+run:
+	@$(PS) run
 
 infra:
 	@$(PS) infra

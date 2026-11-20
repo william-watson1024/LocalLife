@@ -4,6 +4,8 @@
 
 ```powershell
 make                          # 一键：容器 + 后端 + Agent + 前端，健康检查通过后返回
+make start                    # 只起三个服务（容器已就绪时用，不构建）
+make run                      # 强杀占用 8080/8000/5173 的进程，再起三个服务
 make status                   # 端口 / 容器 / 进程
 make stop                     # 停三个服务，容器保留（make down 连容器一起停）
 ```

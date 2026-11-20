@@ -292,6 +292,41 @@ function Show-Urls {
     Write-Host ''
 }
 
+# 开三个窗口 + 等健康检查 + 补记服务进程，up / start / run 共用。
+function Start-WindowsAndWait($Pending) {
+    Write-Step '开窗口'
+    $started = @()
+    foreach ($svc in $Pending) {
+        $windowPid = Start-Window $svc.Label $svc.Action
+        Add-Pid $svc.Name $windowPid
+        $started += $svc
+    }
+
+    Write-Step '等健康检查'
+    $failed = @()
+    foreach ($svc in $started) {
+        Write-Host ("  {0} :{1} ... " -f $svc.Label, $svc.Port) -NoNewline
+        if (Wait-Http $svc.Url $svc.Timeout) {
+            Write-Host 'ok' -ForegroundColor Green
+        } else {
+            Write-Host '超时' -ForegroundColor Red
+            $failed += $svc
+        }
+    }
+
+    if ($failed.Count -gt 0) {
+        $names = ($failed | ForEach-Object { $_.Label }) -join '、'
+        Fail ("没起来：{0}。看对应的窗口，或跑 make status" -f $names)
+    }
+
+    # 窗口的包装进程有可能先退（比如从没有交互桌面的会话里启动），
+    # 真正监听端口的是它的子进程，所以再按端口记一份，stop 时两级都收。
+    foreach ($svc in $started) {
+        $owner = Get-PortOwner $svc.Port
+        if ($owner) { Add-Pid ("{0}-svc" -f $svc.Name) $owner.Pid }
+    }
+}
+
 function Start-All([switch]$SkipBuild) {
     Start-Infra
 
@@ -326,38 +361,44 @@ function Start-All([switch]$SkipBuild) {
         return
     }
 
-    Write-Step '开窗口'
-    $started = @()
-    foreach ($svc in $pending) {
-        $windowPid = Start-Window $svc.Label $svc.Action
-        Add-Pid $svc.Name $windowPid
-        $started += $svc
+    Start-WindowsAndWait $pending
+    Show-Urls
+}
+
+# 只起三个服务：不碰容器、不构建。
+# -Force 时先把占用端口的进程强杀（自己的记录 + 别人起的都清），用于重启调试。
+function Start-Only([switch]$Force) {
+    if ($Force) {
+        Write-Step '强制清端口'
+        Stop-Tracked
+        Stop-PortOwners
+        Start-Sleep -Seconds 2
     }
 
-    Write-Step '等健康检查'
-    $failed = @()
-    foreach ($svc in $started) {
-        Write-Host ("  {0} :{1} ... " -f $svc.Label, $svc.Port) -NoNewline
-        if (Wait-Http $svc.Url $svc.Timeout) {
-            Write-Host 'ok' -ForegroundColor Green
-        } else {
-            Write-Host '超时' -ForegroundColor Red
-            $failed += $svc
-        }
-    }
-
-    if ($failed.Count -gt 0) {
-        $names = ($failed | ForEach-Object { $_.Label }) -join '、'
-        Fail ("没起来：{0}。看对应的窗口，或跑 make status" -f $names)
-    }
-
-    # 窗口的包装进程有可能先退（比如从没有交互桌面的会话里启动），
-    # 真正监听端口的是它的子进程，所以再按端口记一份，stop 时两级都收。
-    foreach ($svc in $started) {
+    Write-Step '端口预检'
+    $pending = @()
+    foreach ($svc in $Services) {
         $owner = Get-PortOwner $svc.Port
-        if ($owner) { Add-Pid ("{0}-svc" -f $svc.Name) $owner.Pid }
+        if ($owner) {
+            Write-Warn ("{0} :{1} 已被 {2} (pid {3}) 占用，跳过" -f $svc.Label, $svc.Port, $owner.Name, $owner.Pid)
+            continue
+        }
+        $pending += $svc
     }
 
+    if ($pending.Count -eq 0) {
+        Write-Step '三个端口都被占着，没有需要启动的'
+        Show-Urls
+        return
+    }
+
+    # start / run 不构建，所以 jar 必须已经存在
+    $needBackend = @($pending | Where-Object { $_.Name -eq 'backend' }).Count -gt 0
+    if ($needBackend -and -not (Test-Path $JarPath)) {
+        Fail "找不到 $JarPath：先跑 make build，或直接 make（会连容器和构建一起做）"
+    }
+
+    Start-WindowsAndWait $pending
     Show-Urls
 }
 
@@ -427,6 +468,21 @@ function Stop-Tracked {
     Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
 }
 
+# 强杀仍然占着 8080/8000/5173 的进程（可能是 IDEA 里起的，或上次没记上的）。
+# 只针对监听端口的那个进程，不按进程名扫，避免误杀。
+function Stop-PortOwners {
+    foreach ($svc in $Services) {
+        $owner = Get-PortOwner $svc.Port
+        if (-not $owner) { continue }
+        & taskkill.exe /F /PID $owner.Pid | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Ok ("已结束 {0} :{1} 上的 pid {2} ({3})" -f $svc.Label, $svc.Port, $owner.Pid, $owner.Name)
+        } else {
+            Write-Warn ("结束 {0} :{1} 上的 pid {2} 失败，可能需要管理员权限" -f $svc.Label, $svc.Port, $owner.Pid)
+        }
+    }
+}
+
 function Invoke-ComposeDown {
     if (-not (Test-Docker)) {
         Write-Warn 'Docker 不可用，跳过 docker compose down'
@@ -466,6 +522,8 @@ function Show-Help {
     Write-Host ''
     Write-Host '  make              一键启动：容器 + 后端 :8080 + Agent :8000 + 前端 :5173'
     Write-Host '  make up-fast      同上，但跳过 mvn 构建，复用已有 jar'
+    Write-Host '  make start        只起三个服务（容器就绪时用，不构建；端口占用就跳过）'
+    Write-Host '  make run          强杀占用 8080/8000/5173 的进程，再起三个服务'
     Write-Host '  make infra        只起 MySQL / Redis / RocketMQ 并等健康'
     Write-Host '  make build        只构建后端 jar（自动找 JDK 21）'
     Write-Host '  make backend      只跑后端（前台，:8080）'
@@ -489,6 +547,8 @@ function Show-Help {
 switch ($Command.ToLower()) {
     'up' { Start-All }
     'up-fast' { Start-All -SkipBuild }
+    'start' { Start-Only }
+    'run' { Start-Only -Force }
     'infra' { Start-Infra }
     'build' { Invoke-Build }
     'backend' { Run-Backend }
