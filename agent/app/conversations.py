@@ -88,6 +88,13 @@ class ConversationService:
                 rows = list(cursor.fetchall())
         rows.reverse()
         rows = self._trim_history(rows, max(1, int(max_chars)))
+        logger.info(
+            "Agent history conversation_id=%s messages=%s chars=%s max_chars=%s",
+            conversation_id,
+            len(rows),
+            sum(len(row["content"] or "") for row in rows),
+            max_chars,
+        )
         return self._to_history(rows)
 
     @staticmethod

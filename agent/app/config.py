@@ -76,6 +76,8 @@ class Settings:
     history_max_chars: int
     reference_ttl_seconds: int
     reference_max: int
+    prompt_version: str
+    city: str
     cors_origins: tuple[str, ...]
     log_level: str
 
@@ -129,6 +131,9 @@ class Settings:
                 1, _env_int("AGENT_REFERENCE_TTL_SECONDS", 7200)
             ),
             reference_max=max(1, _env_int("AGENT_REFERENCE_MAX", 5)),
+            prompt_version=os.getenv("AGENT_PROMPT_VERSION", "2026-11-20").strip()
+            or "2026-11-20",
+            city=os.getenv("AGENT_CITY", "北京").strip() or "北京",
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
         )

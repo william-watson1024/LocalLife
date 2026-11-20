@@ -64,10 +64,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.backend = backend
 
     logger.info(
-        "Agent service started model=%s enabled=%s api_key=%s",
+        "Agent service started model=%s enabled=%s api_key=%s prompt_version=%s",
         settings.llm_model,
         settings.enabled,
         "set" if settings.has_api_key else "missing",
+        settings.prompt_version,
     )
     try:
         yield
