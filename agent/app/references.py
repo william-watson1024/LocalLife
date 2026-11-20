@@ -30,6 +30,7 @@ _ORDINAL = re.compile(
 _SEQUENCE_MARKERS = (
     "首选",
     "首推",
+    "首先",
     "推荐",
     "其次",
     "再次",
@@ -44,6 +45,8 @@ _SEQUENCE_MARKERS = (
 )
 
 _CLAUSE_SPLIT = re.compile(r"[，,。；;！!？?\n]+")
+# 同一行里用逗号/分号续写的显式序号，如「第一：Bravo，第二：Alpha」
+_SAME_LINE_ORDINAL = re.compile(r"[，,；;]\s*第[一二三四五]")
 _NEGATION = re.compile(
     r"不推荐|不建议|不选|不考虑|不太行|不怎么样|不划算|避雷|踩雷|还不如|不要(?!错过)|别去|别选"
 )
@@ -160,6 +163,9 @@ def build_reference_payload(
     if len(items) >= 2:
         ordered = _ordered_from_list(items, merchants, products)
         if ordered:
+            # 同类列表重启编号，或同一块里各类型的序号不是 1..K：两个“第二家”
+            if _kind_positions_invalid(items, ordered):
+                return _empty_payload(), "cleared"
             return _payload(ordered, max_items), "ok"
         # 列表项里出现多个候选、否定项或没有候选，序号已经不可验证
         return _empty_payload(), "cleared"
@@ -173,7 +179,9 @@ def build_reference_payload(
         if len(hits) > 1:
             return _empty_payload(), "cleared"
 
-    ordered = _marker_sequence(reply, merchants, products)
+    ordered, marker_invalid = _marker_sequence(reply, merchants, products)
+    if marker_invalid:
+        return _empty_payload(), "cleared"
     if ordered:
         return _payload(ordered, max_items), "ok"
 
@@ -239,9 +247,16 @@ def _list_items(reply: str) -> list[_ListItem]:
 
         match = _ORDINAL.match(text)
         if match is not None:
+            item_text = match.group(2).strip()
+            # 同一行还有别的显式序号（如“第一：Bravo，第二：Alpha”）：
+            # 不当作单个列表项，交给 marker 序列按整行校验
+            if _SAME_LINE_ORDINAL.search(item_text):
+                if saw_item:
+                    saw_break = True
+                continue
             items.append(
                 _ListItem(
-                    match.group(2).strip(),
+                    item_text,
                     _ordinal_number(match.group(1)),
                     saw_item and saw_break,
                 )
@@ -280,6 +295,38 @@ def _numbering_valid(items: list[_ListItem]) -> bool:
     return True
 
 
+def _kind_positions_invalid(
+    items: list[_ListItem], ordered: list[Candidate]
+) -> bool:
+    """同类列表重启编号，或同一段里某类型的序号不是 1..K 时，位置不可信。"""
+    if all(item.number is None for item in items):
+        return False
+
+    block = 0
+    kind_blocks: dict[str, set[int]] = {}
+    block_numbers: dict[int, dict[str, list[int]]] = {}
+    for index, item in enumerate(items):
+        if index > 0 and item.number == 1 and item.new_block:
+            block += 1
+        candidate = ordered[index]
+        kind_blocks.setdefault(candidate.kind, set()).add(block)
+        block_numbers.setdefault(block, {}).setdefault(candidate.kind, []).append(
+            item.number or 0
+        )
+
+    # 同一类出现在两个编号段：两个“第二家”，数组只能保留一个位置
+    if any(len(blocks) > 1 for blocks in kind_blocks.values()):
+        return True
+
+    # 同一段里每类必须从 1 连续；例如 1.商家 2.套餐 3.商家，
+    # 商家数组会压成两家，和原来的第 1/3 家对不上
+    for kinds in block_numbers.values():
+        for numbers in kinds.values():
+            if numbers != list(range(1, len(numbers) + 1)):
+                return True
+    return False
+
+
 def _ordered_from_list(
     items: list[_ListItem],
     merchants: list[Candidate],
@@ -301,7 +348,15 @@ def _marker_sequence(
     reply: str,
     merchants: list[Candidate],
     products: list[Candidate],
-) -> list[Candidate] | None:
+) -> tuple[list[Candidate] | None, bool]:
+    """返回（有序候选, 是否应清空）。
+
+    - 2+ 个候选且全是显式序号：必须按 1..K 出现，否则清空；
+    - 2+ 个候选且全是顺序词：按出现顺序；
+    - 显式序号与顺序词混排：清空；
+    - 只有一个候选：显式“第一家”可用，显式“第二家”清空，
+      顺序词交给后续单推荐。
+    """
     markers: list[tuple[int, str]] = []
     position = 0
     while position < len(reply):
@@ -320,22 +375,40 @@ def _marker_sequence(
         markers.append((position, found))
         position += len(found)
 
-    if len(markers) < 2:
-        return None
+    if not markers:
+        return None, False
 
-    ordered: list[Candidate] = []
+    clauses: list[tuple[int | None, Candidate]] = []
     for index, (start, marker) in enumerate(markers):
         end = markers[index + 1][0] if index + 1 < len(markers) else len(reply)
         clause = reply[start + len(marker) : end]
         hits, ambiguous = _match(clause, merchants, products)
         if ambiguous:
-            return None
+            return None, True
         if not hits:
             continue
         if len(hits) != 1 or _negated(clause):
-            return None
-        ordered.append(hits[0])
-    return ordered if len(ordered) >= 2 else None
+            return None, True
+        clauses.append((_explicit_ordinal(marker), hits[0]))
+
+    if not clauses:
+        return None, False
+    if len(clauses) == 1:
+        number, candidate = clauses[0]
+        if number is None:
+            return None, False
+        if number == 1:
+            return [candidate], False
+        return None, True
+
+    numbers = [number for number, _ in clauses]
+    if all(number is None for number in numbers):
+        return [candidate for _, candidate in clauses], False
+    if any(number is None for number in numbers):
+        return None, True
+    if numbers != list(range(1, len(numbers) + 1)):
+        return None, True
+    return [candidate for _, candidate in clauses], False
 
 
 def _single_recommendation(
@@ -460,6 +533,19 @@ def _normalize(text: str) -> str:
 
 def _negated(text: str) -> bool:
     return bool(_NEGATION.search(text))
+
+
+_EXPLICIT_ORDINAL_NUMBERS = {
+    "第一": 1,
+    "第二": 2,
+    "第三": 3,
+    "第四": 4,
+    "第五": 5,
+}
+
+
+def _explicit_ordinal(marker: str) -> int | None:
+    return _EXPLICIT_ORDINAL_NUMBERS.get(marker)
 
 
 _CN_DIGITS = {
