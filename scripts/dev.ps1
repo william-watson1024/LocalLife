@@ -124,32 +124,44 @@ function Wait-ContainerHealthy([string]$Name, [int]$TimeoutSec) {
 }
 
 # ---------------- 进程记录 ----------------
+# 一行一条：name|pid|startedAt。
+# 不用 JSON：PowerShell 5.1 的 ConvertTo-Json 对单元素数组、混合数组的处理很坑，
+# 之前就写出过 {"value": [...], "Count": n} 这种嵌套结构，读回来直接坏掉。
 
 function Read-Pids {
-    if (-not (Test-Path $PidFile)) { return @() }
-    try {
-        $raw = Get-Content $PidFile -Raw
-        if (-not $raw) { return @() }
-        return @($raw | ConvertFrom-Json)
-    } catch {
-        return @()
+    $items = @()
+    if (-not (Test-Path $PidFile)) { return $items }
+    foreach ($line in (Get-Content $PidFile -ErrorAction SilentlyContinue)) {
+        if (-not $line) { continue }
+        $parts = $line -split '\|'
+        if ($parts.Count -ne 3) { continue }
+        $procId = 0
+        if (-not [int]::TryParse($parts[1], [ref]$procId)) { continue }
+        $items += [pscustomobject]@{ Name = $parts[0]; Pid = $procId; StartedAt = $parts[2] }
     }
+    return $items
 }
 
 function Save-Pids($List) {
+    $items = @(@($List) | Where-Object { $_ })
+    if ($items.Count -eq 0) {
+        Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
+        return
+    }
     $dir = Split-Path -Parent $PidFile
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    $List | ConvertTo-Json -Depth 4 | Set-Content -Path $PidFile -Encoding UTF8
+    $lines = @($items | ForEach-Object { '{0}|{1}|{2}' -f $_.Name, $_.Pid, $_.StartedAt })
+    Set-Content -Path $PidFile -Value $lines -Encoding ASCII
 }
 
 function Add-Pid([string]$Name, [int]$ProcessId) {
-    $list = @(Read-Pids | Where-Object { $_ -and $_.Name -ne $Name })
-    $list += [pscustomobject]@{
+    $items = @(Read-Pids | Where-Object { $_ -and $_.Name -ne $Name })
+    $items += [pscustomobject]@{
         Name      = $Name
         Pid       = $ProcessId
         StartedAt = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
     }
-    Save-Pids $list
+    Save-Pids $items
 }
 
 # ---------------- 构建 ----------------
@@ -339,6 +351,13 @@ function Start-All([switch]$SkipBuild) {
         Fail ("没起来：{0}。看对应的窗口，或跑 make status" -f $names)
     }
 
+    # 窗口的包装进程有可能先退（比如从没有交互桌面的会话里启动），
+    # 真正监听端口的是它的子进程，所以再按端口记一份，stop 时两级都收。
+    foreach ($svc in $started) {
+        $owner = Get-PortOwner $svc.Port
+        if ($owner) { Add-Pid ("{0}-svc" -f $svc.Name) $owner.Pid }
+    }
+
     Show-Urls
 }
 
@@ -375,7 +394,7 @@ function Show-Status {
             if (-not $item) { continue }
             $alive = Get-Process -Id $item.Pid -ErrorAction SilentlyContinue
             $state = if ($alive) { '运行中' } else { '已退出' }
-            Write-Host ("  {0,-8} pid {1,-7} {2}" -f $item.Name, $item.Pid, $state)
+            Write-Host ("  {0,-12} pid {1,-7} {2}" -f $item.Name, $item.Pid, $state)
         }
     }
 }
@@ -388,7 +407,8 @@ function Show-Logs {
 }
 
 function Stop-Tracked {
-    $list = @(Read-Pids)
+    # -svc 是真正监听端口的服务进程，排在前面先收；窗口包装进程后收
+    $list = @(Read-Pids | Sort-Object { if ($_.Name -like '*-svc') { 0 } else { 1 } })
     if ($list.Count -eq 0) {
         Write-Warn '没有记录在案的进程（可能是 IDEA 里起的，或已经很干净）'
         return
