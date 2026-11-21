@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { ChatDotRound, Close, Plus } from '@element-plus/icons-vue'
 import { streamAgentChat } from '../../api'
 import { auth } from '../../store/auth'
+import { makeCard } from './agentFormat'
 import AgentMessage from './AgentMessage.vue'
 
 const props = defineProps({
@@ -96,6 +97,34 @@ function goLogin() {
   router.push({ path: '/login', query: current.path === '/login' ? {} : { redirect: current.fullPath } })
 }
 
+function handleTool(assistant, data) {
+  if (!data || !data.callId) return
+  if (!assistant.tools) assistant.tools = []
+  let tool = assistant.tools.find((t) => t.callId === data.callId)
+  if (!tool) {
+    tool = { callId: data.callId, name: data.name, status: 'running', summary: '' }
+    assistant.tools.push(tool)
+  }
+  tool.name = data.name || tool.name
+
+  if (data.status === 'start') {
+    tool.status = 'running'
+    tool.summary = ''
+    return
+  }
+  tool.status = data.status === 'error' ? 'error' : 'ok'
+  tool.summary = data.summary || ''
+
+  // 只有成功返回的 ui 才挂卡片；action 类型留给确认卡，不在这里渲染。
+  if (data.status === 'ok' && data.data) {
+    const card = makeCard(data.data, data.callId)
+    if (card) {
+      if (!assistant.cards) assistant.cards = []
+      if (!assistant.cards.some((c) => c.id === card.id)) assistant.cards.push(card)
+    }
+  }
+}
+
 async function send(text = input.value) {
   const content = String(text ?? '').trim()
   if (!content || streaming.value) return
@@ -111,7 +140,9 @@ async function send(text = input.value) {
     role: 'assistant',
     text: '',
     error: '',
-    streaming: true
+    streaming: true,
+    tools: [],
+    cards: []
   }
   messages.value.push(user, assistant)
   streaming.value = true
@@ -136,6 +167,8 @@ async function send(text = input.value) {
         } else if (event === 'done') {
           turn.done = true
           assistant.streaming = false
+        } else if (event === 'tool') {
+          handleTool(assistant, data)
         } else if (event === 'error') {
           turn.failed = true
           assistant.error = data?.message || '回复生成失败，请稍后再试'

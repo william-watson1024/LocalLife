@@ -1,7 +1,16 @@
 <script setup>
+import AgentToolCard from './AgentToolCard.vue'
+import { toolRunningLabel } from './agentFormat'
+
 defineProps({
   message: { type: Object, required: true }
 })
+
+function toolText(tool) {
+  if (tool.status === 'running') return toolRunningLabel(tool.name)
+  if (tool.status === 'error') return tool.summary || '查询失败'
+  return tool.summary || '已完成'
+}
 </script>
 
 <template>
@@ -12,6 +21,21 @@ defineProps({
       <div v-if="message.text || message.streaming" class="agent-bubble">
         <span v-if="message.text" class="agent-text">{{ message.text }}</span>
         <span v-else class="agent-dots" aria-label="正在回复"><i></i><i></i><i></i></span>
+      </div>
+
+      <div v-if="message.tools?.length" class="agent-tool-list">
+        <span
+          v-for="t in message.tools"
+          :key="t.callId"
+          class="agent-tool"
+          :class="'is-' + t.status"
+        >
+          <i class="agent-tool-dot" aria-hidden="true"></i>{{ toolText(t) }}
+        </span>
+      </div>
+
+      <div v-if="message.cards?.length" class="agent-cards">
+        <AgentToolCard v-for="c in message.cards" :key="c.id" :card="c" />
       </div>
 
       <p v-if="message.error" class="agent-error" role="alert">{{ message.error }}</p>
@@ -96,6 +120,52 @@ defineProps({
 @keyframes agent-blink {
   0%, 80%, 100% { opacity: .25; transform: translateY(0); }
   40% { opacity: 1; transform: translateY(-2px); }
+}
+
+.agent-tool-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 100%;
+}
+.agent-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid rgba(255, 255, 255, .075);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .025);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+  letter-spacing: .03em;
+}
+.agent-tool-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: .7;
+}
+.agent-tool.is-running { color: var(--gold-3); }
+.agent-tool.is-running .agent-tool-dot { animation: agent-pulse 1s infinite ease-in-out; }
+.agent-tool.is-ok { color: #9dbd8b; }
+.agent-tool.is-error {
+  color: #e79a97;
+  border-color: rgba(217, 83, 79, .24);
+}
+@keyframes agent-pulse {
+  0%, 100% { opacity: .35; transform: scale(.8); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+.agent-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
 }
 
 .agent-error {
