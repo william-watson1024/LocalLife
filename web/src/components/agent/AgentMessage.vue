@@ -1,5 +1,6 @@
 <script setup>
 import AgentActionCard from './AgentActionCard.vue'
+import AgentMarkdown from './AgentMarkdown.vue'
 import AgentToolCard from './AgentToolCard.vue'
 import { toolRunningLabel } from './agentFormat'
 
@@ -24,8 +25,16 @@ function forwardAction(action, patch) {
     <div v-if="message.role === 'assistant'" class="agent-avatar" aria-hidden="true">AI</div>
 
     <div class="agent-msg-main">
-      <div v-if="message.text || message.streaming" class="agent-bubble">
-        <span v-if="message.text" class="agent-text">{{ message.text }}</span>
+      <div
+        v-if="message.text || message.streaming"
+        class="agent-bubble"
+        :class="{ 'has-markdown': message.role === 'assistant' && message.text }"
+      >
+        <AgentMarkdown
+          v-if="message.role === 'assistant' && message.text"
+          :content="message.text"
+        />
+        <span v-else-if="message.text" class="agent-text">{{ message.text }}</span>
         <span v-else class="agent-dots" aria-label="正在回复"><i></i><i></i><i></i></span>
       </div>
 
@@ -107,6 +116,7 @@ function forwardAction(action, patch) {
   background: rgba(255, 255, 255, .035);
   color: var(--text-1);
 }
+.is-assistant .agent-bubble.has-markdown { white-space: normal; }
 .is-user .agent-bubble {
   border: 1px solid rgba(217, 182, 78, .32);
   border-top-right-radius: 5px;
