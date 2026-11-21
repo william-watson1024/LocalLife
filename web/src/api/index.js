@@ -109,7 +109,20 @@ export const api = {
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),
   paymentState: (no) => request('/payments/' + no),
 
-  refunds: (params) => request('/payments/refunds?' + qs(params))
+  refunds: (params) => request('/payments/refunds?' + qs(params)),
+
+  // Agent 会话与待确认动作：确认/取消是普通 JSON，不走 SSE。
+  agentConversations: (opts = {}) => request('/agent/conversations', { silent: !!opts.silent }),
+  agentConversation: (id) => request('/agent/conversations/' + encodeURIComponent(id)),
+  agentAction: (id) => request('/agent/actions/' + encodeURIComponent(id), { silent: true }),
+  confirmAgentAction: (id) => request('/agent/actions/' + encodeURIComponent(id) + '/confirm', {
+    method: 'POST',
+    silent: true
+  }),
+  cancelAgentAction: (id) => request('/agent/actions/' + encodeURIComponent(id) + '/cancel', {
+    method: 'POST',
+    silent: true
+  })
 }
 
 /** 商户接口：带商户 token；401 只清商户登录态 */

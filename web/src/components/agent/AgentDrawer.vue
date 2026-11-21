@@ -1,10 +1,10 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChatDotRound, Close, Plus } from '@element-plus/icons-vue'
-import { streamAgentChat } from '../../api'
+import { ChatDotRound, Clock, Close, Plus } from '@element-plus/icons-vue'
+import { api, streamAgentChat } from '../../api'
 import { auth } from '../../store/auth'
-import { makeCard } from './agentFormat'
+import { formatTime, makeCard } from './agentFormat'
 import AgentMessage from './AgentMessage.vue'
 
 const props = defineProps({
@@ -27,6 +27,10 @@ const streaming = ref(false)
 const conversationId = ref(null)
 const scroller = ref(null)
 const pinned = ref(true)
+const historyOpen = ref(false)
+const conversations = ref([])
+const historyLoading = ref(false)
+const historyError = ref('')
 
 const QUICK_QUESTIONS = [
   '国贸附近火锅 2 人 300 包间',
@@ -39,6 +43,7 @@ let controller = null
 let activeTurn = null
 let disposed = false
 let mql = null
+let historySeq = 0
 
 function nextId() {
   seq += 1
@@ -64,37 +69,56 @@ function scrollToBottom(force = false) {
   })
 }
 
-function abortActive(reason = 'stop') {
+function abortActive() {
   streaming.value = false
   const turn = activeTurn
   if (!turn) return
   turn.cancelled = true
   turn.message.streaming = false
-  if (!turn.message.error) {
-    turn.message.error = reason === 'close' ? '已停止生成' : '已停止生成'
-  }
+  if (!turn.message.error) turn.message.error = '已停止生成'
+  finishRunningTools(turn.message, '已停止')
   try { controller?.abort() } catch { /* ignore */ }
   controller = null
   activeTurn = null
 }
 
 function stop() {
-  abortActive('stop')
+  abortActive()
 }
 
 function newSession() {
-  abortActive('stop')
+  historySeq += 1
+  abortActive()
   messages.value = []
   conversationId.value = null
   input.value = ''
   pinned.value = true
+  historyOpen.value = false
+  historyError.value = ''
+  historyLoading.value = false
+}
+
+function redirectToLogin() {
+  auth.logout()
+  const current = router.currentRoute.value
+  if (current.path !== '/login') {
+    router.push({ path: '/login', query: { redirect: current.fullPath } })
+  }
 }
 
 function goLogin() {
-  auth.logout()
   open.value = false
-  const current = router.currentRoute.value
-  router.push({ path: '/login', query: current.path === '/login' ? {} : { redirect: current.fullPath } })
+  redirectToLogin()
+}
+
+function finishRunningTools(assistant, text) {
+  if (!assistant?.tools) return
+  for (const tool of assistant.tools) {
+    if (tool.status === 'running') {
+      tool.status = 'error'
+      tool.summary = text
+    }
+  }
 }
 
 function handleTool(assistant, data) {
@@ -122,6 +146,84 @@ function handleTool(assistant, data) {
       if (!assistant.cards) assistant.cards = []
       if (!assistant.cards.some((c) => c.id === card.id)) assistant.cards.push(card)
     }
+    if (data.data.type === 'action' && data.data.action) {
+      addAction(assistant, data.data.action)
+    }
+  }
+}
+
+function addAction(assistant, action) {
+  if (!action?.actionId) return
+  if (!assistant.actions) assistant.actions = []
+  const existing = assistant.actions.find((a) => a.actionId === action.actionId)
+  if (existing) Object.assign(existing, action)
+  else assistant.actions.push({ status: 'PENDING', ...action })
+}
+
+async function loadConversations(silent = true) {
+  if (!auth.token) return
+  if (!silent) {
+    historyLoading.value = true
+    historyError.value = ''
+  }
+  try {
+    const data = await api.agentConversations({ silent: true })
+    conversations.value = Array.isArray(data) ? data : []
+    historyError.value = ''
+  } catch (e) {
+    if (!silent) historyError.value = e?.message || '会话加载失败'
+  } finally {
+    if (!silent) historyLoading.value = false
+  }
+}
+
+function toggleHistory() {
+  historyOpen.value = !historyOpen.value
+  if (historyOpen.value) loadConversations(false)
+}
+
+async function openConversation(c) {
+  if (!c?.id) return
+  const requestSeq = ++historySeq
+  abortActive()
+  historyLoading.value = true
+  historyError.value = ''
+
+  try {
+    const data = await api.agentConversation(c.id)
+    if (requestSeq !== historySeq || disposed) return
+    conversationId.value = data?.id ?? c.id
+    const rows = Array.isArray(data?.messages) ? data.messages : []
+    messages.value = rows
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && String(m.content || '').trim())
+      .map((m) => ({
+        id: nextId(),
+        role: m.role,
+        text: String(m.content),
+        error: '',
+        streaming: false,
+        tools: [],
+        cards: [],
+        actions: []
+      }))
+    historyOpen.value = false
+    pinned.value = true
+    scrollToBottom(true)
+  } catch (e) {
+    if (requestSeq === historySeq) historyError.value = e?.message || '会话加载失败'
+  } finally {
+    if (requestSeq === historySeq) historyLoading.value = false
+  }
+}
+
+function onActionUpdate({ actionId, patch }) {
+  if (!actionId || !patch) return
+  for (const message of messages.value) {
+    const action = message.actions?.find((a) => a.actionId === actionId)
+    if (action) {
+      Object.assign(action, patch)
+      break
+    }
   }
 }
 
@@ -134,17 +236,21 @@ async function send(text = input.value) {
   }
 
   input.value = ''
+  historyOpen.value = false
   const user = { id: nextId(), role: 'user', text: content }
-  const assistant = {
+  const draft = {
     id: nextId(),
     role: 'assistant',
     text: '',
     error: '',
     streaming: true,
     tools: [],
-    cards: []
+    cards: [],
+    actions: []
   }
-  messages.value.push(user, assistant)
+  messages.value.push(user, draft)
+  // push 之后要从响应式数组里取回代理对象，后续事件才能触发重渲染。
+  const assistant = messages.value[messages.value.length - 1]
   streaming.value = true
   pinned.value = true
   scrollToBottom(true)
@@ -169,8 +275,11 @@ async function send(text = input.value) {
           assistant.streaming = false
         } else if (event === 'tool') {
           handleTool(assistant, data)
+        } else if (event === 'action_required') {
+          addAction(assistant, data)
         } else if (event === 'error') {
           turn.failed = true
+          finishRunningTools(assistant, '查询失败')
           assistant.error = data?.message || '回复生成失败，请稍后再试'
           assistant.streaming = false
         }
@@ -178,14 +287,18 @@ async function send(text = input.value) {
       }
     })
     if (!turn.cancelled && !turn.done && !turn.failed) {
+      finishRunningTools(assistant, '连接中断')
       assistant.error = '连接中断，可重试'
     }
   } catch (e) {
-    if (turn.cancelled || disposed || e?.aborted || e?.name === 'AbortError') return
+    // 401 时 auth.logout() 可能已经触发 launcher 卸载，必须抢在 disposed 检查前跳登录。
     if (e?.unauthorized || e?.code === 401) {
-      assistant.error = '登录已过期，请重新登录'
-      goLogin()
-    } else if (e?.status === 429) {
+      if (!disposed && !turn.cancelled) assistant.error = '登录已过期，请重新登录'
+      redirectToLogin()
+      return
+    }
+    if (turn.cancelled || disposed || e?.aborted || e?.name === 'AbortError') return
+    if (e?.status === 429) {
       assistant.error = '对话过于频繁，请稍后再试'
     } else {
       assistant.error = e?.message || '请求失败，请稍后再试'
@@ -199,7 +312,10 @@ async function send(text = input.value) {
       activeTurn = null
       controller = null
     }
-    if (!disposed) scrollToBottom()
+    if (!disposed) {
+      scrollToBottom()
+      if (!turn.cancelled && auth.token) loadConversations(true)
+    }
   }
 }
 
@@ -221,8 +337,9 @@ watch(
     if (visible) {
       pinned.value = true
       scrollToBottom(true)
+      loadConversations(true)
     } else {
-      abortActive('close')
+      abortActive()
     }
   }
 )
@@ -235,7 +352,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   disposed = true
-  abortActive('close')
+  abortActive()
   if (mql) mql.removeEventListener('change', syncMobile)
 })
 </script>
@@ -263,6 +380,16 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="agent-head-actions">
+          <button
+            type="button"
+            class="agent-icon-btn"
+            :class="{ active: historyOpen }"
+            title="历史会话"
+            aria-label="历史会话"
+            @click="toggleHistory"
+          >
+            <el-icon :size="16"><Clock /></el-icon>
+          </button>
           <button type="button" class="agent-icon-btn" title="新会话" aria-label="新会话" @click="newSession">
             <el-icon :size="16"><Plus /></el-icon>
           </button>
@@ -271,6 +398,30 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </header>
+
+      <div v-if="historyOpen" class="agent-history">
+        <div class="agent-history-head">
+          <span>最近会话</span>
+          <button type="button" class="agent-history-refresh" @click="loadConversations(false)">刷新</button>
+        </div>
+
+        <div v-if="historyLoading" class="agent-history-state">加载中…</div>
+        <p v-else-if="historyError" class="agent-history-state is-error">{{ historyError }}</p>
+        <p v-else-if="!conversations.length" class="agent-history-state">还没有历史会话</p>
+        <div v-else class="agent-history-list">
+          <button
+            v-for="c in conversations"
+            :key="c.id"
+            type="button"
+            class="agent-history-item"
+            :class="{ active: c.id === conversationId }"
+            @click="openConversation(c)"
+          >
+            <span class="agent-history-title">{{ c.title || '未命名会话' }}</span>
+            <span class="agent-history-time">{{ formatTime(c.updatedAt) }}</span>
+          </button>
+        </div>
+      </div>
 
       <div ref="scroller" class="agent-body" @scroll.passive="onScroll">
         <div v-if="!messages.length" class="agent-empty">
@@ -286,7 +437,12 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <AgentMessage v-for="m in messages" :key="m.id" :message="m" />
+        <AgentMessage
+          v-for="m in messages"
+          :key="m.id"
+          :message="m"
+          @action-update="onActionUpdate"
+        />
       </div>
 
       <footer class="agent-compose">
@@ -317,7 +473,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.agent-drawer :deep(.el-drawer__body) {
+:global(.agent-drawer .el-drawer__body) {
   padding: 0;
   overflow: hidden;
 }
@@ -393,6 +549,82 @@ onBeforeUnmount(() => {
   transition: color .2s ease, background .2s ease;
 }
 .agent-icon-btn:hover { color: var(--gold-4); background: rgba(217, 182, 78, .08); }
+.agent-icon-btn.active { color: var(--gold-4); background: rgba(217, 182, 78, .11); }
+
+.agent-history {
+  flex: 0 0 auto;
+  max-height: 44vh;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  background: rgba(0, 0, 0, .22);
+}
+.agent-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px 6px;
+  color: var(--text-3);
+  font-size: 10px;
+  letter-spacing: .16em;
+}
+.agent-history-refresh {
+  padding: 2px 4px;
+  border: none;
+  background: none;
+  color: var(--gold-3);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  letter-spacing: .06em;
+  cursor: pointer;
+}
+.agent-history-refresh:hover { color: var(--gold-4); }
+.agent-history-list { overflow-y: auto; padding: 0 8px 8px; }
+.agent-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 8px 8px 10px;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background .18s ease, color .18s ease;
+}
+.agent-history-item:hover { background: rgba(255, 255, 255, .035); color: var(--text-1); }
+.agent-history-item.active {
+  border-left-color: var(--gold-3);
+  background: rgba(217, 182, 78, .07);
+  color: var(--text-1);
+}
+.agent-history-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.agent-history-time {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 9.5px;
+  letter-spacing: .02em;
+}
+.agent-history-state {
+  margin: 0;
+  padding: 8px 14px 14px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.agent-history-state.is-error { color: #e79a97; }
 
 .agent-body {
   flex: 1 1 auto;
@@ -509,12 +741,13 @@ onBeforeUnmount(() => {
 .agent-send.is-stop:hover { background: rgba(217, 182, 78, .07); }
 
 @media (max-width: 640px) {
-  .agent-shell { height: 100dvh; }
+  .agent-shell { height: 100%; }
   .agent-head { height: 58px; }
   .agent-body { padding: 14px 13px 6px; }
   .agent-compose { padding: 9px 11px calc(9px + env(safe-area-inset-bottom)); }
   .agent-compose :deep(.el-textarea__inner) { font-size: 16px; }
   .agent-empty { padding-top: 20px; }
   .agent-empty h3 { font-size: 22px; }
+  .agent-history { max-height: 50vh; }
 }
 </style>

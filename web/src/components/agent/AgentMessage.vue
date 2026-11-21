@@ -1,15 +1,21 @@
 <script setup>
+import AgentActionCard from './AgentActionCard.vue'
 import AgentToolCard from './AgentToolCard.vue'
 import { toolRunningLabel } from './agentFormat'
 
 defineProps({
   message: { type: Object, required: true }
 })
+const emit = defineEmits(['action-update'])
 
 function toolText(tool) {
   if (tool.status === 'running') return toolRunningLabel(tool.name)
   if (tool.status === 'error') return tool.summary || '查询失败'
   return tool.summary || '已完成'
+}
+
+function forwardAction(action, patch) {
+  emit('action-update', { actionId: action.actionId, patch })
 }
 </script>
 
@@ -36,6 +42,15 @@ function toolText(tool) {
 
       <div v-if="message.cards?.length" class="agent-cards">
         <AgentToolCard v-for="c in message.cards" :key="c.id" :card="c" />
+      </div>
+
+      <div v-if="message.actions?.length" class="agent-actions">
+        <AgentActionCard
+          v-for="a in message.actions"
+          :key="a.actionId"
+          :action="a"
+          @update="forwardAction(a, $event)"
+        />
       </div>
 
       <p v-if="message.error" class="agent-error" role="alert">{{ message.error }}</p>
@@ -161,6 +176,13 @@ function toolText(tool) {
 }
 
 .agent-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+}
+.agent-actions {
   display: flex;
   flex-direction: column;
   gap: 7px;
