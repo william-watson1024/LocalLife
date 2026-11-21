@@ -14,6 +14,8 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
+
 @RestController
 @RequestMapping("/api/orders")
 @RequiredArgsConstructor
@@ -27,12 +29,17 @@ public class OrderController {
      * quantity 只做非空兜底，上限由 Service 读配置（order.max-quantity）判断，
      * 免同一个约束在两个地方各写一遍还不一致。
      * requestId 是幂等键：前端每次进结算页生成一个，重复提交拿回同一张单。
+     * expected* 是用户确认时看到的金额：Agent 传入后，Java 在扣库存的同一次事务里
+     * 校验当前计算出的金额，避免报价与落库之间改价导致按未确认金额建单。
      */
     public record CreateReq(
             @NotNull(message = "缺少商品") Long productId,
             Integer quantity,
             Long userCouponId,
-            @Size(max = 64, message = "幂等键过长") String requestId) {}
+            @Size(max = 64, message = "幂等键过长") String requestId,
+            BigDecimal expectedOriginalAmount,
+            BigDecimal expectedDiscountAmount,
+            BigDecimal expectedPayAmount) {}
 
     /**
      * 只读报价。字段统一用 userCouponId，和 create 的券参数同名，
@@ -75,8 +82,11 @@ public class OrderController {
 
     @PostMapping
     public R<Order> create(@RequestBody @Valid CreateReq req) {
+        OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
+                req.expectedOriginalAmount(), req.expectedDiscountAmount(),
+                req.expectedPayAmount());
         return R.ok(orderCreateService.create(UserContext.userId(), req.productId(),
-                req.quantity(), req.userCouponId(), req.requestId()));
+                req.quantity(), req.userCouponId(), req.requestId(), expected));
     }
 
     @PostMapping("/{orderNo}/cancel")

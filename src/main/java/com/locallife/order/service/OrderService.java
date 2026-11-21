@@ -165,6 +165,13 @@ public class OrderService {
             boolean estimated) {}
 
     /**
+     * 用户确认时看到的金额快照。create 传入后，Java 在扣库存/锁券的同一事务里
+     * 校验重新计算出的金额，避免报价与落库之间商品改价。
+     */
+    public record AmountSnapshot(BigDecimal originalAmount, BigDecimal discountAmount,
+                                 BigDecimal payAmount) {}
+
+    /**
      * 估算报价。规则与 {@link #create} 共用：数量范围、单价 × 数量、券的适用条件；
      * 区别只在于这里全是读操作，库存和券状态都不会被改写。
      * <p>
@@ -223,7 +230,7 @@ public class OrderService {
     /** 兼容旧调用：没有幂等键，只保证单次事务内的库存/券/订单一致。 */
     @Transactional
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId) {
-        return doCreate(userId, productId, quantity, userCouponId, null);
+        return doCreate(userId, productId, quantity, userCouponId, null, null);
     }
 
     /**
@@ -233,7 +240,17 @@ public class OrderService {
     @Transactional
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
                         String requestId) {
-        return doCreate(userId, productId, quantity, userCouponId, requestId);
+        return doCreate(userId, productId, quantity, userCouponId, requestId, null);
+    }
+
+    /**
+     * 下单并校验用户确认的金额。expected 非空时，金额不一致会在扣库存的同一事务里
+     * 抛业务异常并回滚，避免按用户未确认的价格落单。
+     */
+    @Transactional
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
+                        String requestId, AmountSnapshot expected) {
+        return doCreate(userId, productId, quantity, userCouponId, requestId, expected);
     }
 
     /**
@@ -246,7 +263,7 @@ public class OrderService {
      * 可读的失败原因，不负责保证正确性——select 与 update 之间的窗口由行锁兜住。
      */
     private Order doCreate(Long userId, Long productId, Integer quantity, Long userCouponId,
-                           String requestId) {
+                           String requestId, AmountSnapshot expected) {
         int qty = normalizeQuantity(quantity);
 
         Product product = productMapper.selectById(productId);
@@ -278,6 +295,11 @@ public class OrderService {
             lockedCouponId = coupon.getId();
         }
 
+        BigDecimal payAmount = originalAmount.subtract(discountAmount)
+                .setScale(2, RoundingMode.HALF_UP);
+        // 在扣库存/锁券的同一事务里校验用户确认的金额；不一致时抛异常回滚库存和券
+        requireExpectedAmounts(expected, originalAmount, discountAmount, payAmount);
+
         Order order = new Order();
         order.setOrderNo(orderNo);
         order.setUserId(userId);
@@ -287,13 +309,33 @@ public class OrderService {
         order.setQuantity(qty);
         order.setOriginalAmount(originalAmount);
         order.setDiscountAmount(discountAmount);
-        order.setPayAmount(originalAmount.subtract(discountAmount).setScale(2, RoundingMode.HALF_UP));
+        order.setPayAmount(payAmount);
         order.setUserCouponId(lockedCouponId);
         order.setRequestId(StringUtils.hasText(requestId) ? requestId : null);
         order.setStatus(Order.WAIT_PAY);
         order.setPayDeadline(LocalDateTime.now().plusSeconds(payTimeoutSeconds));
         orderMapper.insert(order);
         return order;
+    }
+
+    /**
+     * 校验用户确认的金额与当前计算金额一致。expected 为空表示调用方不做金额校验
+     * （旧前端 / 测试 / 内部调用）；只校验非空字段。
+     */
+    public static void requireExpectedAmounts(AmountSnapshot expected, BigDecimal originalAmount,
+                                              BigDecimal discountAmount, BigDecimal payAmount) {
+        if (expected == null) {
+            return;
+        }
+        requireSameAmount(expected.originalAmount(), originalAmount, "价格已变化，请重新确认");
+        requireSameAmount(expected.discountAmount(), discountAmount, "优惠已变化，请重新确认");
+        requireSameAmount(expected.payAmount(), payAmount, "价格已变化，请重新确认");
+    }
+
+    private static void requireSameAmount(BigDecimal expected, BigDecimal actual, String message) {
+        if (expected != null && (actual == null || expected.compareTo(actual) != 0)) {
+            throw new BizException(ResultCode.BIZ_ERROR, message);
+        }
     }
 
     private int normalizeQuantity(Integer quantity) {

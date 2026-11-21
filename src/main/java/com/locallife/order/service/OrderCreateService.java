@@ -77,7 +77,17 @@ public class OrderCreateService {
         SKIPPED
     }
 
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId, String requestId) {
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
+                        String requestId) {
+        return create(userId, productId, quantity, userCouponId, requestId, null);
+    }
+
+    /**
+     * @param expected 用户确认时看到的金额；非空时 Service 会在落库事务里校验，
+     *                 防止报价与建单之间改价。
+     */
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
+                        String requestId, OrderService.AmountSnapshot expected) {
         String key = (requestId == null || requestId.isBlank())
                 ? null : "order:idem:" + userId + ":" + requestId;
 
@@ -86,6 +96,7 @@ public class OrderCreateService {
         if (key != null) {
             Order existing = findOrderByRequest(userId, requestId);
             if (existing != null) {
+                requireExpected(expected, existing);
                 log.info("[下单幂等] requestId 已存在，直接返回 orderNo={}", existing.getOrderNo());
                 return existing;
             }
@@ -94,7 +105,9 @@ public class OrderCreateService {
         // 1. Redis claim 只负责 in-flight 去重；DB 唯一键负责最终正确性。
         Claim claim = key == null ? Claim.SKIPPED : claim(key);
         if (claim == Claim.DONE) {
-            return replay(userId, key);
+            Order replayed = replay(userId, key);
+            requireExpected(expected, replayed);
+            return replayed;
         }
 
         try {
@@ -111,7 +124,7 @@ public class OrderCreateService {
 
                 // 4. 在同一事务里扣库存、锁券并创建订单；并发撞唯一键时由 fallback 找回原单。
                 order = createWithDuplicateFallback(
-                        userId, productId, quantity, userCouponId, requestId);
+                        userId, productId, quantity, userCouponId, requestId, expected);
                 if (claim == Claim.HELD) markDone(key, order.getOrderNo());
             } finally {
                 if (acquired) unlockPendingOrderLock(lock);
@@ -128,18 +141,26 @@ public class OrderCreateService {
         }
     }
 
+    private void requireExpected(OrderService.AmountSnapshot expected, Order order) {
+        OrderService.requireExpectedAmounts(expected, order.getOriginalAmount(),
+                order.getDiscountAmount(), order.getPayAmount());
+    }
+
     /**
      * 真正落库；并发下同一 requestId 可能撞唯一键，撞了就返回已有订单。
      * <p>
      * {@link OrderService} 的事务在异常抛出时已经回滚，这里再查不会读到未提交的数据。
      */
     private Order createWithDuplicateFallback(Long userId, Long productId, Integer quantity,
-                                              Long userCouponId, String requestId) {
+                                              Long userCouponId, String requestId,
+                                              OrderService.AmountSnapshot expected) {
         try {
-            return orderService.create(userId, productId, quantity, userCouponId, requestId);
+            return orderService.create(userId, productId, quantity, userCouponId,
+                    requestId, expected);
         } catch (DuplicateKeyException e) {
             Order existing = findOrderByRequest(userId, requestId);
             if (existing != null) {
+                requireExpected(expected, existing);
                 log.info("[下单幂等] 唯一键命中，返回已有订单 orderNo={}", existing.getOrderNo());
                 return existing;
             }
