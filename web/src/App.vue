@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from './store/auth'
+import AgentLauncher from './components/agent/AgentLauncher.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -58,6 +59,8 @@ function logout() {
       <component :is="Component" />
     </transition>
   </router-view>
+
+  <AgentLauncher />
 </template>
 
 <style>
