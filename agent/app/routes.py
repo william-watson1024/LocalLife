@@ -14,6 +14,7 @@ from starlette.background import BackgroundTask
 from .auth import AuthContext
 from .chat_service import ChatService, PreparedTurn
 from .errors import AgentError, ClientDisconnected
+from .message_cards import clean_message_cards
 from .trace import trace_id_var
 
 logger = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ async def conversation_detail(
                 "role": row["role"],
                 "content": row["content"],
                 "createdAt": _iso(row["created_at"]),
+                "cards": clean_message_cards(row.get("cards_json")),
             }
             for row in rows
         ],

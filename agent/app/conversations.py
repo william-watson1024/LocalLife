@@ -11,6 +11,7 @@ from .config import Settings
 from .db import Database
 from .errors import AgentError
 from .llm.models import LlmMessage, ToolCall
+from .message_cards import clean_message_cards, order_references
 
 logger = logging.getLogger(__name__)
 
@@ -58,9 +59,9 @@ class ConversationService:
         with self._database.connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "SELECT id, conversation_id, role, content, tool_calls, tool_call_id, "
-                    "prompt_tokens, completion_tokens, created_at "
-                    "FROM agent_message WHERE conversation_id = %s ORDER BY id ASC",
+                    "SELECT m.*, ui.cards_json FROM agent_message m "
+                    "LEFT JOIN agent_message_ui ui ON ui.message_id = m.id "
+                    "WHERE m.conversation_id = %s ORDER BY m.id ASC",
                     (conversation_id,),
                 )
                 return list(cursor.fetchall())
@@ -79,10 +80,10 @@ class ConversationService:
         with self._database.connection() as conn:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "SELECT id, conversation_id, role, content, tool_calls, tool_call_id, "
-                    "prompt_tokens, completion_tokens, created_at "
-                    "FROM agent_message WHERE conversation_id = %s "
-                    f"ORDER BY id DESC LIMIT {safe_limit}",
+                    "SELECT m.*, ui.cards_json FROM agent_message m "
+                    "LEFT JOIN agent_message_ui ui ON ui.message_id = m.id "
+                    "WHERE m.conversation_id = %s "
+                    f"ORDER BY m.id DESC LIMIT {safe_limit}",
                     (conversation_id,),
                 )
                 rows = list(cursor.fetchall())
@@ -319,6 +320,7 @@ class ConversationService:
         completion_tokens: int,
         token: str,
         release_lock: bool = True,
+        cards: list[dict[str, Any]] | None = None,
     ) -> int:
         """Persist the assistant message; optionally release the turn lock.
 
@@ -357,6 +359,12 @@ class ConversationService:
                         ),
                     )
                     assistant_message_id = int(cursor.lastrowid)
+                    safe_cards = clean_message_cards(cards)
+                    if safe_cards:
+                        cursor.execute(
+                            "INSERT INTO agent_message_ui (message_id, cards_json) VALUES (%s, %s)",
+                            (assistant_message_id, json.dumps(safe_cards, ensure_ascii=False)),
+                        )
                     cursor.execute(
                         "UPDATE agent_conversation SET updated_at = NOW() WHERE id = %s",
                         (conversation_id,),
@@ -433,6 +441,13 @@ class ConversationService:
                 messages.append(LlmMessage.assistant(content, tool_calls))
             elif role == "tool" and row["tool_call_id"]:
                 messages.append(LlmMessage.tool(row["tool_call_id"], content or ""))
+        # 只回放最新 assistant 对应的可见订单序号；不让更旧的列表冒充本轮候选。
+        latest = next((row for row in reversed(rows) if row["role"] == "assistant"), None)
+        refs = order_references(latest.get("cards_json")) if latest else []
+        if refs:
+            messages.append(LlmMessage.user(json.dumps(
+                {"order_reference_data": refs}, ensure_ascii=False, separators=(",", ":")
+            )))
         return messages
 
     def _parse_tool_calls(self, raw: str | None, message_id: int) -> list[ToolCall]:

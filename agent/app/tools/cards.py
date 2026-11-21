@@ -66,6 +66,7 @@ def order_card(raw: dict[str, Any]) -> dict[str, Any]:
         "orderNo": _text(raw.get("orderNo")),
         "status": status,
         "productTitle": _text(raw.get("productTitle")),
+        "merchantName": _text(raw.get("merchantName")),
         "quantity": _int(raw.get("quantity")),
         "originalAmount": _amount(raw.get("originalAmount")),
         "discountAmount": _amount(raw.get("discountAmount")),
@@ -75,7 +76,9 @@ def order_card(raw: dict[str, Any]) -> dict[str, Any]:
         "verifiedAt": _datetime(raw.get("verifiedAt")),
         "refundStatus": _int(raw.get("refundStatus")),
         "refundReason": _text(raw.get("refundReason")),
-        "voucherAvailable": status in (20, 60) and bool(raw.get("voucherCode")),
+        # 搜索接口不读取券码；未知不能误报为「没有券」，出示时再由券接口确认。
+        "voucherAvailable": (status in (20, 60) and bool(raw.get("voucherCode")))
+        if "voucherCode" in raw else None,
     }
 
 
@@ -91,6 +94,7 @@ def voucher_status_card(
     if status_text is None and order_status is not None:
         status_text = f"状态{order_status}"
     return {
+        "orderNo": order_no,
         "hasVoucher": has_voucher,
         "orderStatus": status_text,
         "verifiedAt": _datetime(verified_at),

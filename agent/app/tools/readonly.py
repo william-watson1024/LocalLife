@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from ..backend import BackendClient, BackendError
@@ -46,6 +47,7 @@ def build_readonly_tools(backend: BackendClient) -> list[AgentTool]:
         ListMyOrders(backend),
         GetOrder(backend),
         GetVoucherStatus(backend),
+        ShowVoucher(backend),
     ]
 
 
@@ -369,8 +371,12 @@ class QuoteOrder(_BackendTool):
 class ListMyOrders(_BackendTool):
     name = "list_my_orders"
     description = (
-        "查当前用户最近 5 笔订单，可按订单状态过滤。状态：10待支付 20已支付 30已取消 "
-        "40已超时关闭 50异常 60已核销 70退款中 80已退款。不返回 userId、优惠券 id 或券码。"
+        "搜索本人的历史订单，按套餐/商家关键词、商家名、支付时间和状态筛选，每页 5 笔。"
+        "找买过的到店券时用 sort=paid（最近支付优先，排除未支付订单），其他查询默认 created。"
+        "时间用本地 ISO 日期时间；paidFrom 包含边界，paidTo 不包含。page 从 1 开始，hasMore=true 可继续翻页。"
+        "返回顺序就是订单卡片序号；多笔不明确时请用户选择，明确说「上次/最近一次」则取最近匹配购买。"
+        "状态：10待支付 20已支付 30已取消 40已超时关闭 50异常 60已核销 70退款中 80已退款。"
+        "不返回券码；出示券码使用 show_voucher。"
     )
 
     def parameters(self) -> dict[str, Any]:
@@ -380,7 +386,13 @@ class ListMyOrders(_BackendTool):
                     "type": "integer",
                     "enum": sorted(ORDER_STATUSES),
                     "description": "订单状态；不传则查全部",
-                }
+                },
+                "keyword": {"type": "string", "description": "套餐标题或商家名称关键词，不含上次、券码等指令词"},
+                "merchantName": {"type": "string", "description": "商家名，可和套餐关键词组合"},
+                "paidFrom": {"type": "string", "description": "支付起始时间，含，如 2026-11-01T00:00:00"},
+                "paidTo": {"type": "string", "description": "支付截止时间，不含，如 2026-12-01T00:00:00"},
+                "sort": {"type": "string", "enum": ["created", "paid"]},
+                "page": {"type": "integer", "minimum": 1, "description": "页码，默认 1"},
             }
         )
 
@@ -390,23 +402,36 @@ class ListMyOrders(_BackendTool):
         status = optional_int(arguments, "status")
         if status is not None and status not in ORDER_STATUSES:
             raise ToolArgumentError("status 不是有效的订单状态")
-        data = await self._backend.get(
-            "/api/orders/mine",
-            context.token,
-            _page(5, status=status),
-        )
+        sort = optional_str(arguments, "sort", max_length=10) or "created"
+        if sort not in {"created", "paid"}:
+            raise ToolArgumentError("sort 不是有效的排序方式")
+        page = optional_int(arguments, "page", minimum=1) or 1
+        paid_from = _paid_time(arguments, "paidFrom")
+        paid_to = _paid_time(arguments, "paidTo")
+        if paid_from and paid_to and paid_from >= paid_to:
+            raise ToolArgumentError("支付时间范围不正确")
+        params = {
+            "page": page, "size": 5, "status": status, "sort": sort,
+            "keyword": optional_str(arguments, "keyword", max_length=100),
+            "merchantName": optional_str(arguments, "merchantName", max_length=100),
+            "paidFrom": paid_from, "paidTo": paid_to,
+        }
+        data = _dict(await self._backend.get("/api/orders/mine/search", context.token, params))
         records, total = _records(data)
         items = [order_card(item) for item in records]
-        summary = f"查到 {len(items)} 笔最近订单"
+        summary = f"查到 {total} 笔匹配订单，当前第 {page} 页"
+        has_more = data.get("hasMore") is True
         return success(
             {
                 "total": total,
                 "returned": len(items),
                 "items": items,
-                "note": "仅返回最近 5 笔本人在该状态下的订单。",
+                "page": page,
+                "hasMore": has_more,
+                "note": "序号对应本页订单卡片顺序。此页不是全量结果，hasMore=true 时可继续翻页。",
             },
             summary,
-            {"type": "orders", "items": items},
+            {"type": "orders", "items": items, "page": page, "hasMore": has_more},
         )
 
 
@@ -441,8 +466,8 @@ class GetVoucherStatus(_BackendTool):
     description = (
         "查订单到店券状态：是否有可查看的券、订单状态、核销时间、订单页入口。"
         "hasVoucher=true 只表示订单状态为已支付或已核销且仍有券记录：已支付=可用，"
-        "已核销=已使用，退款中/已退款/取消/超时等一律 false。绝对不返回 8 位券码。"
-        "用户问券码是多少时，只能回答「到订单详情页查看到店券」并给出 orderUrl。"
+        "已核销=已使用，退款中/已退款/取消/超时等一律 false。不返回 8 位券码。"
+        "用户要出示券码时，调用 show_voucher 在聊天中展示券卡。"
     )
 
     def parameters(self) -> dict[str, Any]:
@@ -494,12 +519,53 @@ class GetVoucherStatus(_BackendTool):
                 "note": (
                     "hasVoucher=true 且 orderStatus=已支付 表示可用；"
                     "orderStatus=已核销 表示已核销；其余状态为已失效。"
-                    "券码不在对话中展示，请到订单详情页查看。"
+                    "需要出示券码时调用 show_voucher。"
                 ),
             },
             summary,
             {"type": "voucherStatus", "item": card},
         )
+
+
+class ShowVoucher(_BackendTool):
+    name = "show_voucher"
+    description = (
+        "在聊天中直接出示本人订单的到店券卡片（含真实券码和复制按钮），不需要用户再确认或跳页。"
+        "已知订单号直接调用；不知道则先 list_my_orders 按购买描述搜索，不能猜订单号。"
+        "工具仅给模型返回展示引用，前端自动查询最新券码；正文只说明已展示，不要生成或抄写券码。"
+        "已核销券会标为已使用，退款中/已退款/未支付等不能出示可用券。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema({"orderNo": {"type": "string", "description": "已确定的本人订单号"}}, ["orderNo"])
+
+    async def _execute(self, arguments: dict[str, Any], context: ToolContext) -> ToolResult:
+        order_no = _order_no(arguments)
+        # 复用 Java 的归属/状态校验。真实券码只由前端重新取数展示，不送给模型或会话库。
+        raw = _dict(await self._backend.get(f"/api/orders/{order_no}/voucher", context.token))
+        status = _as_status(raw.get("status"))
+        if status not in VOUCHER_VISIBLE_STATUSES:
+            raise BackendError("当前订单状态不支持出示到店券")
+        return success(
+            {"orderNo": order_no, "status": status, "productTitle": raw.get("productTitle"),
+             "merchantName": raw.get("merchantName"), "hasCode": bool(raw.get("voucherCode")),
+             "note": "已发送券卡展示引用，界面会自动加载最新券码；不要在正文编写数字券码。"},
+            "已发送到店券卡片" if status == 20 else "已发送已核销券记录",
+            {"type": "voucher", "item": {"orderNo": order_no}},
+        )
+
+
+def _paid_time(arguments: dict[str, Any], name: str) -> str | None:
+    value = optional_str(arguments, name, max_length=32)
+    if value is None:
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is not None or "T" not in value:
+            raise ValueError()
+        return dt.isoformat(timespec="seconds")
+    except ValueError:
+        raise ToolArgumentError(f"{name} 必须是本地 ISO 日期时间，如 2026-11-01T00:00:00") from None
 
 
 def _order_no(arguments: dict[str, Any]) -> str:

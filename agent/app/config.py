@@ -138,8 +138,8 @@ class Settings:
             action_confirm_per_minute=max(
                 0, _env_int("AGENT_ACTION_CONFIRM_PER_MINUTE", 10)
             ),
-            prompt_version=os.getenv("AGENT_PROMPT_VERSION", "2026-11-20").strip()
-            or "2026-11-20",
+            prompt_version=os.getenv("AGENT_PROMPT_VERSION", "2026-11-21-voucher").strip()
+            or "2026-11-21-voucher",
             city=os.getenv("AGENT_CITY", "北京").strip() or "北京",
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
