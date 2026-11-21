@@ -29,10 +29,6 @@ services:
       - --slow-query-log=1
       - --long-query-time=0.2
       - --max-connections=500
-      - --server-id=1
-      - --log-bin=binlog
-      - --binlog-format=ROW
-      - --binlog-row-image=FULL
     ports:
       - "3306:3306"
     volumes:
@@ -43,54 +39,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-      start_period: 30s
-
-  # ---------- Canal 1.1.8 ----------
-  # 本地 .env 提供 MYSQL_ROOT_PASSWORD 与 CANAL_DB_PASSWORD，口令不进版本库。
-  canal-init:
-    image: mysql:8.0
-    container_name: ll-canal-init
-    depends_on:
-      mysql:
-        condition: service_healthy
-    environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-}
-      CANAL_DB_PASSWORD: ${CANAL_DB_PASSWORD:-}
-    entrypoint: ["sh", "/init-user.sh"]
-    volumes:
-      - ./docker/canal/init-user.sh:/init-user.sh:ro
-
-  canal:
-    image: canal/canal-server:v1.1.8
-    container_name: ll-canal
-    restart: unless-stopped
-    depends_on:
-      canal-init:
-        condition: service_completed_successfully
-    environment:
-      canal.auto.scan: "false"
-      canal.destinations: orders
-      canal.instance.master.address: mysql:3306
-      canal.instance.dbUsername: ll_canal
-      canal.instance.dbPassword: ${CANAL_DB_PASSWORD:-}
-      canal.instance.filter.regex: 'locallife[.]orders'
-      canal.instance.global.spring.xml: classpath:spring/file-instance.xml
-      canal.file.data.dir: /home/admin/canal-server/data
-      canal.auto.reset.latest.pos.mode: "false"
-      canal.instance.tsdb.enable: "false"
-      canal.instance.parser.parallel: "false"
-      canal.instance.memory.buffer.size: "1024"
-      canal.admin.passwd: ""
-      JAVA_OPTS: "-Xms128m -Xmx256m"
-    ports:
-      - "127.0.0.1:11111:11111"
-    volumes:
-      - canal-data:/home/admin/canal-server/data
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/11111'"]
-      interval: 10s
-      timeout: 3s
-      retries: 12
       start_period: 30s
 
   # ---------- Redis 7.2 ----------
@@ -183,7 +131,6 @@ services:
       - "8180:8082"
 
 volumes:
-  canal-data:
   mysql-data:
   redis-data:
   rmq-namesrv-logs:

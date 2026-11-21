@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 
-/** 下单认领和已提交订单号的缓存，供同步下单及异步补偿共用。 */
+/** 下单认领和已提交订单号的缓存；未命中时由持久查单找回结果。 */
 @Component
 @RequiredArgsConstructor
 public class OrderIdempotencyCache {

@@ -257,7 +257,7 @@ public class OrderCreateService {
         try {
             idempotency.complete(order.getUserId(), order.getRequestId(), order.getOrderNo());
         } catch (RuntimeException e) {
-            // 数据库已提交，等待短认领过期后由查单重建缓存，异步补偿也可写入同一映射。
+            // 数据库已提交，保留成功结果；短认领过期后，重试通过查单找回并重建缓存。
             log.warn("[下单幂等] 订单已创建但缓存回填失败 orderNo={}", order.getOrderNo(), e);
         }
     }

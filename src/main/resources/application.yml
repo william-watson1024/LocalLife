@@ -49,17 +49,6 @@ order:
   idempotent-ttl-minutes: 30
   # 处理中认领的短租期：提交后回填失败时，过期重试通过数据库找回原单。
   idempotent-pending-seconds: 60
-  # Canal 订阅已提交订单的 INSERT，异步补写 Redis 幂等结果。
-  canal:
-    enabled: ${ORDER_CANAL_ENABLED:true}
-    host: ${CANAL_HOST:127.0.0.1}
-    port: ${CANAL_PORT:11111}
-    destination: orders
-    schema: locallife
-    interval-ms: 1000
-    initial-delay-ms: 5000
-    batch-size: 200
-    socket-timeout-ms: 2000
   # 超时关单消息
   timeout-topic: order-timeout
   timeout-tag: close
