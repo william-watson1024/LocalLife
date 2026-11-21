@@ -162,12 +162,27 @@ class ActionService:
         if status == STATUS_CANCELLED:
             raise AgentError.conflict("该操作已取消，请重新发起")
         if status == STATUS_EXPIRED:
+            # 旧版本可能在 create 在途时把动作误标成 EXPIRED；先按 requestId 找回订单
+            recovered = await self._recover_expired(row, token)
+            if recovered is not None:
+                return recovered
             raise AgentError.gone("操作已过期，请重新发起")
-        if _is_expired(row):
+        if status == STATUS_CONFIRMING:
+            if not _is_stale(row):
+                # 即使 TTL 已到，也不能在 create 可能已发出时把动作标成 EXPIRED；
+                # 这里返回 409，让在途请求先把订单结果写回。
+                raise AgentError.conflict("操作正在处理中，请稍后查看")
+            if _is_expired(row):
+                recovered = await self._recover_expired(row, token)
+                if recovered is not None:
+                    return recovered
+                await asyncio.to_thread(
+                    self._mark_expired_stale, action_id, user_id
+                )
+                raise AgentError.gone("操作已过期，请重新发起")
+        elif _is_expired(row):
             await asyncio.to_thread(self._mark_expired, action_id, user_id)
             raise AgentError.gone("操作已过期，请重新发起")
-        if status == STATUS_CONFIRMING and not _is_stale(row):
-            raise AgentError.conflict("操作正在处理中，请稍后查看")
 
         claimed = await asyncio.to_thread(self._claim, user_id, action_id)
         if not claimed:
@@ -232,6 +247,16 @@ class ActionService:
         }
         if coupon_id is not None:
             body["userCouponId"] = coupon_id
+        # 把用户确认时看到的金额一并传给 Java：由它在扣库存的同一事务里校验，
+        # 堵住“Agent 报价后、Java 重新计价前商品改价”的窗口。
+        for field, api_name in (
+            ("originalAmount", "expectedOriginalAmount"),
+            ("discountAmount", "expectedDiscountAmount"),
+            ("payAmount", "expectedPayAmount"),
+        ):
+            value = snapshot.get(field)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                body[api_name] = value
         try:
             order = await self._backend.post("/api/orders", token, body)
         except BackendError as exc:
@@ -249,6 +274,9 @@ class ActionService:
                 row["user_id"],
                 message,
             )
+            if "价格" in message or "优惠" in message:
+                # Java 的 expected* 校验拒绝了改价；和快照对比保持同一句用户提示
+                raise AgentError.conflict("价格/库存/券已变化，请重新确认") from None
             raise AgentError.conflict("下单暂时失败，请稍后再次确认重试") from None
 
         order_no = order.get("orderNo") if isinstance(order, dict) else None
@@ -287,11 +315,12 @@ class ActionService:
             return self._cancel_result(row)
         if row["status"] == STATUS_EXECUTED:
             raise AgentError.conflict("订单已创建，不能取消")
+        if row["status"] == STATUS_CONFIRMING:
+            # 可能已有 create 在途，不能取消，也不能标 EXPIRED
+            raise AgentError.conflict("操作正在处理中，请稍后查看")
         if _is_expired(row):
             await asyncio.to_thread(self._mark_expired, action_id, user_id)
             raise AgentError.gone("操作已过期，请重新发起")
-        if row["status"] == STATUS_CONFIRMING:
-            raise AgentError.conflict("操作正在处理中，请稍后查看")
 
         cancelled = await asyncio.to_thread(self._cancel_pending, user_id, action_id)
         if not cancelled:
@@ -300,6 +329,8 @@ class ActionService:
                 raise AgentError.not_found("操作不存在")
             if row["status"] == STATUS_EXECUTED:
                 raise AgentError.conflict("订单已创建，不能取消")
+            if row["status"] == STATUS_CONFIRMING:
+                raise AgentError.conflict("操作正在处理中，请稍后查看")
             if _is_expired(row):
                 await asyncio.to_thread(self._mark_expired, action_id, user_id)
                 raise AgentError.gone("操作已过期，请重新发起")
@@ -411,7 +442,8 @@ class ActionService:
                         "UPDATE agent_pending_action "
                         "SET status = 'EXECUTED', result_json = %s, error_message = NULL, "
                         "executed_at = NOW(), updated_at = NOW() "
-                        "WHERE id = %s AND status = 'CONFIRMING'",
+                        # EXPIRED 是旧版本在 create 在途时误标的状态；订单已存在，必须纠正
+                        "WHERE id = %s AND status IN ('CONFIRMING', 'EXPIRED')",
                         (_json_text(result), action_id),
                     )
                     affected = cursor.rowcount
@@ -441,14 +473,33 @@ class ActionService:
                 raise
 
     def _mark_expired(self, action_id: str, user_id: int) -> None:
+        """只过期 PENDING/FAILED；CONFIRMING 可能已有 create 在途，不能标 EXPIRED。"""
         with self._database.connection() as conn:
             try:
                 with conn.cursor() as cursor:
                     cursor.execute(
                         "UPDATE agent_pending_action SET status = 'EXPIRED', updated_at = NOW() "
                         "WHERE id = %s AND user_id = %s AND result_json IS NULL "
-                        "AND status IN ('PENDING', 'FAILED', 'CONFIRMING') "
+                        "AND status IN ('PENDING', 'FAILED') "
                         "AND expires_at <= NOW()",
+                        (action_id, user_id),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def _mark_expired_stale(self, action_id: str, user_id: int) -> None:
+        """超过认领租期仍停在 CONFIRMING 且已过期，才能按 EXPIRED 收尾。"""
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action SET status = 'EXPIRED', updated_at = NOW() "
+                        "WHERE id = %s AND user_id = %s AND result_json IS NULL "
+                        "AND status = 'CONFIRMING' AND expires_at <= NOW() "
+                        "AND updated_at < DATE_SUB(NOW(), INTERVAL "
+                        f"{CONFIRMING_STALE_SECONDS} SECOND)",
                         (action_id, user_id),
                     )
                 conn.commit()
@@ -493,14 +544,15 @@ class ActionService:
         row = self._load_owned(user_id, action_id)
         if row is None:
             raise AgentError.not_found("操作不存在")
-        if _is_expired(row):
-            self._mark_expired(action_id, user_id)
-            raise AgentError.gone("操作已过期，请重新发起")
         if row["status"] == STATUS_EXECUTED:
             # 并发确认里另一方刚好完成，返回同一张订单
             return self._executed_result(row)
         if row["status"] == STATUS_CONFIRMING:
+            # 在途请求可能已经发出 create；这里不能标 EXPIRED，交回客户端稍后重试
             raise AgentError.conflict("操作正在处理中，请稍后查看")
+        if _is_expired(row):
+            self._mark_expired(action_id, user_id)
+            raise AgentError.gone("操作已过期，请重新发起")
         if row["status"] == STATUS_CANCELLED:
             raise AgentError.conflict("该操作已取消，请重新发起")
         raise AgentError.conflict("操作状态已变化，请刷新后重试")
@@ -577,6 +629,16 @@ class ActionService:
             )
             return None
         return await self._recover_executed(row, created, reason)
+
+    async def _recover_expired(
+        self, row: dict[str, Any], token: str
+    ) -> dict[str, Any] | None:
+        """EXPIRED 动作先按 requestId 找单；找到说明 create 其实已经成功。"""
+        payload = _json_object(row["payload_json"])
+        snapshot = _json_object(row["quote_json"])
+        return await self._recover_if_created(
+            row, payload, snapshot, token, "expired"
+        )
 
     async def _find_created(
         self, token: str, action_id: str
