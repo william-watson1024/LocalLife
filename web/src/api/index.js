@@ -4,6 +4,20 @@ import { merchantAuth } from '../store/merchantAuth'
 
 const BASE = '/api'
 
+function makeError(message, status, extra = {}) {
+  const err = new Error(message)
+  err.status = status
+  Object.assign(err, extra)
+  return err
+}
+
+function abortError() {
+  const err = new Error('aborted')
+  err.name = 'AbortError'
+  err.aborted = true
+  return err
+}
+
 /**
  * token 不传时用 C 端 token，保持原有接口的行为不变；
  * 传了就用传进来的（商户端），并在 401 时走 onUnauthorized。
@@ -19,15 +33,26 @@ async function request(path, { method = 'GET', body, silent = false, token, onUn
     res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
   } catch (e) {
     if (!silent) ElMessage.error('网络异常')
-    throw new Error('network error')
+    throw makeError('network error', 0, { kind: 'network' })
   }
 
   let payload = null
   try { payload = await res.json() } catch { /* ignore */ }
 
   if (!payload) {
+    if (res.status === 401) {
+      if (onUnauthorized) {
+        onUnauthorized()
+        if (!silent) ElMessage.warning('请先登录')
+      } else {
+        const hadToken = !!auth.token
+        auth.logout()
+        if (!silent) ElMessage.warning(hadToken ? '登录已过期' : '请先登录')
+      }
+      throw makeError('unauthorized', 401, { code: 401, unauthorized: true })
+    }
     if (!silent) ElMessage.error('服务端返回异常')
-    throw new Error('bad response')
+    throw makeError('bad response', res.status)
   }
   if (payload.code === 401) {
     // 401 现在是「会话失效」；登录凭据错误走 1001，不会再落进这里
@@ -35,18 +60,20 @@ async function request(path, { method = 'GET', body, silent = false, token, onUn
       // 商户接口只清商户 token，不能把用户登录态一起清掉
       onUnauthorized()
       if (!silent) ElMessage.warning(payload.message || '请先登录')
-      throw new Error('unauthorized')
+    } else {
+      const hadToken = !!auth.token
+      auth.logout()
+      if (!silent) ElMessage.warning(hadToken ? '登录已过期' : (payload.message || '请先登录'))
     }
-    const hadToken = !!auth.token
-    auth.logout()
-    if (!silent) ElMessage.warning(hadToken ? '登录已过期' : (payload.message || '请先登录'))
-    throw new Error('unauthorized')
+    throw makeError('unauthorized', 401, { code: 401, unauthorized: true })
   }
   if (payload.code !== 0) {
     if (!silent) ElMessage.warning(payload.message || '请求失败')
-    const err = new Error(payload.message || 'request failed')
-    err.code = payload.code
-    throw err
+    throw makeError(payload.message || 'request failed', res.status, { code: payload.code })
+  }
+  if (!res.ok) {
+    if (!silent) ElMessage.warning(payload.message || '请求失败')
+    throw makeError(payload.message || 'request failed', res.status, { code: payload.code })
   }
   return payload.data
 }
@@ -100,6 +127,113 @@ export const merchantApi = {
   preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today')
+}
+
+/**
+ * Agent 聊天流：EventSource 只支持 GET，这里用 fetch + ReadableStream 自己解析 SSE。
+ * 返回的 Promise 在流结束（或中断）时 resolve/reject；事件通过 onEvent 回调。
+ */
+export async function streamAgentChat({ conversationId, message, signal, onEvent } = {}) {
+  const headers = { 'Content-Type': 'application/json' }
+  if (auth.token) headers.Authorization = 'Bearer ' + auth.token
+
+  const body = { message }
+  if (conversationId !== undefined && conversationId !== null) {
+    body.conversationId = conversationId
+  }
+
+  let res
+  try {
+    res = await fetch(BASE + '/agent/chat', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal
+    })
+  } catch (e) {
+    if (signal?.aborted || e?.name === 'AbortError') throw abortError()
+    throw makeError('网络异常，请稍后重试', 0, { kind: 'network' })
+  }
+
+  if (!res.ok) {
+    let payload = null
+    try { payload = await res.json() } catch { /* ignore */ }
+    if (res.status === 401 || payload?.code === 401) {
+      auth.logout()
+      throw makeError('登录已过期，请重新登录', 401, { code: 401, unauthorized: true })
+    }
+    if (res.status === 429) {
+      throw makeError('对话过于频繁，请稍后再试', 429, { code: 429 })
+    }
+    if (res.status === 409) {
+      throw makeError(payload?.message || '当前会话正在生成中，请稍后再试', 409, { code: 409 })
+    }
+    throw makeError(payload?.message || '请求失败，请稍后再试', res.status, {
+      code: payload?.code || res.status
+    })
+  }
+
+  const contentType = res.headers.get('content-type') || ''
+  if (!contentType.includes('text/event-stream')) {
+    let payload = null
+    try { payload = await res.json() } catch { /* ignore */ }
+    if (payload?.code === 401) {
+      auth.logout()
+      throw makeError('登录已过期，请重新登录', 401, { code: 401, unauthorized: true })
+    }
+    throw makeError(payload?.message || '服务端返回异常', res.status, {
+      code: payload?.code || 0
+    })
+  }
+  if (!res.body) throw makeError('服务端没有返回内容', 0, { kind: 'stream' })
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  const dispatch = (block) => {
+    let eventName = 'message'
+    const dataLines = []
+    for (const rawLine of block.split(/\r?\n/)) {
+      if (!rawLine || rawLine.startsWith(':')) continue
+      const colon = rawLine.indexOf(':')
+      const field = colon === -1 ? rawLine : rawLine.slice(0, colon)
+      let value = colon === -1 ? '' : rawLine.slice(colon + 1)
+      if (value.startsWith(' ')) value = value.slice(1)
+      if (field === 'event') eventName = value || 'message'
+      else if (field === 'data') dataLines.push(value)
+    }
+    if (!dataLines.length) return
+    let data
+    try {
+      data = JSON.parse(dataLines.join('\n'))
+    } catch {
+      throw new Error('SSE 数据格式异常')
+    }
+    onEvent?.({ event: eventName, data })
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let match
+      while ((match = buffer.match(/\r?\n\r?\n/))) {
+        const block = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        if (block.trim()) dispatch(block)
+      }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) dispatch(buffer)
+  } catch (e) {
+    if (signal?.aborted || e?.name === 'AbortError') throw abortError()
+    if (e?.message === 'SSE 数据格式异常') throw e
+    throw makeError('连接中断，可重试', 0, { kind: 'stream' })
+  } finally {
+    try { reader.releaseLock() } catch { /* ignore */ }
+  }
 }
 
 function clean(obj) {
