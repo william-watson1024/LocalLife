@@ -36,6 +36,11 @@ class AgentError(Exception):
         return cls(409, 409, message)
 
     @classmethod
+    def gone(cls, message: str) -> "AgentError":
+        # 待确认动作已过期：资源曾经存在，但不能再执行
+        return cls(410, 410, message)
+
+    @classmethod
     def unavailable(cls, message: str) -> "AgentError":
         # 未启用 / 缺 key：HTTP 200，body code=1000
         return cls(200, 1000, message)

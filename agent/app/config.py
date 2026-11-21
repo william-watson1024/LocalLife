@@ -76,6 +76,9 @@ class Settings:
     history_max_chars: int
     reference_ttl_seconds: int
     reference_max: int
+    # 待确认动作：过期时间与确认接口的每分钟次数上限
+    action_ttl_seconds: int
+    action_confirm_per_minute: int
     prompt_version: str
     city: str
     cors_origins: tuple[str, ...]
@@ -131,6 +134,10 @@ class Settings:
                 1, _env_int("AGENT_REFERENCE_TTL_SECONDS", 7200)
             ),
             reference_max=max(1, _env_int("AGENT_REFERENCE_MAX", 5)),
+            action_ttl_seconds=max(1, _env_int("AGENT_ACTION_TTL_SECONDS", 900)),
+            action_confirm_per_minute=max(
+                0, _env_int("AGENT_ACTION_CONFIRM_PER_MINUTE", 10)
+            ),
             prompt_version=os.getenv("AGENT_PROMPT_VERSION", "2026-11-20").strip()
             or "2026-11-20",
             city=os.getenv("AGENT_CITY", "北京").strip() or "北京",

@@ -55,3 +55,43 @@ class RateLimiter:
 
     async def close(self) -> None:
         await self._redis.aclose()
+
+
+class ActionConfirmLimiter:
+    """确认接口固定窗口限流：每人每分钟默认 10 次。
+
+    与聊天限流共用同一条 Redis 连接；Redis 不可用时放行，不能让确认整体不可用。
+    """
+
+    def __init__(self, settings: Settings, redis: Redis) -> None:
+        self._settings = settings
+        self._redis = redis
+
+    async def acquire(self, user_id: int) -> None:
+        limit = self._settings.action_confirm_per_minute
+        if limit <= 0:
+            return
+
+        key = f"agent:action:confirm:{user_id}"
+        try:
+            current = int(await self._redis.eval(_INCR_WITH_TTL, 1, key, 60))
+        except Exception:
+            logger.warning(
+                "Redis unavailable, skip action confirm rate limit user_id=%s",
+                user_id,
+                exc_info=True,
+            )
+            return
+
+        if current > limit:
+            ttl = await self._ttl(key)
+            raise AgentError.too_many_requests(f"确认过于频繁，请 {ttl} 秒后再试")
+
+    async def _ttl(self, key: str) -> int:
+        try:
+            ttl = int(await self._redis.ttl(key))
+            if ttl > 0:
+                return ttl
+        except Exception:
+            pass
+        return 60

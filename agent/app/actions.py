@@ -1,0 +1,636 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+from .backend import BackendClient, BackendError
+from .config import Settings
+from .db import Database
+from .errors import AgentError
+from .limiter import ActionConfirmLimiter
+from .tools.cards import quote_card
+from .trace import trace_id_var
+
+logger = logging.getLogger(__name__)
+
+ACTION_CREATE_ORDER = "CREATE_ORDER"
+
+STATUS_PENDING = "PENDING"
+STATUS_CONFIRMING = "CONFIRMING"
+STATUS_EXECUTED = "EXECUTED"
+STATUS_FAILED = "FAILED"
+STATUS_EXPIRED = "EXPIRED"
+STATUS_CANCELLED = "CANCELLED"
+
+# 认领后超过这个时间还没有结果，视为上一次确认已经崩溃，允许重新认领。
+CONFIRMING_STALE_SECONDS = 60
+
+_ACTION_COLUMNS = (
+    "id, conversation_id, user_id, action_type, payload_json, quote_json, "
+    "summary_json, status, expires_at, result_json, error_message, trace_id, "
+    "created_at, updated_at, executed_at, "
+    "(expires_at <= NOW()) AS is_expired, "
+    "(status = 'CONFIRMING' AND updated_at < DATE_SUB(NOW(), INTERVAL "
+    f"{CONFIRMING_STALE_SECONDS} SECOND)) AS is_stale"
+)
+
+
+class PrepareRejected(Exception):
+    """prepare 阶段的业务拒绝：库存不足、券不可用等，不创建动作。"""
+
+    def __init__(self, message: str, code: str = "prepare_rejected") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+class ActionService:
+    """待确认动作的落库与状态机。
+
+    HTTP 调用（quote / create）绝不能包在数据库事务里：每次状态迁移都是一条
+    独立的条件 UPDATE，事务只包住单条语句，避免慢请求长期占着行锁。
+    """
+
+    def __init__(
+        self,
+        settings: Settings,
+        database: Database,
+        backend: BackendClient,
+        limiter: ActionConfirmLimiter,
+    ) -> None:
+        self._settings = settings
+        self._database = database
+        self._backend = backend
+        self._limiter = limiter
+
+    # ---------- prepare ----------
+
+    async def prepare(
+        self,
+        *,
+        user_id: int,
+        conversation_id: int,
+        trace_id: str,
+        token: str,
+        product_id: int,
+        quantity: int,
+        user_coupon_id: int | None,
+    ) -> dict[str, Any]:
+        payload = {
+            "productId": product_id,
+            "quantity": quantity,
+            "userCouponId": user_coupon_id,
+        }
+        # 同一会话 + 同一参数的未过期 PENDING 直接复用，避免模型重复调用生成多张确认卡。
+        # 先查复用再报价：确认时反正会重新报价，这里不必为一张已有卡片再打一次 Java。
+        existing = await asyncio.to_thread(
+            self._find_pending, conversation_id, user_id, payload
+        )
+        if existing is not None:
+            logger.info(
+                "Agent action reused action_id=%s user_id=%s conversation_id=%s",
+                existing["id"],
+                user_id,
+                conversation_id,
+            )
+            return self._view(existing)
+
+        quote = await self._quote(token, product_id, quantity, user_coupon_id)
+        if not quote["inStock"]:
+            raise PrepareRejected("库存不足，暂时无法准备下单", "out_of_stock")
+        if user_coupon_id is not None and not quote["couponApplied"]:
+            # 不允许悄悄去券：用户选了券就必须明确告诉他这张券不能用
+            raise PrepareRejected(
+                "这张券不适用于该套餐，请换一张或不使用券", "coupon_not_applicable"
+            )
+
+        expires_at = (datetime.now() + timedelta(
+            seconds=self._settings.action_ttl_seconds
+        )).replace(microsecond=0)
+        summary = {
+            "merchantName": quote["merchantName"],
+            "productTitle": quote["productTitle"],
+            "quantity": quote["quantity"],
+            "originalAmount": quote["originalAmount"],
+            "discountAmount": quote["discountAmount"],
+            "payAmount": quote["payAmount"],
+            "expiresAt": _iso(expires_at),
+        }
+        action_id = str(uuid.uuid4())
+        row = await asyncio.to_thread(
+            self._insert,
+            action_id,
+            conversation_id,
+            user_id,
+            payload,
+            quote,
+            summary,
+            expires_at,
+            trace_id,
+        )
+        logger.info(
+            "Agent action prepared action_id=%s user_id=%s conversation_id=%s "
+            "product_id=%s quantity=%s expires_at=%s",
+            action_id,
+            user_id,
+            conversation_id,
+            product_id,
+            quantity,
+            summary["expiresAt"],
+        )
+        return self._view(row)
+
+    # ---------- confirm ----------
+
+    async def confirm(
+        self, user_id: int, action_id: str, token: str
+    ) -> dict[str, Any]:
+        await self._limiter.acquire(user_id)
+        started_at = asyncio.get_running_loop().time()
+        row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+
+        status = row["status"]
+        if status == STATUS_EXECUTED:
+            return self._executed_result(row)
+        if status == STATUS_CANCELLED:
+            raise AgentError.conflict("该操作已取消，请重新发起")
+        if status == STATUS_EXPIRED:
+            raise AgentError.gone("操作已过期，请重新发起")
+        if _is_expired(row):
+            await asyncio.to_thread(self._mark_expired, action_id, user_id)
+            raise AgentError.gone("操作已过期，请重新发起")
+        if status == STATUS_CONFIRMING and not _is_stale(row):
+            raise AgentError.conflict("操作正在处理中，请稍后查看")
+
+        claimed = await asyncio.to_thread(self._claim, user_id, action_id)
+        if not claimed:
+            # 认领失败说明状态在读取之后被并发改了，按当前状态重新给出结果
+            resolved = await asyncio.to_thread(
+                self._resolve_claim_conflict, user_id, action_id
+            )
+            if resolved is not None:
+                return resolved
+            raise AgentError.conflict("操作状态已变化，请刷新后重试")
+
+        row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+        return await self._execute(row, token, started_at)
+
+    async def _execute(
+        self, row: dict[str, Any], token: str, started_at: float
+    ) -> dict[str, Any]:
+        action_id = row["id"]
+        payload = _json_object(row["payload_json"])
+        snapshot = _json_object(row["quote_json"])
+        product_id = _as_int(payload.get("productId"))
+        quantity = _as_int(payload.get("quantity")) or 1
+        coupon_id = _as_int(payload.get("userCouponId"))
+        if product_id is None or product_id <= 0:
+            await asyncio.to_thread(self._fail, action_id, "动作参数不完整，请重新发起")
+            raise AgentError.conflict("动作参数不完整，请重新发起")
+
+        # 1) 用当前 token 重新报价；快照只用于对比，不直接拿来下单
+        try:
+            quote = await self._quote(token, product_id, quantity, coupon_id)
+        except BackendError:
+            await asyncio.to_thread(self._fail, action_id, "报价服务暂时不可用")
+            logger.warning("Agent action reprice failed action_id=%s", action_id)
+            raise AgentError.conflict("暂时无法确认，请稍后重试") from None
+
+        changed = _snapshot_changed(payload, snapshot, quote)
+        if changed is not None:
+            await asyncio.to_thread(self._fail, action_id, changed)
+            logger.info(
+                "Agent action snapshot changed action_id=%s reason=%s", action_id, changed
+            )
+            raise AgentError.conflict("价格/库存/券已变化，请重新确认")
+
+        # 2) 下单：requestId 固定用 actionId，超时/重试都由 Java 幂等拿回同一张单
+        body: dict[str, Any] = {
+            "productId": product_id,
+            "quantity": quantity,
+            "requestId": action_id,
+        }
+        if coupon_id is not None:
+            body["userCouponId"] = coupon_id
+        try:
+            order = await self._backend.post("/api/orders", token, body)
+        except BackendError as exc:
+            message = _safe_error(exc.message)
+            await asyncio.to_thread(self._fail, action_id, message)
+            logger.warning(
+                "Agent action create failed action_id=%s user_id=%s message=%s",
+                action_id,
+                row["user_id"],
+                message,
+            )
+            raise AgentError.conflict("下单暂时失败，请稍后再次确认重试") from None
+
+        order_no = order.get("orderNo") if isinstance(order, dict) else None
+        if not isinstance(order_no, str) or not order_no:
+            await asyncio.to_thread(self._fail, action_id, "下单结果缺少订单号")
+            logger.warning("Agent action create returned no order_no action_id=%s", action_id)
+            raise AgentError.conflict("下单结果异常，请稍后再次确认重试")
+
+        pay_url = f"/pay/{order_no}"
+        result = {"orderNo": order_no, "payUrl": pay_url}
+        await asyncio.to_thread(self._mark_executed, action_id, result)
+        elapsed_ms = int(
+            (asyncio.get_running_loop().time() - started_at) * 1000
+        )
+        logger.info(
+            "Agent action executed action_id=%s user_id=%s order_no=%s elapsed_ms=%d",
+            action_id,
+            row["user_id"],
+            order_no,
+            elapsed_ms,
+        )
+        return {
+            "actionId": action_id,
+            "status": STATUS_EXECUTED,
+            "orderNo": order_no,
+            "payUrl": pay_url,
+        }
+
+    # ---------- cancel / get ----------
+
+    async def cancel(self, user_id: int, action_id: str) -> dict[str, Any]:
+        row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+        if row["status"] == STATUS_CANCELLED:
+            return self._cancel_result(row)
+        if row["status"] == STATUS_EXECUTED:
+            raise AgentError.conflict("订单已创建，不能取消")
+        if _is_expired(row):
+            await asyncio.to_thread(self._mark_expired, action_id, user_id)
+            raise AgentError.gone("操作已过期，请重新发起")
+        if row["status"] == STATUS_CONFIRMING:
+            raise AgentError.conflict("操作正在处理中，请稍后查看")
+
+        cancelled = await asyncio.to_thread(self._cancel_pending, user_id, action_id)
+        if not cancelled:
+            row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+            if row is None:
+                raise AgentError.not_found("操作不存在")
+            if row["status"] == STATUS_EXECUTED:
+                raise AgentError.conflict("订单已创建，不能取消")
+            if _is_expired(row):
+                await asyncio.to_thread(self._mark_expired, action_id, user_id)
+                raise AgentError.gone("操作已过期，请重新发起")
+            raise AgentError.conflict("操作状态已变化，请刷新后重试")
+
+        logger.info(
+            "Agent action cancelled action_id=%s user_id=%s", action_id, user_id
+        )
+        return {"actionId": action_id, "status": STATUS_CANCELLED}
+
+    async def get(self, user_id: int, action_id: str) -> dict[str, Any]:
+        row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+        if row["status"] in (STATUS_PENDING, STATUS_FAILED) and _is_expired(row):
+            await asyncio.to_thread(self._mark_expired, action_id, user_id)
+            row = await asyncio.to_thread(self._load_owned, user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+        return self._view(row)
+
+    # ---------- DB writes ----------
+
+    def _find_pending(
+        self, conversation_id: int, user_id: int, payload: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        with self._database.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT {_ACTION_COLUMNS} FROM agent_pending_action "
+                    "WHERE conversation_id = %s AND user_id = %s AND action_type = %s "
+                    "AND status = 'PENDING' AND expires_at > NOW() "
+                    "ORDER BY created_at DESC, id DESC LIMIT 10",
+                    (conversation_id, user_id, ACTION_CREATE_ORDER),
+                )
+                rows = list(cursor.fetchall())
+        for row in rows:
+            if _payload_key(_json_object(row["payload_json"])) == _payload_key(payload):
+                return row
+        return None
+
+    def _insert(
+        self,
+        action_id: str,
+        conversation_id: int,
+        user_id: int,
+        payload: dict[str, Any],
+        quote: dict[str, Any],
+        summary: dict[str, Any],
+        expires_at: datetime,
+        trace_id: str,
+    ) -> dict[str, Any]:
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "INSERT INTO agent_pending_action "
+                        "(id, conversation_id, user_id, action_type, payload_json, "
+                        " quote_json, summary_json, status, expires_at, trace_id) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, 'PENDING', %s, %s)",
+                        (
+                            action_id,
+                            conversation_id,
+                            user_id,
+                            ACTION_CREATE_ORDER,
+                            _json_text(payload),
+                            _json_text(quote),
+                            _json_text(summary),
+                            expires_at,
+                            trace_id[:64],
+                        ),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        row = self._load_owned(user_id, action_id)
+        if row is None:
+            raise AgentError.system("待确认动作创建失败")
+        return row
+
+    def _claim(self, user_id: int, action_id: str) -> bool:
+        """条件更新认领；不能先查后改，否则并发确认可能各自认领。"""
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action "
+                        "SET status = 'CONFIRMING', error_message = NULL, "
+                        "trace_id = %s, updated_at = NOW() "
+                        "WHERE id = %s AND user_id = %s AND expires_at > NOW() "
+                        "AND (status IN ('PENDING', 'FAILED') OR (status = 'CONFIRMING' "
+                        "AND updated_at < DATE_SUB(NOW(), INTERVAL "
+                        f"{CONFIRMING_STALE_SECONDS} SECOND)))",
+                        (trace_id_var.get()[:64], action_id, user_id),
+                    )
+                    claimed = cursor.rowcount == 1
+                conn.commit()
+                return claimed
+            except Exception:
+                conn.rollback()
+                raise
+
+    def _mark_executed(self, action_id: str, result: dict[str, Any]) -> None:
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action "
+                        "SET status = 'EXECUTED', result_json = %s, error_message = NULL, "
+                        "executed_at = NOW(), updated_at = NOW() "
+                        "WHERE id = %s AND status = 'CONFIRMING'",
+                        (_json_text(result), action_id),
+                    )
+                    affected = cursor.rowcount
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+        if affected != 1:
+            # 订单已经创建；状态没抢到只影响展示，不能反过来丢掉订单号
+            logger.warning(
+                "Agent action executed but status update missed action_id=%s", action_id
+            )
+
+    def _fail(self, action_id: str, message: str) -> None:
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action "
+                        "SET status = 'FAILED', error_message = %s, updated_at = NOW() "
+                        "WHERE id = %s AND status = 'CONFIRMING'",
+                        (_safe_error(message), action_id),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def _mark_expired(self, action_id: str, user_id: int) -> None:
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action SET status = 'EXPIRED', updated_at = NOW() "
+                        "WHERE id = %s AND user_id = %s AND result_json IS NULL "
+                        "AND status IN ('PENDING', 'FAILED', 'CONFIRMING') "
+                        "AND expires_at <= NOW()",
+                        (action_id, user_id),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
+    def _cancel_pending(self, user_id: int, action_id: str) -> bool:
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action SET status = 'CANCELLED', "
+                        "updated_at = NOW() WHERE id = %s AND user_id = %s "
+                        "AND status IN ('PENDING', 'FAILED') AND expires_at > NOW()",
+                        (action_id, user_id),
+                    )
+                    cancelled = cursor.rowcount == 1
+                conn.commit()
+                return cancelled
+            except Exception:
+                conn.rollback()
+                raise
+
+    # ---------- DB reads ----------
+
+    def _load_owned(self, user_id: int, action_id: str) -> dict[str, Any] | None:
+        with self._database.connection() as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    f"SELECT {_ACTION_COLUMNS} FROM agent_pending_action "
+                    "WHERE id = %s AND user_id = %s",
+                    (action_id, user_id),
+                )
+                return cursor.fetchone()
+
+    # ---------- 状态映射 ----------
+
+    def _resolve_claim_conflict(
+        self, user_id: int, action_id: str
+    ) -> dict[str, Any] | None:
+        row = self._load_owned(user_id, action_id)
+        if row is None:
+            raise AgentError.not_found("操作不存在")
+        if _is_expired(row):
+            self._mark_expired(action_id, user_id)
+            raise AgentError.gone("操作已过期，请重新发起")
+        if row["status"] == STATUS_EXECUTED:
+            # 并发确认里另一方刚好完成，返回同一张订单
+            return self._executed_result(row)
+        if row["status"] == STATUS_CONFIRMING:
+            raise AgentError.conflict("操作正在处理中，请稍后查看")
+        if row["status"] == STATUS_CANCELLED:
+            raise AgentError.conflict("该操作已取消，请重新发起")
+        raise AgentError.conflict("操作状态已变化，请刷新后重试")
+
+    @staticmethod
+    def _executed_result(row: dict[str, Any]) -> dict[str, Any]:
+        result = _json_object(row["result_json"])
+        order_no = result.get("orderNo")
+        if not isinstance(order_no, str) or not order_no:
+            raise AgentError.conflict("订单已创建，请到订单页查看")
+        return {
+            "actionId": row["id"],
+            "status": STATUS_EXECUTED,
+            "orderNo": order_no,
+            "payUrl": result.get("payUrl") or f"/pay/{order_no}",
+        }
+
+    @staticmethod
+    def _cancel_result(row: dict[str, Any]) -> dict[str, Any]:
+        return {"actionId": row["id"], "status": STATUS_CANCELLED}
+
+    @staticmethod
+    def _view(row: dict[str, Any]) -> dict[str, Any]:
+        """对 UI/API 的白名单视图：不返回 payload/quote 原文。"""
+        status = row["status"]
+        result = _json_object(row["result_json"]) if status == STATUS_EXECUTED else {}
+        return {
+            "actionId": row["id"],
+            "type": row["action_type"],
+            "status": status,
+            "summary": _json_object(row["summary_json"]),
+            "expiresAt": _iso(row["expires_at"]),
+            "createdAt": _iso(row["created_at"]),
+            "executedAt": _iso(row["executed_at"]),
+            "orderNo": result.get("orderNo"),
+            "payUrl": result.get("payUrl"),
+            "errorMessage": row["error_message"] if status == STATUS_FAILED else None,
+        }
+
+    # ---------- quote ----------
+
+    async def _quote(
+        self,
+        token: str,
+        product_id: int,
+        quantity: int,
+        user_coupon_id: int | None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"productId": product_id, "quantity": quantity}
+        if user_coupon_id is not None:
+            body["userCouponId"] = user_coupon_id
+        data = await self._backend.post("/api/orders/quote", token, body)
+        if not isinstance(data, dict):
+            raise BackendError("后端返回异常")
+        return quote_card(data)
+
+
+def action_event(view: dict[str, Any]) -> dict[str, Any]:
+    """SSE action_required 的唯一来源：由后端按动作记录生成，模型不能编造。"""
+    action_id = view["actionId"]
+    return {
+        "actionId": action_id,
+        "type": view["type"],
+        "summary": view["summary"],
+        "expiresAt": view["expiresAt"],
+        "confirmPath": f"/api/agent/actions/{action_id}/confirm",
+        "cancelPath": f"/api/agent/actions/{action_id}/cancel",
+    }
+
+
+def _snapshot_changed(
+    payload: dict[str, Any],
+    snapshot: dict[str, Any],
+    quote: dict[str, Any],
+) -> str | None:
+    if (
+        quote.get("productId") != _as_int(payload.get("productId"))
+        or quote.get("quantity") != _as_int(payload.get("quantity"))
+    ):
+        return "套餐或数量已变化"
+    if not quote.get("inStock"):
+        return "库存不足"
+    if payload.get("userCouponId") is not None and not quote.get("couponApplied"):
+        return "优惠券已失效"
+    if _money(snapshot.get("payAmount")) != _money(quote.get("payAmount")):
+        return "价格已变化"
+    if _money(snapshot.get("originalAmount")) != _money(quote.get("originalAmount")):
+        return "价格已变化"
+    if _money(snapshot.get("discountAmount")) != _money(quote.get("discountAmount")):
+        return "优惠已变化"
+    return None
+
+
+def _payload_key(payload: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
+    return (
+        _as_int(payload.get("productId")),
+        _as_int(payload.get("quantity")),
+        _as_int(payload.get("userCouponId")),
+    )
+
+
+def _money(value: Any) -> Decimal:
+    if value is None:
+        return Decimal("0.00")
+    try:
+        return Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        return Decimal("0.00")
+
+
+def _is_expired(row: dict[str, Any]) -> bool:
+    return bool(row.get("is_expired"))
+
+
+def _is_stale(row: dict[str, Any]) -> bool:
+    return bool(row.get("is_stale"))
+
+
+def _json_text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _json_object(raw: Any) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _as_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _iso(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%dT%H:%M:%S")
+    return None
+
+
+def _safe_error(message: str | None) -> str:
+    text = (message or "").strip() or "下单失败"
+    return text[:255]

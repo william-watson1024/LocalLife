@@ -249,3 +249,29 @@ CREATE TABLE IF NOT EXISTS `agent_conversation_lock` (
   PRIMARY KEY (`conversation_id`),
   KEY `idx_expires` (`expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 会话生成锁';
+
+-- Agent 待确认动作：prepare_order 只写这张表，用户点击确认后才真正下单。
+-- payload_json / quote_json / summary_json 只存白名单字段，不存券码、token、手机号。
+-- status 状态机：PENDING → CONFIRMING → EXECUTED / FAILED；PENDING/FAILED → CANCELLED；
+-- 过期后 PENDING/FAILED/CONFIRMING → EXPIRED。确认认领必须用条件 UPDATE，不能先查后改。
+CREATE TABLE IF NOT EXISTS `agent_pending_action` (
+  `id`              VARCHAR(36)  NOT NULL COMMENT '动作 id，UUID，同时作为下单 requestId',
+  `conversation_id` BIGINT       NOT NULL,
+  `user_id`         BIGINT       NOT NULL,
+  `action_type`     VARCHAR(32)  NOT NULL COMMENT '首期只有 CREATE_ORDER',
+  `payload_json`    TEXT         NOT NULL COMMENT 'productId / quantity / userCouponId',
+  `quote_json`      TEXT         NOT NULL COMMENT 'prepare 时的报价快照',
+  `summary_json`    TEXT         NOT NULL COMMENT '给 UI 的摘要，不含券码/token/手机号',
+  `status`          VARCHAR(16)  NOT NULL COMMENT 'PENDING/CONFIRMING/EXECUTED/FAILED/EXPIRED/CANCELLED',
+  `expires_at`      DATETIME     NOT NULL,
+  `result_json`     TEXT         NULL COMMENT 'orderNo / payUrl',
+  `error_message`   VARCHAR(255) NULL,
+  `trace_id`        VARCHAR(64)  NOT NULL DEFAULT '',
+  `created_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `executed_at`     DATETIME     NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_user_created` (`user_id`, `created_at`),
+  KEY `idx_conversation_status` (`conversation_id`, `status`),
+  KEY `idx_status_expires` (`status`, `expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 待确认动作';
