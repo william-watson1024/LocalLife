@@ -29,6 +29,7 @@ logs/
 Thumbs.db
 
 # 本地配置
+.env
 src/main/resources/application-local.yml
 
 # Agent 指令与文档都不进仓库

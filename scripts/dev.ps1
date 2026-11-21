@@ -210,7 +210,7 @@ function Invoke-Build {
 # ---------------- 基础设施 ----------------
 
 function Start-Infra {
-    Write-Step '启动基础设施（MySQL / Redis / RocketMQ）'
+    Write-Step '启动基础设施（MySQL / Redis / RocketMQ / Canal）'
     if (-not (Test-Docker)) { Fail 'Docker 不可用：先启动 Docker Desktop 再重试' }
 
     Push-Location $RepoRoot
@@ -219,11 +219,12 @@ function Start-Infra {
     Pop-Location
     if ($code -ne 0) { Fail 'docker compose up 失败' }
 
-    # 不用 --wait：rmqinit 是一次性容器，退出码 0 也会被当成失败。
+    # 不用 --wait：rmqinit 和 canal-init 是一次性容器，分别检查长驻服务的健康状态。
     $waitList = @(
         [pscustomobject]@{ Name = 'll-mysql'; Timeout = 180 }
         [pscustomobject]@{ Name = 'll-redis'; Timeout = 60 }
         [pscustomobject]@{ Name = 'll-rmq-broker'; Timeout = 240 }
+        [pscustomobject]@{ Name = 'll-canal'; Timeout = 180 }
     )
     foreach ($item in $waitList) {
         Write-Host ("  等 {0} healthy ... " -f $item.Name) -NoNewline
@@ -524,7 +525,7 @@ function Show-Help {
     Write-Host '  make up-fast      同上，但跳过 mvn 构建，复用已有 jar'
     Write-Host '  make start        只起三个服务（容器就绪时用，不构建；端口占用就跳过）'
     Write-Host '  make run          强杀占用 8080/8000/5173 的进程，再起三个服务'
-    Write-Host '  make infra        只起 MySQL / Redis / RocketMQ 并等健康'
+    Write-Host '  make infra        只起 MySQL / Redis / RocketMQ / Canal 并等健康'
     Write-Host '  make build        只构建后端 jar（自动找 JDK 21）'
     Write-Host '  make backend      只跑后端（前台，:8080）'
     Write-Host '  make agent        只跑 Agent（前台，:8000）'
