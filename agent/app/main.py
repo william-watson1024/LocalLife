@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from redis.asyncio import Redis
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .actions import ActionService
 from .auth import Authenticator
 from .backend import BackendClient
 from .budget import DailyTokenBudget
@@ -19,10 +20,11 @@ from .config import Settings
 from .conversations import ConversationService
 from .db import Database
 from .errors import AgentError, ClientDisconnected, error_body
-from .limiter import RateLimiter
+from .limiter import ActionConfirmLimiter, RateLimiter
 from .llm.deepseek import DeepSeekClient
 from .reference_store import ReferenceStore
 from .routes import router
+from .tools.order import PrepareOrder
 from .tools.readonly import build_readonly_tools
 from .tools.registry import ToolRegistry
 from .trace import TraceIdMiddleware, configure_logging, trace_id_var
@@ -46,13 +48,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     llm = DeepSeekClient(settings)
     limiter = RateLimiter(settings, redis)
+    confirm_limiter = ActionConfirmLimiter(settings, redis)
     budget = DailyTokenBudget(settings, redis)
     references = ReferenceStore(
         redis, settings.reference_ttl_seconds, settings.reference_max
     )
     conversations = ConversationService(settings, database)
     backend = BackendClient(settings)
-    tools = ToolRegistry(build_readonly_tools(backend))
+    actions = ActionService(settings, database, backend, confirm_limiter)
+    tools = ToolRegistry([*build_readonly_tools(backend), PrepareOrder(actions)])
     chat_service = ChatService(
         settings, llm, tools, conversations, limiter, budget, references
     )
@@ -62,6 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.conversations = conversations
     app.state.chat_service = chat_service
     app.state.backend = backend
+    app.state.actions = actions
 
     logger.info(
         "Agent service started model=%s enabled=%s api_key=%s prompt_version=%s",

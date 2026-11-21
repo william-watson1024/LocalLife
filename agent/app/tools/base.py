@@ -26,6 +26,9 @@ class ToolResult:
     summary: str
     ui: dict[str, Any] | None = None
     ok: bool = True
+    # 需要用户点击确认的动作；ChatService 只根据它生成 action_required SSE，
+    # 模型无法自由编造确认事件。
+    action: dict[str, Any] | None = None
 
 
 class ToolArgumentError(Exception):
@@ -33,7 +36,7 @@ class ToolArgumentError(Exception):
 
 
 class AgentTool(ABC):
-    """只读工具契约。
+    """工具契约。
 
     execute 不抛业务异常：参数错误、后端失败都返回 ``{"error": ...}`` 的 ToolResult，
     工具循环据此继续让模型纠正，而不是把整轮 SSE 打断。
@@ -84,8 +87,19 @@ def failure(code: str, message: str, summary: str = "查询失败") -> ToolResul
     )
 
 
-def success(payload: dict[str, Any], summary: str, ui: dict[str, Any] | None = None) -> ToolResult:
-    return ToolResult(model_text=json_text(payload), summary=summary, ui=ui)
+def success(
+    payload: dict[str, Any],
+    summary: str,
+    ui: dict[str, Any] | None = None,
+    *,
+    action: dict[str, Any] | None = None,
+) -> ToolResult:
+    return ToolResult(
+        model_text=json_text(payload),
+        summary=summary,
+        ui=ui,
+        action=action,
+    )
 
 
 def optional_str(

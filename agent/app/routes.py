@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -120,6 +121,43 @@ async def conversation_detail(
     return JSONResponse(content=_ok(request, data))
 
 
+# ---- 待确认动作：模型只能 prepare，确认/取消只能由用户点击触发 ----
+@router.post("/actions/{action_id}/confirm")
+async def confirm_action(
+    request: Request,
+    action_id: str,
+    auth: AuthContext = Depends(require_auth),
+) -> JSONResponse:
+    data = await request.app.state.actions.confirm(
+        auth.user_id, _action_id(action_id), auth.token
+    )
+    return JSONResponse(content=_ok(request, data))
+
+
+@router.post("/actions/{action_id}/cancel")
+async def cancel_action(
+    request: Request,
+    action_id: str,
+    auth: AuthContext = Depends(require_auth),
+) -> JSONResponse:
+    data = await request.app.state.actions.cancel(
+        auth.user_id, _action_id(action_id)
+    )
+    return JSONResponse(content=_ok(request, data))
+
+
+@router.get("/actions/{action_id}")
+async def action_detail(
+    request: Request,
+    action_id: str,
+    auth: AuthContext = Depends(require_auth),
+) -> JSONResponse:
+    data = await request.app.state.actions.get(
+        auth.user_id, _action_id(action_id)
+    )
+    return JSONResponse(content=_ok(request, data))
+
+
 async def _read_json(request: Request) -> dict[str, Any]:
     try:
         payload = await request.json()
@@ -136,6 +174,14 @@ def _optional_int(value: Any, name: str) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise AgentError.bad_request(f"{name} 必须是整数")
     return value
+
+
+def _action_id(value: str) -> str:
+    """动作 id 只接受 UUID；格式不对按参数错误处理，避免把任意字符串带进 SQL。"""
+    try:
+        return str(uuid.UUID(value))
+    except (ValueError, AttributeError, TypeError):
+        raise AgentError.bad_request("actionId 格式不正确") from None
 
 
 def _ok(request: Request, data: Any) -> dict[str, Any]:
