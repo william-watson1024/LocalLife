@@ -1,49 +1,14 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import MarkdownIt from 'markdown-it'
+import { renderMarkdown } from './markdown'
 
 const props = defineProps({
   content: { type: String, default: '' }
 })
 
 const router = useRouter()
-
-// html:false 是关键：模型输出里的原始 HTML 会被转义，不会进入 v-html。
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-  typographer: false
-})
-
-// 只放行 http(s)、mailto、站内绝对路径和锚点，挡掉 javascript:/data: 等。
-md.validateLink = (url) => /^(https?:\/\/|mailto:|\/|#)/i.test(String(url || '').trim())
-
-md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-  const href = tokens[idx].attrGet('href') || ''
-  if (!href.startsWith('/') && !href.startsWith('#')) {
-    tokens[idx].attrSet('target', '_blank')
-    tokens[idx].attrSet('rel', 'noopener noreferrer')
-  }
-  return self.renderToken(tokens, idx, options)
-}
-
-const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (ch) => ({
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;'
-}[ch]))
-
-// 对话里不加载外部图片，避免追踪像素；只保留 alt 文本。
-md.renderer.rules.image = (tokens, idx) => {
-  const alt = tokens[idx].content || ''
-  return `<span class="agent-md-image">[图片${alt ? '：' + escapeHtml(alt) : ''}]</span>`
-}
-
-const rendered = computed(() => md.render(props.content || ''))
+const rendered = computed(() => renderMarkdown(props.content))
 
 function onClick(e) {
   const link = e.target?.closest?.('a')
