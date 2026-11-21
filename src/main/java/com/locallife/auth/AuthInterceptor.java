@@ -2,12 +2,14 @@ package com.locallife.auth;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.security.AbuseGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Component
 @RequiredArgsConstructor
@@ -15,6 +17,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     private final JwtUtil jwtUtil;
     private final UserGuard userGuard;
+    private final AbuseGuard abuseGuard;
 
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse resp, Object handler) {
@@ -30,6 +33,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             login = jwtUtil.parse(header.substring(7).trim());
         } catch (Exception e) {
             throw new BizException(ResultCode.UNAUTHORIZED, "invalid token");
+        }
+
+        // 使用映射后的路由和已验签身份，在用户状态查库之前限制全部下单请求。
+        if ("POST".equals(req.getMethod())
+                && "/api/orders".equals(req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
+            abuseGuard.checkOrderCreate(login.userId());
         }
 
         // 放在 try 外面：账号被禁用抛的 401 不能被当成「token 坏了」吞掉

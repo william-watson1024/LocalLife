@@ -3,10 +3,10 @@ package com.locallife.order.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.common.security.AbuseGuard;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
+import com.locallife.order.support.OrderIdempotencyCache;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -14,68 +14,38 @@ import org.redisson.api.RedissonClient;
 import org.redisson.client.RedisException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
-import java.time.Duration;
+import java.util.UUID;
 
 /**
- * 下单入口：幂等 → 防刷（频控 + 用户级锁 + 待支付上限）→ 真正下单，落库在 OrderService。
+ * 下单入口：Redis 查结果 → 缓存未命中查库 → 请求认领 → 用户锁与待支付上限 → 事务下单。
  * <p>
  * 为什么要单独一个 bean：如果在 {@code OrderService} 里自己调自己，
  * 事务代理不生效（自调用不走代理），{@code @Transactional} 会静默失效。
  * <p>
- * 幂等分成两层：
- * <ol>
- *   <li><b>orders.request_id 唯一索引（持久）</b>：先查库，有单直接返回；并发插入由唯一键兜底。
- *       响应丢失、Redis 丢 key、markDone 失败时，都能靠它找回同一张单。</li>
- *   <li><b>Redis claim/replay（短期）</b>：负责 in-flight 去重，避免两个请求同时打到数据库。</li>
- * </ol>
- * Redis 不可用时不再“降级为不幂等”：数据库唯一键仍然是最终保证，Redis 只影响并发体验。
- * <p>
- * 防刷的闸门顺序不能换：
- * <ol>
- *   <li><b>持久幂等查单</b>放最前面：同一个 requestId 的重试直接拿回原单，不占频控额度；</li>
- *   <li><b>Redis claim/replay</b>只负责 in-flight 去重；</li>
- *   <li><b>频控</b>只数「真的要新建」的请求，10 次/分钟/用户；</li>
- *   <li><b>用户级锁</b>把「数待支付 → 插单」串行化，同一用户同时只放一个请求进来；</li>
- *   <li><b>待支付上限</b>兜住「不停下单占库存」，最多同时挂 3 笔。</li>
- * </ol>
- * 后两道是配对的：没有锁，两个并发请求可以同时数到 2 笔、各自插入，最后挂 4 笔。
- * 持锁时由 Redisson 看门狗续期，正常路径在 finally 里释放。
+ * HTTP 请求频控在 AuthInterceptor 验签后、UserGuard 查库前执行，包含幂等重试。
+ * Redis 读取、认领及用户锁获取失败时，暂时拒绝新下单。已提交订单的缓存回填失败仅记录日志，
+ * 处理中短租期到期后可从数据库找回原单。数据库联合唯一键继续限制重复落单。
+ * 用户锁覆盖待支付计数和事务提交，持锁时由 Redisson 看门狗续期，finally 释放。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class OrderCreateService {
 
-    private static final String PENDING = "PENDING";
     private static final String PENDING_LOCK_PREFIX = "lock:order:pending:";
 
     private final OrderService orderService;
     private final OrderMapper orderMapper;
-    private final StringRedisTemplate redis;
+    private final OrderIdempotencyCache idempotency;
     private final OrderTimeoutPublisher timeoutPublisher;
-    private final AbuseGuard abuseGuard;
     private final RedissonClient redisson;
-
-    @Value("${order.idempotent-ttl-minutes:30}")
-    private long idempotentTtlMinutes;
 
     @Value("${abuse.pending-orders.max:3}")
     private int maxPendingOrders;
-
-    /** 这次请求对幂等键的处置结果 */
-    private enum Claim {
-        /** 认领成功，下单成功后要回写订单号 */
-        HELD,
-        /** 已经有一张单了，直接回放 */
-        DONE,
-        /** 没传 requestId，或 Redis 不可用，本次不做幂等 */
-        SKIPPED
-    }
 
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
                         String requestId) {
@@ -89,54 +59,59 @@ public class OrderCreateService {
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
                         String requestId, OrderService.AmountSnapshot expected) {
         String key = (requestId == null || requestId.isBlank())
-                ? null : "order:idem:" + userId + ":" + requestId;
+                ? null : idempotency.key(userId, requestId);
 
-        // 0. 先查持久幂等键：上次建单成功但响应丢失时，这里直接拿回原单。
-        //    放在频控/待支付上限之前，重试不会被“最多 3 笔待支付”挡住。
+        // 1. 先读 Redis。处理中直接返回提示，已完成按订单号读取原单。
         if (key != null) {
+            Order cached = cachedOrder(userId, key);
+            if (cached != null) {
+                requireExpected(expected, cached);
+                return cached;
+            }
+
+            // 2. 缓存未命中才读持久幂等键，找到原单后尝试重建缓存。
             Order existing = findOrderByRequest(userId, requestId);
             if (existing != null) {
                 requireExpected(expected, existing);
+                markDone(existing);
                 log.info("[下单幂等] requestId 已存在，直接返回 orderNo={}", existing.getOrderNo());
                 return existing;
             }
         }
 
-        // 1. Redis claim 只负责 in-flight 去重；DB 唯一键负责最终正确性。
-        Claim claim = key == null ? Claim.SKIPPED : claim(key);
-        if (claim == Claim.DONE) {
-            Order replayed = replay(userId, key);
-            requireExpected(expected, replayed);
-            return replayed;
+        // 3. 查空后仍须原子认领。唯一 owner 用于失败时只清理本次认领。
+        String owner = OrderIdempotencyCache.PENDING + ":" + UUID.randomUUID();
+        if (key != null && !claim(key, owner)) {
+            Order cached = cachedOrder(userId, key);
+            if (cached == null) throw processing();
+            requireExpected(expected, cached);
+            return cached;
         }
 
         try {
-            // 2. 限制用户短时间内尝试新建订单的次数，命中原订单的重试已提前返回。
-            abuseGuard.checkOrderCreate(userId);
-
-            // 3. 按用户加锁后检查待支付订单数，防止并发请求同时通过上限检查后各建一单。
+            // 4. 按用户加锁后检查待支付订单数，保护计数到事务提交的整个临界区。
             // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
             RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
-            boolean acquired = tryPendingOrderLock(lock);
+            requirePendingOrderLock(lock);
             Order order;
             try {
                 requirePendingOrdersBelow(userId);
 
-                // 4. 在同一事务里扣库存、锁券并创建订单；并发撞唯一键时由 fallback 找回原单。
+                // 5. 在同一事务里扣库存、锁券并创建订单；唯一键冲突时回滚后找回原单。
                 order = createWithDuplicateFallback(
                         userId, productId, quantity, userCouponId, requestId, expected);
-                if (claim == Claim.HELD) markDone(key, order.getOrderNo());
+                if (key != null) markDone(order);
             } finally {
-                if (acquired) unlockPendingOrderLock(lock);
+                unlockPendingOrderLock(lock);
             }
 
-            // 5. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
+            // 6. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
             // 发布器处理发送异常，漏发的订单由定时扫描兜底。
             timeoutPublisher.scheduleClose(order);
             return order;
         } catch (RuntimeException e) {
             // 这次没下成，把认领还回去，让用户能用同一个 requestId 重试
-            if (claim == Claim.HELD) release(key);
+            if (key != null) release(key, owner);
             throw e;
         }
     }
@@ -200,12 +175,12 @@ public class OrderCreateService {
                            BigDecimal originalAmount, BigDecimal discountAmount,
                            BigDecimal payAmount) {}
 
-    private boolean tryPendingOrderLock(RLock lock) {
+    private void requirePendingOrderLock(RLock lock) {
         try {
-            if (lock.tryLock()) return true;
+            if (lock.tryLock()) return;
         } catch (RedisException e) {
-            log.warn("[下单锁] Redis 不可用，本次不串行化 key={}", lock.getName(), e);
-            return false;
+            log.warn("[下单锁] Redis 不可用，暂时拒绝下单 key={}", lock.getName(), e);
+            throw unavailable();
         }
         throw new BizException(ResultCode.BIZ_ERROR, "下单处理中，请稍后重试");
     }
@@ -227,7 +202,7 @@ public class OrderCreateService {
      * <p>
      * <b>调用方必须已经持有 {@code lock:order:pending:{userId}}</b>。先查后插之间没有行锁：
      * 两个并发请求可以同时读到 2 笔、各自插入，最后挂 4 笔。串行化靠外面那把用户级锁，
-     * 不能靠这里再查一次。Redis 不可用时，这条上限会退化成「尽力而为」。
+     * 不能靠这里再查一次。用户锁获取发生 Redis 异常时，本次新下单会被拒绝。
      */
     private void requirePendingOrdersBelow(Long userId) {
         if (maxPendingOrders <= 0) return;
@@ -240,39 +215,56 @@ public class OrderCreateService {
         }
     }
 
-    private Claim claim(String key) {
+    private boolean claim(String key, String owner) {
         try {
-            Boolean first = redis.opsForValue()
-                    .setIfAbsent(key, PENDING, Duration.ofMinutes(idempotentTtlMinutes));
-            return Boolean.TRUE.equals(first) ? Claim.HELD : Claim.DONE;
+            return idempotency.claim(key, owner);
         } catch (RuntimeException e) {
-            log.warn("幂等键不可用，本次下单降级为不幂等 key={}", key, e);
-            return Claim.SKIPPED;
+            log.warn("[下单幂等] 认领失败，暂时拒绝下单 key={}", key, e);
+            throw unavailable();
         }
     }
 
-    /** 重复提交：已经有单就原样返回，还在处理中就让调用方稍后再来。 */
-    private Order replay(Long userId, String key) {
-        String value = redis.opsForValue().get(key);
-        if (value != null && !PENDING.equals(value)) {
-            Order done = orderMapper.selectOne(new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, value));
-            if (done != null && done.getUserId().equals(userId)) return done;
-        }
-        throw new BizException(ResultCode.BIZ_ERROR, "订单正在处理中，请勿重复提交");
-    }
-
-    private void markDone(String key, String orderNo) {
+    /** 缓存未命中返回 null；PENDING 直接结束请求，避免重复请求进入查单路径。 */
+    private Order cachedOrder(Long userId, String key) {
+        String value;
         try {
-            redis.opsForValue().set(key, orderNo, Duration.ofMinutes(idempotentTtlMinutes));
+            value = idempotency.read(key);
         } catch (RuntimeException e) {
-            // 订单已经成了，这里写不进去只是让下一次重试认不出同一张单，不能反过来影响下单结果
-            log.warn("订单已创建但幂等键回写失败 key={} orderNo={}", key, orderNo, e);
+            log.warn("[下单幂等] 读取失败，暂时拒绝下单 key={}", key, e);
+            throw unavailable();
+        }
+        if (value == null) return null;
+        if (idempotency.isPending(value)) throw processing();
+
+        Order done = orderMapper.selectOne(new LambdaQueryWrapper<Order>()
+                .eq(Order::getOrderNo, value)
+                .eq(Order::getUserId, userId));
+        if (done != null) return done;
+        // 订单被删除或缓存内容失效时，只删除刚才读取的状态，再回到持久查单。
+        release(key, value);
+        return null;
+    }
+
+    private BizException processing() {
+        return new BizException(ResultCode.BIZ_ERROR, "订单正在处理中，请勿重复提交");
+    }
+
+    private BizException unavailable() {
+        return new BizException(ResultCode.SYSTEM_ERROR, "下单服务暂不可用，请稍后重试");
+    }
+
+    private void markDone(Order order) {
+        try {
+            idempotency.complete(order.getUserId(), order.getRequestId(), order.getOrderNo());
+        } catch (RuntimeException e) {
+            // 数据库已提交，等待短认领过期后由查单重建缓存，异步补偿也可写入同一映射。
+            log.warn("[下单幂等] 订单已创建但缓存回填失败 orderNo={}", order.getOrderNo(), e);
         }
     }
 
-    private void release(String key) {
+    private void release(String key, String expected) {
         try {
-            redis.delete(key);
+            idempotency.release(key, expected);
         } catch (RuntimeException e) {
             // 别让清理失败的异常盖掉真正的业务异常
             log.warn("幂等键释放失败 key={}", key, e);

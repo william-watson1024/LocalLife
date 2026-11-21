@@ -26,6 +26,12 @@ public class RedisScripts {
         return script("lua/incrby_with_ttl.lua", Long.class);
     }
 
+    /** 只清理仍匹配本次请求标识的幂等状态，避免误删已完成结果或后来请求的认领。 */
+    @Bean
+    public RedisScript<Long> releaseOrderIdempotent() {
+        return script("lua/order_idempotent_release.lua", Long.class);
+    }
+
     /** 通行证「校验 + 删除」原子化，堵住并发重复消费 */
     @Bean
     public RedisScript<Long> sliderConsume() {

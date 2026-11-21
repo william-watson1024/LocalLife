@@ -45,8 +45,10 @@ order:
   # 手工验收时用 --order.pay-timeout-seconds=10 起服务，十几秒就能看到关单。
   pay-timeout-seconds: 900
   max-quantity: 9
-  # 幂等键存活时间：同一次提交在窗口内只会出一张单
+  # 已完成订单号的缓存时间，持久幂等由数据库唯一键保证。
   idempotent-ttl-minutes: 30
+  # 处理中认领的短租期：提交后回填失败时，过期重试通过数据库找回原单。
+  idempotent-pending-seconds: 60
   # 超时关单消息
   timeout-topic: order-timeout
   timeout-tag: close
@@ -59,10 +61,10 @@ order:
     batch-size: 200
     max-rounds: 10
 
-# 写接口防刷：固定窗口计数，Redis 不可用时放行（限流是附加层，不是业务前置依赖）。
+# 写接口防刷：固定窗口计数，下单请求在查库前计数，计数失败暂时拒绝下单；领券沿用放行策略。
 # 阈值配成 0 或负数等于关闭该条限制。
 abuse:
-  # 下单：每人每分钟最多发起几次下单请求；同一 requestId 的重试不占额度
+  # 下单接口：每用户 60 秒最多 10 次，幂等回放和处理中重试也计数。
   order-create:
     max: 10
     window-seconds: 60
