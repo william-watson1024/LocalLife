@@ -171,6 +171,10 @@ async function loadConversations(silent = true) {
     conversations.value = Array.isArray(data) ? data : []
     historyError.value = ''
   } catch (e) {
+    if (e?.unauthorized || e?.code === 401) {
+      redirectToLogin()
+      return
+    }
     if (!silent) historyError.value = e?.message || '会话加载失败'
   } finally {
     if (!silent) historyLoading.value = false
@@ -210,6 +214,10 @@ async function openConversation(c) {
     pinned.value = true
     scrollToBottom(true)
   } catch (e) {
+    if (e?.unauthorized || e?.code === 401) {
+      redirectToLogin()
+      return
+    }
     if (requestSeq === historySeq) historyError.value = e?.message || '会话加载失败'
   } finally {
     if (requestSeq === historySeq) historyLoading.value = false

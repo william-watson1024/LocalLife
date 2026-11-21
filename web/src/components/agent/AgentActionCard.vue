@@ -114,6 +114,10 @@ async function refresh() {
     return data.status || ''
   } catch (e) {
     const code = codeOf(e)
+    if (code === 401) {
+      goLogin()
+      return ''
+    }
     if (code === 410 || code === 404) {
       update({ status: 'EXPIRED' })
       return 'EXPIRED'
