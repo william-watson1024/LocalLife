@@ -220,8 +220,24 @@ public class OrderService {
                 true);
     }
 
+    /** 兼容旧调用：没有幂等键，只保证单次事务内的库存/券/订单一致。 */
+    @Transactional
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId) {
+        return doCreate(userId, productId, quantity, userCouponId, null);
+    }
+
     /**
-     * 下单。
+     * 下单并写入幂等键。requestId 非空时由 orders.uk_user_request 保证同一用户只落一单；
+     * 并发的重复请求会撞唯一键，由 OrderCreateService 转成“返回已有订单”。
+     */
+    @Transactional
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
+                        String requestId) {
+        return doCreate(userId, productId, quantity, userCouponId, requestId);
+    }
+
+    /**
+     * 真正下单。
      * <p>
      * 锁顺序固定为「先商品、后券」：一笔订单只碰这两行，顺序一致就不可能成环；
      * 商品是热点行，放前面能最早失败、持锁最短。
@@ -229,8 +245,8 @@ public class OrderService {
      * 库存和券的「能不能用」全部写在 UPDATE 的 WHERE 里。前面的 select 只负责给出
      * 可读的失败原因，不负责保证正确性——select 与 update 之间的窗口由行锁兜住。
      */
-    @Transactional
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId) {
+    private Order doCreate(Long userId, Long productId, Integer quantity, Long userCouponId,
+                           String requestId) {
         int qty = normalizeQuantity(quantity);
 
         Product product = productMapper.selectById(productId);
@@ -273,6 +289,7 @@ public class OrderService {
         order.setDiscountAmount(discountAmount);
         order.setPayAmount(originalAmount.subtract(discountAmount).setScale(2, RoundingMode.HALF_UP));
         order.setUserCouponId(lockedCouponId);
+        order.setRequestId(StringUtils.hasText(requestId) ? requestId : null);
         order.setStatus(Order.WAIT_PAY);
         order.setPayDeadline(LocalDateTime.now().plusSeconds(payTimeoutSeconds));
         orderMapper.insert(order);

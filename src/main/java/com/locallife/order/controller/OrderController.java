@@ -54,6 +54,15 @@ public class OrderController {
                 req.quantity(), req.userCouponId()));
     }
 
+    /**
+     * 按幂等键找回订单。建单请求超时但可能已落库时，Agent 用它判断要不要把
+     * 待确认动作标成已执行；只返回 orderNo/金额等白名单字段，不返回券码。
+     */
+    @GetMapping("/by-request/{requestId}")
+    public R<OrderCreateService.OrderRef> byRequest(@PathVariable String requestId) {
+        return R.ok(orderCreateService.findByRequest(UserContext.userId(), requestId));
+    }
+
     @GetMapping("/{orderNo}")
     public R<Order> detail(@PathVariable String orderNo) {
         return R.ok(orderService.detail(UserContext.userId(), orderNo));

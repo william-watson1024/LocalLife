@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `discount_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `pay_amount`      DECIMAL(10,2) NOT NULL,
   `user_coupon_id`  BIGINT        NULL,
+  `request_id`      VARCHAR(64)   NULL COMMENT '下单幂等键，用户内唯一',
   `voucher_code`    VARCHAR(12)   NULL COMMENT '8 位核销券码，支付成功后生成',
   `status`          TINYINT       NOT NULL DEFAULT 10 COMMENT '10待支付 20已支付 30已取消 40已超时关闭 50异常 60已核销 70退款中 80已退款',
   `pay_deadline`    DATETIME      NOT NULL,
@@ -122,6 +123,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_order_no` (`order_no`),
+  UNIQUE KEY `uk_user_request` (`user_id`, `request_id`),
   UNIQUE KEY `uk_voucher_code` (`voucher_code`),
   KEY `idx_user_created` (`user_id`, `created_at`),
   KEY `idx_status_deadline` (`status`, `pay_deadline`)

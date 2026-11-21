@@ -1,6 +1,7 @@
 package com.locallife.order.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -32,6 +33,9 @@ public class Order {
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
     private Long userCouponId;
+    /** 下单幂等键：与 user_id 组成唯一索引；不返回给前端，仅供内部找回订单。 */
+    @JsonIgnore
+    private String requestId;
     private String voucherCode;
     private Integer status;
     private LocalDateTime payDeadline;

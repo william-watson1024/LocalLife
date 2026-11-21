@@ -13,26 +13,32 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.RedisException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 
 /**
- * 下单入口：幂等 → 防刷（频控 + 用户级锁 + 待支付上限）→ 真正下单，真正的落库在 {@link OrderService#create}。
+ * 下单入口：幂等 → 防刷（频控 + 用户级锁 + 待支付上限）→ 真正下单，落库在 OrderService。
  * <p>
  * 为什么要单独一个 bean：如果在 {@code OrderService} 里自己调自己，
  * 事务代理不生效（自调用不走代理），{@code @Transactional} 会静默失效。
  * <p>
- * 幂等键存在 Redis 而不是唯一索引上，是为了不改表：
- * 认领 → 下单 → 回写订单号；失败就删掉认领，否则同一个 requestId 会被锁到过期。
- * <p>
- * Redis 不可用时<b>降级为不幂等</b>，而不是让下单失败——订单的正确性由数据库和条件更新保证，
- * 幂等只负责「少出重复单」这一层体验，不该成为下单的前置依赖。
+ * 幂等分成两层：
+ * <ol>
+ *   <li><b>orders.request_id 唯一索引（持久）</b>：先查库，有单直接返回；并发插入由唯一键兜底。
+ *       响应丢失、Redis 丢 key、markDone 失败时，都能靠它找回同一张单。</li>
+ *   <li><b>Redis claim/replay（短期）</b>：负责 in-flight 去重，避免两个请求同时打到数据库。</li>
+ * </ol>
+ * Redis 不可用时不再“降级为不幂等”：数据库唯一键仍然是最终保证，Redis 只影响并发体验。
  * <p>
  * 防刷的闸门顺序不能换：
  * <ol>
- *   <li><b>幂等 claim/replay</b> 放最前面：同一个 requestId 的重试直接拿回原单，不占频控额度；</li>
+ *   <li><b>持久幂等查单</b>放最前面：同一个 requestId 的重试直接拿回原单，不占频控额度；</li>
+ *   <li><b>Redis claim/replay</b>只负责 in-flight 去重；</li>
  *   <li><b>频控</b>只数「真的要新建」的请求，10 次/分钟/用户；</li>
  *   <li><b>用户级锁</b>把「数待支付 → 插单」串行化，同一用户同时只放一个请求进来；</li>
  *   <li><b>待支付上限</b>兜住「不停下单占库存」，最多同时挂 3 笔。</li>
@@ -72,10 +78,20 @@ public class OrderCreateService {
     }
 
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId, String requestId) {
-        // 1. 按 userId 和 requestId 对提交去重，已建单的重复请求直接返回原订单。
         String key = (requestId == null || requestId.isBlank())
                 ? null : "order:idem:" + userId + ":" + requestId;
 
+        // 0. 先查持久幂等键：上次建单成功但响应丢失时，这里直接拿回原单。
+        //    放在频控/待支付上限之前，重试不会被“最多 3 笔待支付”挡住。
+        if (key != null) {
+            Order existing = findOrderByRequest(userId, requestId);
+            if (existing != null) {
+                log.info("[下单幂等] requestId 已存在，直接返回 orderNo={}", existing.getOrderNo());
+                return existing;
+            }
+        }
+
+        // 1. Redis claim 只负责 in-flight 去重；DB 唯一键负责最终正确性。
         Claim claim = key == null ? Claim.SKIPPED : claim(key);
         if (claim == Claim.DONE) {
             return replay(userId, key);
@@ -93,8 +109,9 @@ public class OrderCreateService {
             try {
                 requirePendingOrdersBelow(userId);
 
-                // 4. 在同一事务里扣库存、锁券并创建订单，提交后回写订单号再释放用户锁。
-                order = orderService.create(userId, productId, quantity, userCouponId);
+                // 4. 在同一事务里扣库存、锁券并创建订单；并发撞唯一键时由 fallback 找回原单。
+                order = createWithDuplicateFallback(
+                        userId, productId, quantity, userCouponId, requestId);
                 if (claim == Claim.HELD) markDone(key, order.getOrderNo());
             } finally {
                 if (acquired) unlockPendingOrderLock(lock);
@@ -110,6 +127,57 @@ public class OrderCreateService {
             throw e;
         }
     }
+
+    /**
+     * 真正落库；并发下同一 requestId 可能撞唯一键，撞了就返回已有订单。
+     * <p>
+     * {@link OrderService} 的事务在异常抛出时已经回滚，这里再查不会读到未提交的数据。
+     */
+    private Order createWithDuplicateFallback(Long userId, Long productId, Integer quantity,
+                                              Long userCouponId, String requestId) {
+        try {
+            return orderService.create(userId, productId, quantity, userCouponId, requestId);
+        } catch (DuplicateKeyException e) {
+            Order existing = findOrderByRequest(userId, requestId);
+            if (existing != null) {
+                log.info("[下单幂等] 唯一键命中，返回已有订单 orderNo={}", existing.getOrderNo());
+                return existing;
+            }
+            throw e;
+        }
+    }
+
+    /** 按 (user_id, request_id) 查单；requestId 为空时返回 null。走 uk_user_request。 */
+    private Order findOrderByRequest(Long userId, String requestId) {
+        if (!StringUtils.hasText(requestId)) {
+            return null;
+        }
+        return orderMapper.selectOne(new LambdaQueryWrapper<Order>()
+                .eq(Order::getUserId, userId)
+                .eq(Order::getRequestId, requestId));
+    }
+
+    /**
+     * 按幂等键查单。Agent 在“建单请求超时但可能已落库”时用它找回原单。
+     * 只返回白名单字段，不带券码等敏感列。
+     */
+    public OrderRef findByRequest(Long userId, String requestId) {
+        if (!StringUtils.hasText(requestId) || requestId.length() > 64) {
+            throw new BizException(ResultCode.PARAM_ERROR, "幂等键不合法");
+        }
+        Order order = findOrderByRequest(userId, requestId);
+        if (order == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
+        }
+        return new OrderRef(order.getOrderNo(), order.getStatus(), order.getProductId(),
+                order.getQuantity(), order.getOriginalAmount(), order.getDiscountAmount(),
+                order.getPayAmount());
+    }
+
+    /** 按 requestId 查单的返回体：只给找回订单所需字段。 */
+    public record OrderRef(String orderNo, Integer status, Long productId, Integer quantity,
+                           BigDecimal originalAmount, BigDecimal discountAmount,
+                           BigDecimal payAmount) {}
 
     private boolean tryPendingOrderLock(RLock lock) {
         try {
