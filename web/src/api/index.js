@@ -100,7 +100,14 @@ export const api = {
 
   myOrders: (params) => request('/orders/mine?' + qs(params)),
   order: (no) => request('/orders/' + no),
-  voucher: (no) => request('/orders/' + no + '/voucher', { silent: true }),
+  voucher: (no) => {
+    const token = auth.token
+    return request('/orders/' + encodeURIComponent(no) + '/voucher', {
+      silent: true,
+      token,
+      onUnauthorized: () => { if (auth.token === token) auth.logout() }
+    })
+  },
   createOrder: (d) => request('/orders', { method: 'POST', body: d }),
   cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' }),
   applyRefund: (no) => request('/orders/' + no + '/refund', { method: 'POST' }),

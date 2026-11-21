@@ -35,6 +35,7 @@ const historyError = ref('')
 const QUICK_QUESTIONS = [
   '国贸附近火锅 2 人 300 包间',
   '我最近有哪些订单',
+  '帮我出示上次买的到店券',
   '帮我看看有哪些可用优惠券'
 ]
 
@@ -144,7 +145,12 @@ function handleTool(assistant, data) {
     const card = makeCard(data.data, data.callId)
     if (card) {
       if (!assistant.cards) assistant.cards = []
-      if (!assistant.cards.some((c) => c.id === card.id)) assistant.cards.push(card)
+      // 多次搜索/翻页只保留最新候选列表，确保「第二张」只有一种可见序号。
+      if (card.type === 'orders') assistant.cards = assistant.cards.filter((c) => c.type !== 'orders')
+      const duplicate = assistant.cards.some((c) => c.id === card.id || (
+        card.type === 'voucher' && c.type === 'voucher' && c.data.item?.orderNo === card.data.item?.orderNo
+      ))
+      if (!duplicate) assistant.cards.push(card)
     }
     if (data.data.type === 'action' && data.data.action) {
       addAction(assistant, data.data.action)
@@ -207,7 +213,7 @@ async function openConversation(c) {
         error: '',
         streaming: false,
         tools: [],
-        cards: [],
+        cards: (Array.isArray(m.cards) ? m.cards : []).map((card, index) => makeCard(card, `history-${m.id}-${index}`)).filter(Boolean),
         actions: []
       }))
     historyOpen.value = false
@@ -436,7 +442,7 @@ onBeforeUnmount(() => {
           <p class="agent-eyebrow">AI Concierge</p>
           <h3>今晚想吃点什么？</h3>
           <p class="agent-empty-sub">
-            可以帮你找店、挑套餐、估算价格，也能查订单和优惠券。下单前一定会先让你确认。
+            可以帮你找店、挑套餐、估算价格、查订单，也能直接出示买过的到店券码。下单前一定会先让你确认。
           </p>
           <div class="agent-quick">
             <button v-for="q in QUICK_QUESTIONS" :key="q" type="button" class="agent-quick-btn" @click="ask(q)">
@@ -445,12 +451,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <AgentMessage
-          v-for="m in messages"
-          :key="m.id"
-          :message="m"
-          @action-update="onActionUpdate"
-        />
+        <template v-if="open && !historyOpen">
+          <AgentMessage
+            v-for="m in messages"
+            :key="m.id"
+            :message="m"
+            @action-update="onActionUpdate"
+          />
+        </template>
       </div>
 
       <footer class="agent-compose">

@@ -25,7 +25,8 @@ export const CARD_TYPES = [
   'quote',
   'orders',
   'order',
-  'voucherStatus'
+  'voucherStatus',
+  'voucher'
 ]
 
 const TOOL_LABELS = {
@@ -38,6 +39,7 @@ const TOOL_LABELS = {
   list_my_orders: '正在查订单…',
   get_order: '正在查订单详情…',
   get_voucher_status: '正在查券状态…',
+  show_voucher: '正在调出到店券…',
   prepare_order: '正在准备下单…'
 }
 

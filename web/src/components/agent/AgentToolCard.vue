@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { couponStatusText, formatTime, money, orderStatusText } from './agentFormat'
+import AgentVoucherCard from './AgentVoucherCard.vue'
 
 const props = defineProps({
   card: { type: Object, required: true }
@@ -29,6 +30,7 @@ const title = computed(() => {
     case 'orders':
     case 'order': return '订单'
     case 'voucherStatus': return '到店券状态'
+    case 'voucher': return '到店券'
     default: return '结果'
   }
 })
@@ -170,25 +172,28 @@ function goOrderPage() {
 
     <template v-else-if="type === 'orders' || type === 'order'">
       <button
-        v-for="o in items"
+        v-for="(o, index) in items"
         :key="'o' + o.orderNo"
         type="button"
         class="agent-item"
         @click="goOrder(o)"
       >
         <span class="agent-item-row">
-          <span class="agent-item-title">{{ o.productTitle }}</span>
+          <span class="agent-item-title">{{ type === 'orders' ? `${index + 1}. ` : '' }}{{ o.productTitle }}</span>
           <span class="status-pill" :class="'status-' + o.status">{{ orderStatusText(o.status) }}</span>
         </span>
         <span class="agent-item-meta">
-          {{ o.orderNo }} · 数量 {{ o.quantity }}
+          {{ o.merchantName || o.orderNo }} · 数量 {{ o.quantity }}
         </span>
         <span class="agent-item-row is-foot">
-          <span class="agent-item-dim">{{ formatTime(o.createdAt) }}</span>
+          <span class="agent-item-dim">{{ o.paidAt ? '购买' : '创建' }} {{ formatTime(o.paidAt || o.createdAt) }}</span>
           <b class="agent-price">¥{{ money(o.payAmount) }}</b>
         </span>
       </button>
+      <p v-if="payload.hasMore" class="agent-card-note">还有更多匹配订单，可以让助手继续查下一页。</p>
     </template>
+
+    <AgentVoucherCard v-else-if="type === 'voucher' && solo?.orderNo" :order-no="solo.orderNo" />
 
     <div v-else-if="type === 'voucherStatus' && voucher" class="agent-voucher">
       <div class="agent-item-row">
@@ -197,7 +202,7 @@ function goOrderPage() {
       </div>
       <p v-if="voucher.verifiedAt" class="agent-card-note">核销时间：{{ formatTime(voucher.verifiedAt) }}</p>
       <button type="button" class="agent-link-btn" @click="goOrderPage">去订单页查看 →</button>
-      <p class="agent-card-note is-dim">券码不在对话中展示。</p>
+      <p class="agent-card-note is-dim">可以告诉助手「出示这张券」，直接在对话中查看券码。</p>
     </div>
   </section>
 </template>
