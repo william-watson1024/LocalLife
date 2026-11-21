@@ -16,9 +16,18 @@ class BackendError(Exception):
     message 只允许放对用户可见、且不含凭据的短文案；原始响应体不记录、不向上抛。
     """
 
-    def __init__(self, message: str = "后端服务暂时不可用") -> None:
+    def __init__(
+        self,
+        message: str = "后端服务暂时不可用",
+        *,
+        code: int | None = None,
+        status: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.message = message
+        # Java 业务 code / HTTP 状态；调用方需要区分 404（确实没有）时使用
+        self.code = code
+        self.status = status
 
 
 class BackendClient:
@@ -43,8 +52,12 @@ class BackendClient:
         path: str,
         token: str,
         params: dict[str, Any] | None = None,
+        *,
+        quiet: bool = False,
     ) -> Any:
-        return await self._request("GET", path, token, params=params)
+        return await self._request(
+            "GET", path, token, params=params, quiet=quiet
+        )
 
     async def post(
         self,
@@ -61,6 +74,8 @@ class BackendClient:
         token: str,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        *,
+        quiet: bool = False,
     ) -> Any:
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         try:
@@ -83,7 +98,9 @@ class BackendClient:
             logger.warning(
                 "Backend non-200 method=%s status=%s", method, response.status_code
             )
-            raise BackendError("后端服务暂时不可用")
+            raise BackendError(
+                "后端服务暂时不可用", status=response.status_code
+            )
 
         try:
             payload = response.json()
@@ -99,8 +116,13 @@ class BackendClient:
             message = payload.get("message")
             # 业务文案是 Java 明确给用户看的；长度兜底，不把整个响应体带出去
             safe = message.strip()[:120] if isinstance(message, str) and message.strip() else "请求失败"
-            logger.warning("Backend business error method=%s code=%s", method, code)
-            raise BackendError(safe)
+            if not quiet:
+                logger.warning("Backend business error method=%s code=%s", method, code)
+            raise BackendError(
+                safe,
+                code=code if isinstance(code, int) else None,
+                status=response.status_code,
+            )
         return payload.get("data")
 
     async def close(self) -> None:

@@ -201,12 +201,23 @@ class ActionService:
         try:
             quote = await self._quote(token, product_id, quantity, coupon_id)
         except BackendError:
+            recovered = await self._recover_if_created(
+                row, payload, snapshot, token, "reprice_failed"
+            )
+            if recovered is not None:
+                return recovered
             await asyncio.to_thread(self._fail, action_id, "报价服务暂时不可用")
             logger.warning("Agent action reprice failed action_id=%s", action_id)
             raise AgentError.conflict("暂时无法确认，请稍后重试") from None
 
         changed = _snapshot_changed(payload, snapshot, quote)
         if changed is not None:
+            # 上次 create 可能已落库但响应丢失；先按 requestId 找回，避免重复下单
+            recovered = await self._recover_if_created(
+                row, payload, snapshot, token, "snapshot_changed"
+            )
+            if recovered is not None:
+                return recovered
             await asyncio.to_thread(self._fail, action_id, changed)
             logger.info(
                 "Agent action snapshot changed action_id=%s reason=%s", action_id, changed
@@ -224,6 +235,12 @@ class ActionService:
         try:
             order = await self._backend.post("/api/orders", token, body)
         except BackendError as exc:
+            # 超时/连接断开时订单可能已经落库，先按 requestId 找回再决定 FAILED
+            recovered = await self._recover_if_created(
+                row, payload, snapshot, token, "create_error"
+            )
+            if recovered is not None:
+                return recovered
             message = _safe_error(exc.message)
             await asyncio.to_thread(self._fail, action_id, message)
             logger.warning(
@@ -540,6 +557,75 @@ class ActionService:
             raise BackendError("后端返回异常")
         return quote_card(data)
 
+    async def _recover_if_created(
+        self,
+        row: dict[str, Any],
+        payload: dict[str, Any],
+        snapshot: dict[str, Any],
+        token: str,
+        reason: str,
+    ) -> dict[str, Any] | None:
+        """上次 create 已落库但响应丢失时，按 requestId 找回并标 EXECUTED。"""
+        created = await self._find_created(token, row["id"])
+        if created is None:
+            return None
+        if not _created_matches(payload, snapshot, created):
+            logger.warning(
+                "Agent action lookup mismatch action_id=%s reason=%s",
+                row["id"],
+                reason,
+            )
+            return None
+        return await self._recover_executed(row, created, reason)
+
+    async def _find_created(
+        self, token: str, action_id: str
+    ) -> dict[str, Any] | None:
+        try:
+            data = await self._backend.get(
+                f"/api/orders/by-request/{action_id}", token, quiet=True
+            )
+        except BackendError as exc:
+            # 404 表示确实没有建单；其他错误只记录，交给上层按失败处理
+            if exc.code != 404:
+                logger.warning(
+                    "Agent action lookup failed action_id=%s code=%s",
+                    action_id,
+                    exc.code,
+                )
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _recover_executed(
+        self,
+        row: dict[str, Any],
+        created: dict[str, Any],
+        reason: str,
+    ) -> dict[str, Any] | None:
+        order_no = created.get("orderNo")
+        if not isinstance(order_no, str) or not order_no:
+            logger.warning(
+                "Agent action lookup returned no order_no action_id=%s", row["id"]
+            )
+            return None
+        pay_url = f"/pay/{order_no}"
+        await asyncio.to_thread(
+            self._mark_executed, row["id"], {"orderNo": order_no, "payUrl": pay_url}
+        )
+        logger.info(
+            "Agent action recovered action_id=%s user_id=%s order_no=%s reason=%s",
+            row["id"],
+            row["user_id"],
+            order_no,
+            reason,
+        )
+        return {
+            "actionId": row["id"],
+            "status": STATUS_EXECUTED,
+            "orderNo": order_no,
+            "payUrl": pay_url,
+        }
+
 
 def action_event(view: dict[str, Any]) -> dict[str, Any]:
     """SSE action_required 的唯一来源：由后端按动作记录生成，模型不能编造。"""
@@ -575,6 +661,23 @@ def _snapshot_changed(
     if _money(snapshot.get("discountAmount")) != _money(quote.get("discountAmount")):
         return "优惠已变化"
     return None
+
+
+def _created_matches(
+    payload: dict[str, Any],
+    snapshot: dict[str, Any],
+    created: dict[str, Any],
+) -> bool:
+    """找回的订单必须和 prepare 快照同商品、同数量、同金额，避免误绑别的订单。"""
+    return (
+        created.get("productId") == _as_int(payload.get("productId"))
+        and created.get("quantity") == _as_int(payload.get("quantity"))
+        and _money(created.get("originalAmount"))
+        == _money(snapshot.get("originalAmount"))
+        and _money(created.get("discountAmount"))
+        == _money(snapshot.get("discountAmount"))
+        and _money(created.get("payAmount")) == _money(snapshot.get("payAmount"))
+    )
 
 
 def _payload_key(payload: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
