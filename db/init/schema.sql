@@ -241,6 +241,13 @@ CREATE TABLE IF NOT EXISTS `agent_message` (
   KEY `idx_conversation_id` (`conversation_id`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 消息';
 
+-- 聊天订单候选/券卡引用随 assistant 消息一同提交。只存订单号与候选摘要，不存券码。
+CREATE TABLE IF NOT EXISTS `agent_message_ui` (
+  `message_id` BIGINT NOT NULL,
+  `cards_json` MEDIUMTEXT NOT NULL,
+  PRIMARY KEY (`message_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 消息卡片引用';
+
 -- Agent 生成锁：数据库行锁，不依赖 Redis。
 -- 新会话在同一个事务里写 conversation + lock + user，提交后才对列表可见，因此不会出现
 -- 「会话已能查到、但第一轮还没上锁」的窗口。进程崩溃时 expires_at 到期后可被接管。
