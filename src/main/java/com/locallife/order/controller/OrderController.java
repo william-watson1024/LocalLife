@@ -12,9 +12,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -53,6 +55,22 @@ public class OrderController {
     @GetMapping("/mine")
     public R<PageResult<Order>> mine(@RequestParam(required = false) Integer status, PageQuery page) {
         return R.ok(orderService.myOrders(UserContext.userId(), status, page));
+    }
+
+    /** Agent 查历史购买记录：先筛选再分页，结果不包含券码。 */
+    @GetMapping("/mine/search")
+    public R<PageResult<OrderService.OrderSearchItem>> searchMine(
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String merchantName,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime paidFrom,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
+            LocalDateTime paidTo,
+            @RequestParam(defaultValue = "created") String sort,
+            PageQuery page) {
+        return R.ok(orderService.searchMyOrders(UserContext.userId(), status, keyword,
+                merchantName, paidFrom, paidTo, sort, page));
     }
 
     @PostMapping("/quote")

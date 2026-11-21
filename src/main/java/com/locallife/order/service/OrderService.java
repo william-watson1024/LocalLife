@@ -74,6 +74,41 @@ public class OrderService {
         return o;
     }
 
+    public record OrderSearchItem(
+            String orderNo, Integer status, String productTitle, String merchantName,
+            Integer quantity, BigDecimal payAmount, LocalDateTime createdAt,
+            LocalDateTime paidAt, LocalDateTime verifiedAt) {}
+
+    public PageResult<OrderSearchItem> searchMyOrders(
+            Long userId, Integer status, String keyword, String merchantName,
+            LocalDateTime paidFrom, LocalDateTime paidTo, String sort, PageQuery query) {
+        if (status != null && !List.of(10, 20, 30, 40, 50, 60, 70, 80).contains(status)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "订单状态不正确");
+        }
+        if (!"created".equals(sort) && !"paid".equals(sort)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "排序方式不正确");
+        }
+        if (paidFrom != null && paidTo != null && !paidFrom.isBefore(paidTo)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "支付时间范围不正确");
+        }
+        String searchKeyword = searchText(keyword);
+        String searchMerchant = searchText(merchantName);
+        Page<OrderSearchItem> page = query.toPage();
+        orderMapper.searchMine(page, userId, status, searchKeyword, searchMerchant,
+                paidFrom, paidTo, "paid".equals(sort));
+        return PageResult.of(page);
+    }
+
+    private String searchText(String value) {
+        if (!StringUtils.hasText(value)) return null;
+        String text = value.trim();
+        if (text.length() > 100) {
+            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
+        }
+        // LIKE 使用 ! 作为转义符，用户输入的 % / _ 按普通文字匹配。
+        return text.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+    }
+
     /**
      * 到店券。只认本人订单，状态不再是「已支付」时给出可读的业务错误。
      * <p>
