@@ -46,7 +46,7 @@ order:
   pay-timeout-seconds: 900
   max-quantity: 9
   # 已完成订单号的缓存时间，持久幂等由数据库唯一键保证。
-  idempotent-ttl-minutes: 30
+  idempotent-ttl-minutes: 5
   # 处理中认领的短租期：提交后回填失败时，过期重试通过数据库找回原单。
   idempotent-pending-seconds: 60
   # 超时关单消息

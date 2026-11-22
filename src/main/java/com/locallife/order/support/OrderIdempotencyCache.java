@@ -19,7 +19,7 @@ public class OrderIdempotencyCache {
     private final StringRedisTemplate redis;
     private final RedisScript<Long> releaseOrderIdempotent;
 
-    @Value("${order.idempotent-ttl-minutes:30}")
+    @Value("${order.idempotent-ttl-minutes:5}")
     private long completedTtlMinutes;
 
     @Value("${order.idempotent-pending-seconds:60}")
