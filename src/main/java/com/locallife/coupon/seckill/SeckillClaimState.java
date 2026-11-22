@@ -10,4 +10,5 @@ public record SeckillClaimState(
         String status,
         String reason,
         Long userCouponId,
-        Integer claimCount) {}
+        Integer claimCount,
+        String attemptId) {}

@@ -24,14 +24,14 @@ public class SeckillTerminalService {
     private final SeckillClaimWriter claimWriter;
 
     public CouponClaim markFailed(SeckillClaimMessage msg, String reason) {
-        return markFailed(msg.claimId(), msg.userId(), msg.templateId(),
+        return markFailed(msg.claimId(), msg.attemptId(), msg.userId(), msg.templateId(),
                 Math.max(1, msg.claimCount()), reason);
     }
 
-    public CouponClaim markFailed(String claimId, Long userId, Long templateId,
+    public CouponClaim markFailed(String claimId, String attemptId, Long userId, Long templateId,
                                   int claimCount, String reason) {
         try {
-            return claimWriter.markFailed(claimId, userId, templateId, claimCount, reason);
+            return claimWriter.markFailed(claimId, attemptId, userId, templateId, claimCount, reason);
         } catch (DuplicateKeyException e) {
             // 另一个线程（consumer/看门狗/另一次 API 失败）先写成了终态
             CouponClaim existing = claimWriter.findByClaimId(claimId);

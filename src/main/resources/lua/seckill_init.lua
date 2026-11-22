@@ -1,7 +1,8 @@
 -- 秒杀活动缓存初始化：只有 key 不存在时才写，避免把已经扣过的库存覆盖回去。
 -- KEYS[1] = seckill:coupon:{templateId}
 -- KEYS[2] = seckill:coupon:{templateId}:users
--- ARGV[1] stock
+-- KEYS[3] = seckill:coupon:{templateId}:pending
+-- ARGV[1] baseStock（DB total - issued）
 -- ARGV[2] startAt millis（0 = 无）
 -- ARGV[3] endAt millis（0 = 无）
 -- ARGV[4] total
@@ -15,8 +16,11 @@
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return 0
 end
+-- 在途预扣已经从 baseStock 里扣过一次；重建时减掉 pending，避免上下架把库存加回去。
+local pending = tonumber(redis.call('ZCARD', KEYS[3]) or '0')
+local stock = math.max(0, tonumber(ARGV[1]) - pending)
 redis.call('HSET', KEYS[1],
-  'stock', ARGV[1],
+  'stock', tostring(stock),
   'start', ARGV[2],
   'end', ARGV[3],
   'total', ARGV[4],

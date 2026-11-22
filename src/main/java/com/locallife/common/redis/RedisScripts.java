@@ -70,6 +70,12 @@ public class RedisScripts {
         return script("lua/seckill_compensate.lua", Long.class);
     }
 
+    /** pending 检查和 stock 写入原子化，避免对账覆盖新预扣 */
+    @Bean
+    public RedisScript<Long> seckillReconcile() {
+        return script("lua/seckill_reconcile.lua", Long.class);
+    }
+
     private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));

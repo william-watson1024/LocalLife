@@ -4,12 +4,14 @@
 -- KEYS[2] = seckill:coupon:{templateId}:users
 -- KEYS[3] = seckill:claim:{claimId}
 -- KEYS[4] = seckill:coupon:{templateId}:pending
+-- KEYS[5] = seckill:attempt:{attemptId}
 -- ARGV[1] userId
 -- ARGV[2] nowMillis
 -- ARGV[3] claimId
 -- ARGV[4] templateId
 -- ARGV[5] claimHashTtlMillis
 -- ARGV[6] activityExpireAtMillis
+-- ARGV[7] attemptId（每次真实预扣唯一；重复请求不会走到这里）
 -- 返回 {code, remaining, count}
 --  1 成功；0 售罄；2 超领；3 未开始；4 已结束；5 claimId 已存在；-1 未初始化
 local stock = redis.call('HGET', KEYS[1], 'stock')
@@ -50,9 +52,19 @@ redis.call('HSET', KEYS[3],
   'templateId', ARGV[4],
   'status', 'QUEUED',
   'claimCount', count + 1,
+  'attemptId', ARGV[7],
   'createdAt', ARGV[2])
 redis.call('PEXPIRE', KEYS[3], ARGV[5])
-redis.call('ZADD', KEYS[4], now, ARGV[3])
+-- 每次真实预扣单独记一条 attempt，缓存缺失后的重复预扣也能各自回补
+redis.call('HSET', KEYS[5],
+  'claimId', ARGV[3],
+  'userId', ARGV[1],
+  'templateId', ARGV[4],
+  'status', 'QUEUED',
+  'claimCount', count + 1,
+  'createdAt', ARGV[2])
+redis.call('PEXPIRE', KEYS[5], ARGV[5])
+redis.call('ZADD', KEYS[4], now, ARGV[7])
 redis.call('PEXPIREAT', KEYS[2], ARGV[6])
 -- pending 必须覆盖看门狗超时和重试窗口，不能跟活动 endAt 一起过期；
 -- 用和 claim hash 相同的 claim-ttl-hours（默认 7 天），终态时 ZREM 清理。

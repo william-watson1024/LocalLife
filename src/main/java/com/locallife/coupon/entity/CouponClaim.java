@@ -23,6 +23,8 @@ public class CouponClaim {
     private Long id;
     /** 客户端 requestId，全局唯一，是消息幂等键 */
     private String claimId;
+    /** 本次发券对应的 Redis 预扣 id；缓存缺失后的重复预扣各不相同 */
+    private String attemptId;
     private Long userId;
     private Long templateId;
     private Long userCouponId;

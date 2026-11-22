@@ -10,6 +10,7 @@ import java.math.BigDecimal;
  */
 public record SeckillClaimMessage(
         String claimId,
+        String attemptId,
         Long userId,
         Long templateId,
         long claimAt,

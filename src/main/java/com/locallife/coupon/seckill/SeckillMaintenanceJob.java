@@ -85,40 +85,66 @@ public class SeckillMaintenanceJob {
         if (ids == null || ids.isEmpty()) return 0;
 
         int handled = 0;
-        for (String claimId : ids) {
-            CouponClaim claim = claimWriter.findByClaimId(claimId);
+        for (String pendingId : ids) {
+            SeckillAttempt attempt = seckillService.claimAttempt(pendingId);
+            if (attempt != null) {
+                CouponClaim db = claimWriter.findByClaimId(attempt.claimId());
+                if (db != null) {
+                    // DB 已有终态：只有 DB 记录的那次 attempt 是有效预扣；
+                    // pending 里的另一次 attempt 是缓存缺失后的重复预扣，单独回补。
+                    if (!pendingId.equals(db.getAttemptId())) {
+                        seckillService.compensateAttempt(pendingId, attempt.claimId(),
+                                attempt.userId(), attempt.templateId(), "DUPLICATE", "increment");
+                    }
+                    seckillService.finishClaim(db, attempt.claimId(), pendingId);
+                    handled++;
+                    continue;
+                }
+
+                // 没有 DB 行：按 attempt 记录写 FAILED/TIMEOUT，再回补这次预扣。
+                // 即使 claim hash 已经被删（P1.3），attempt 里仍有活动/用户/次数。
+                int claimCount = attempt.claimCount() == null ? 1 : attempt.claimCount();
+                CouponClaim failed = terminalService.markFailed(attempt.claimId(), pendingId,
+                        attempt.userId(), attempt.templateId(), claimCount, "TIMEOUT");
+                if (failed.getAttemptId() != null && !pendingId.equals(failed.getAttemptId())) {
+                    seckillService.compensateAttempt(pendingId, attempt.claimId(),
+                            attempt.userId(), attempt.templateId(), "DUPLICATE", "increment");
+                }
+                seckillService.finishClaim(failed, attempt.claimId(), pendingId);
+                handled++;
+                log.warn("[秒杀看门狗] attempt 超时，按 DB 终态收尾 claimId={} attemptId={} status={}",
+                        attempt.claimId(), pendingId, failed.getStatus());
+                continue;
+            }
+
+            // 兼容旧数据：pending member 是 claimId，没有 attempt 记录
+            CouponClaim claim = claimWriter.findByClaimId(pendingId);
             if (claim != null) {
-                // consumer 已经落库，只是 Redis 没写完；按 DB 终态补齐。
-                // 同时传入 observed claimId：DB 行若只是大小写不同，清掉别名 pending/key。
-                seckillService.finishClaim(claim, claimId);
+                // observedAttemptId 也传 pendingId，确保旧格式的 member 被清掉
+                seckillService.finishClaim(claim, pendingId, pendingId);
                 handled++;
                 continue;
             }
 
-            SeckillClaimState state = seckillService.claimState(claimId);
+            SeckillClaimState state = seckillService.claimState(pendingId);
             if (state == null || !CouponSeckillService.QUEUED.equals(state.status())) {
-                // 没有 DB 行、Redis 也不是在途：只可能是过期/脏数据，连 claim key 一起清掉，
-                // 否则大小写别名会一直留在 pending 里
-                seckillService.removePending(templateId, claimId);
-                seckillService.discardClaim(claimId);
+                seckillService.removePending(templateId, pendingId);
+                seckillService.discardClaim(pendingId);
                 continue;
             }
             if (state.templateId() == null || state.userId() == null) {
-                seckillService.removePending(templateId, claimId);
-                seckillService.discardClaim(claimId);
+                seckillService.removePending(templateId, pendingId);
+                seckillService.discardClaim(pendingId);
                 continue;
             }
 
-            // 关键：看门狗先抢 DB 终态，抢到 FAILED 才允许回补 Redis。
-            // 如果 consumer 已经先写 SUCCESS，markFailed 返回 SUCCESS，finishClaim 会按成功收尾，
-            // 不会把库存加回去；如果 consumer 还阻塞在行锁上，后面它的 SUCCESS 插入会撞唯一键回滚。
             int claimCount = state.claimCount() == null ? 1 : state.claimCount();
             CouponClaim failed = terminalService.markFailed(
-                    claimId, state.userId(), state.templateId(), claimCount, "TIMEOUT");
-            seckillService.finishClaim(failed, claimId);
+                    pendingId, null, state.userId(), state.templateId(), claimCount, "TIMEOUT");
+            seckillService.finishClaim(failed, pendingId, pendingId);
             handled++;
             log.warn("[秒杀看门狗] claim 超时，按 DB 终态收尾 claimId={} templateId={} status={}",
-                    claimId, state.templateId(), failed.getStatus());
+                    pendingId, state.templateId(), failed.getStatus());
         }
         return handled;
     }
@@ -140,15 +166,18 @@ public class SeckillMaintenanceJob {
 
             Long current = seckillService.currentStock(tpl.getId());
             if (current == null) {
-                // Redis 重启/过期：按 DB 重新预热，不覆盖用户次数
+                // Redis 重启/过期：按 DB 重新预热；init 会减掉 pending，不覆盖在途预扣
                 seckillService.prepare(tpl, false);
                 fixed++;
                 continue;
             }
-            if (current != expected) {
+            int changed = seckillService.reconcileStockAtomic(tpl.getId(), expected);
+            if (changed < 0) {
+                seckillService.prepare(tpl, false);
+                fixed++;
+            } else if (changed > 0) {
                 log.warn("[秒杀对账] stock 不一致 templateId={} redis={} db={}",
                         tpl.getId(), current, expected);
-                seckillService.setStock(tpl.getId(), expected);
                 fixed++;
             }
         }

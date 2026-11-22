@@ -101,7 +101,7 @@ public class SeckillClaimWriter {
      * DuplicateKeyException 后回查已存在的行。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
-    public CouponClaim markFailed(String claimId, Long userId, Long templateId,
+    public CouponClaim markFailed(String claimId, String attemptId, Long userId, Long templateId,
                                   int claimCount, String reason) {
         CouponClaim existing = claimMapper.selectByClaimId(claimId);
         if (existing != null) {
@@ -109,6 +109,7 @@ public class SeckillClaimWriter {
         }
         CouponClaim claim = new CouponClaim();
         claim.setClaimId(claimId);
+        claim.setAttemptId(attemptId);
         claim.setUserId(userId);
         claim.setTemplateId(templateId);
         claim.setStatus(CouponClaim.FAILED);
@@ -134,6 +135,7 @@ public class SeckillClaimWriter {
     private CouponClaim base(SeckillClaimMessage msg) {
         CouponClaim claim = new CouponClaim();
         claim.setClaimId(msg.claimId());
+        claim.setAttemptId(msg.attemptId());
         claim.setUserId(msg.userId());
         claim.setTemplateId(msg.templateId());
         return claim;

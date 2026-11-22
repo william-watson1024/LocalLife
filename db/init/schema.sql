@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS `user_coupon` (
 CREATE TABLE IF NOT EXISTS `coupon_claim` (
   `id`             BIGINT      NOT NULL AUTO_INCREMENT,
   `claim_id`       VARCHAR(64) NOT NULL COMMENT '领取请求幂等键，canonical 小写',
+  `attempt_id`     VARCHAR(64) NULL COMMENT '本次 Redis 预扣 id，用于重复预扣补偿',
   `user_id`        BIGINT      NOT NULL,
   `template_id`    BIGINT      NOT NULL,
   `user_coupon_id` BIGINT      NULL COMMENT '成功时对应的用户券',

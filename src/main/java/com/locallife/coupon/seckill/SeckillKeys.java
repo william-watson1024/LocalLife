@@ -16,6 +16,7 @@ public final class SeckillKeys {
 
     private static final String COUPON_PREFIX = "seckill:coupon:";
     private static final String CLAIM_PREFIX = "seckill:claim:";
+    private static final String ATTEMPT_PREFIX = "seckill:attempt:";
     private static final String USERS_SUFFIX = ":users";
     private static final String PENDING_SUFFIX = ":pending";
 
@@ -38,13 +39,18 @@ public final class SeckillKeys {
         return CLAIM_PREFIX + claimId.value();
     }
 
-    /**
-     * 读取/清理历史或别名用的原始 key。
-     * <p>
-     * 新 key 必须走 {@link #claim(CanonicalId)}；这里只用于「DB 找到的是另一个大小写」
-     * 的防御性清理，不能拿来生成新 claim。
-     */
+    /** 每次真实预扣一条记录；pending 的 member 就是 attemptId。 */
+    public static String attempt(CanonicalId attemptId) {
+        return ATTEMPT_PREFIX + attemptId.value();
+    }
+
+    /** 读取/清理历史或别名用的原始 key；新 key 必须走 {@link #claim(CanonicalId)}。 */
     public static String claimRaw(String claimId) {
         return CLAIM_PREFIX + claimId;
+    }
+
+    /** 只用于 pending 里历史/异常 attemptId 的清理。 */
+    public static String attemptRaw(String attemptId) {
+        return ATTEMPT_PREFIX + attemptId;
     }
 }
