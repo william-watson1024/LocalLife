@@ -139,9 +139,11 @@ sms:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    # 券码是消费凭据，StdOutImpl 会把 SQL 参数和结果行原样打进日志。
-    # 自定义实现保留 SQL 日志，但把 voucher_code 的 8 位值替换成掩码。
-    log-impl: com.locallife.common.mybatis.VoucherMaskingStdOutImpl
+    # 默认不打 SQL。StdOutImpl 会把参数和结果行原样写进日志：券码由自定义实现打了码，
+    # 但手机号、订单号等业务字段没有；并发时每行同步写日志还会堵 appender。
+    # 本地排查 SQL 时在 application-local.yml（不提交）里覆盖回：
+    #   mybatis-plus.configuration.log-impl: com.locallife.common.mybatis.VoucherMaskingStdOutImpl
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
   global-config:
     banner: false
     db-config:
@@ -152,5 +154,7 @@ jwt:
   expire-minutes: 720
 
 logging:
+  # 默认 info：debug 会把框架与 MyBatis 内部细节全打出来，量级远超业务日志。
+  # 排障时在 application-local.yml 里临时调回 debug。
   level:
-    com.locallife: debug
+    com.locallife: info
