@@ -2,9 +2,9 @@
 -- 可重复执行：列 / 索引 / 表已存在时跳过。
 -- 全新数据卷不需要执行，db/init/schema.sql 已包含。
 --
--- 用法（在项目根目录）：
---   Get-Content db\migrate\003-coupon-seckill.sql -Raw |
---     docker exec -i ll-mysql mysql --default-character-set=utf8mb4 -uroot -proot123 locallife
+-- 用法（在项目根目录；PowerShell 直接管道传中文可能乱码，先 docker cp 再重定向）：
+--   docker cp db\migrate\003-coupon-seckill.sql ll-mysql:/tmp/003.sql
+--   docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/003.sql"
 --
 -- 脚本用 DATABASE() 判断目标库，命令里的库名要与实际库一致。
 
