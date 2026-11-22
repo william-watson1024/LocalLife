@@ -262,34 +262,9 @@ public class OrderService {
                 true);
     }
 
-    /** 兼容旧调用：没有幂等键，只保证单次事务内的库存/券/订单一致。 */
-    @Transactional
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId) {
-        return doCreate(userId, productId, quantity, userCouponId, null, null);
-    }
-
     /**
-     * 下单并写入幂等键。requestId 非空时由 orders.uk_user_request 保证同一用户只落一单；
-     * 并发的重复请求会撞唯一键，由 OrderCreateService 转成“返回已有订单”。
-     */
-    @Transactional
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId) {
-        return doCreate(userId, productId, quantity, userCouponId, requestId, null);
-    }
-
-    /**
-     * 下单并校验用户确认的金额。expected 非空时，金额不一致会在扣库存的同一事务里
-     * 抛业务异常并回滚，避免按用户未确认的价格落单。
-     */
-    @Transactional
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId, AmountSnapshot expected) {
-        return doCreate(userId, productId, quantity, userCouponId, requestId, expected);
-    }
-
-    /**
-     * 真正下单。
+     * 在同一事务内扣库存、锁券、校验确认金额并落单。金额变化时抛异常回滚。
+     * 同一用户的同一个 requestId 由 orders.uk_user_request 限制只能落一单。
      * <p>
      * 锁顺序固定为「先商品、后券」：一笔订单只碰这两行，顺序一致就不可能成环；
      * 商品是热点行，放前面能最早失败、持锁最短。
@@ -297,8 +272,9 @@ public class OrderService {
      * 库存和券的「能不能用」全部写在 UPDATE 的 WHERE 里。前面的 select 只负责给出
      * 可读的失败原因，不负责保证正确性——select 与 update 之间的窗口由行锁兜住。
      */
-    private Order doCreate(Long userId, Long productId, Integer quantity, Long userCouponId,
-                           String requestId, AmountSnapshot expected) {
+    @Transactional
+    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
+                        String requestId, AmountSnapshot expected) {
         int qty = normalizeQuantity(quantity);
 
         Product product = productMapper.selectById(productId);
@@ -354,8 +330,7 @@ public class OrderService {
     }
 
     /**
-     * 校验用户确认的金额与当前计算金额一致。expected 为空表示调用方不做金额校验
-     * （旧前端 / 测试 / 内部调用）；只校验非空字段。
+     * 校验用户确认的金额与当前计算金额一致。expected 为空时跳过校验；只校验非空字段。
      */
     public static void requireExpectedAmounts(AmountSnapshot expected, BigDecimal originalAmount,
                                               BigDecimal discountAmount, BigDecimal payAmount) {

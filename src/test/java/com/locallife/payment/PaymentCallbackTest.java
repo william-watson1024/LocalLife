@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
+import com.locallife.order.service.OrderService.AmountSnapshot;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.MockPaymentGateway;
@@ -26,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -47,6 +50,7 @@ class PaymentCallbackTest {
     @Autowired PaymentCallbackService callbackService;
     @Autowired PaymentService paymentService;
     @Autowired MockPaymentGateway gateway;
+    @Autowired OrderCreateService orderCreateService;
     @Autowired OrderService orderService;
     @Autowired OrderMapper orderMapper;
     @Autowired ProductMapper productMapper;
@@ -92,7 +96,8 @@ class PaymentCallbackTest {
         p.setStatus(1);
         productMapper.insert(p);
         products.add(p.getId());
-        return orderService.create(userId, p.getId(), 1, null);
+        AmountSnapshot expected = new AmountSnapshot(p.getSalePrice(), BigDecimal.ZERO, p.getSalePrice());
+        return orderCreateService.create(userId, p.getId(), 1, null, UUID.randomUUID().toString(), expected);
     }
 
     private boolean deliver(Order order, String tradeNo) {

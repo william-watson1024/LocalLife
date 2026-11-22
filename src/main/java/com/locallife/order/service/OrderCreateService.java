@@ -46,11 +46,6 @@ public class OrderCreateService {
     @Value("${abuse.pending-orders.max:3}")
     private int maxPendingOrders;
 
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId) {
-        return create(userId, productId, quantity, userCouponId, requestId, null);
-    }
-
     /**
      * @param expected 用户确认时看到的金额；非空时 Service 会在落库事务里校验，
      *                 防止报价与建单之间改价。

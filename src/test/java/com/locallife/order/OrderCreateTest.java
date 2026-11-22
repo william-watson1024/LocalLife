@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,7 +64,10 @@ class OrderCreateTest {
     }
 
     private long newUser() {
-        long id = 70_000_000L + ThreadLocalRandom.current().nextInt(1_000_000);
+        long id;
+        do {
+            id = 70_000_000L + ThreadLocalRandom.current().nextInt(1_000_000);
+        } while (users.contains(id));
         users.add(id);
         return id;
     }
@@ -101,6 +105,16 @@ class OrderCreateTest {
         return newCoupon(userId, merchantId, "0.00", "20.00", LocalDateTime.now().plusDays(7));
     }
 
+    private Order createOrder(long userId, Long productId, int quantity, Long couponId) {
+        return orderCreateService.create(userId, productId, quantity, couponId,
+                UUID.randomUUID().toString(), quotedAmounts(userId, productId, quantity, couponId));
+    }
+
+    private OrderService.AmountSnapshot quotedAmounts(long userId, Long productId, int quantity, Long couponId) {
+        OrderService.Quote quote = orderService.quote(userId, productId, quantity, couponId);
+        return new OrderService.AmountSnapshot(quote.originalAmount(), quote.discountAmount(), quote.payAmount());
+    }
+
     private int stockOf(Long productId) {
         return productMapper.selectById(productId).getStock();
     }
@@ -118,7 +132,7 @@ class OrderCreateTest {
         Product p = newProduct(1L, "100.00", 10);
         UserCoupon c = newCoupon(userId, 1L, "50.00", "20.00", LocalDateTime.now().plusDays(7));
 
-        Order o = orderService.create(userId, p.getId(), 1, c.getId());
+        Order o = createOrder(userId, p.getId(), 1, c.getId());
 
         assertNotNull(o.getOrderNo());
         assertEquals(new BigDecimal("100.00"), o.getOriginalAmount());
@@ -141,7 +155,7 @@ class OrderCreateTest {
         long userId = newUser();
         Product p = newProduct(1L, "30.00", 10);
 
-        Order o = orderService.create(userId, p.getId(), 3, null);
+        Order o = createOrder(userId, p.getId(), 3, null);
 
         assertEquals(new BigDecimal("90.00"), o.getOriginalAmount());
         assertEquals(new BigDecimal("90.00"), o.getPayAmount());
@@ -154,7 +168,8 @@ class OrderCreateTest {
         long userId = newUser();
         Product p = newProduct(1L, "100.00", 1);
 
-        assertThrows(BizException.class, () -> orderService.create(userId, p.getId(), 2, null));
+        BizException e = assertThrows(BizException.class, () -> createOrder(userId, p.getId(), 2, null));
+        assertEquals("库存不足", e.getMessage());
 
         assertEquals(1, stockOf(p.getId()), "库存不能被扣");
         assertEquals(0, orderCountOf(userId), "不能留下订单");
@@ -168,7 +183,7 @@ class OrderCreateTest {
         UserCoupon c = newCoupon(userId, 1L, "200.00", "20.00", LocalDateTime.now().plusDays(7));
 
         BizException e = assertThrows(BizException.class,
-                () -> orderService.create(userId, p.getId(), 1, c.getId()));
+                () -> createOrder(userId, p.getId(), 1, c.getId()));
 
         assertTrue(e.getMessage().contains("未满"), "错误信息要能说明原因，实际：" + e.getMessage());
         assertEquals(10, stockOf(p.getId()), "事务必须把库存回滚");
@@ -183,7 +198,8 @@ class OrderCreateTest {
         Product p = newProduct(1L, "100.00", 10);
         UserCoupon c = newCoupon(userId, 1L, "0.00", "20.00", LocalDateTime.now().minusDays(1));
 
-        assertThrows(BizException.class, () -> orderService.create(userId, p.getId(), 1, c.getId()));
+        BizException e = assertThrows(BizException.class, () -> createOrder(userId, p.getId(), 1, c.getId()));
+        assertEquals("优惠券已过期", e.getMessage());
 
         assertEquals(10, stockOf(p.getId()));
         assertEquals(0, orderCountOf(userId));
@@ -196,7 +212,7 @@ class OrderCreateTest {
         Product p = newProduct(1L, "30.00", 10);
         UserCoupon c = newCoupon(userId, 1L);
 
-        Order o = orderService.create(userId, p.getId(), 3, c.getId());
+        Order o = createOrder(userId, p.getId(), 3, c.getId());
         assertEquals(7, stockOf(p.getId()));
 
         orderService.cancel(userId, o.getOrderNo());
@@ -219,7 +235,7 @@ class OrderCreateTest {
         UserCoupon c = newCoupon(owner, 1L);
 
         BizException e = assertThrows(BizException.class,
-                () -> orderService.create(buyer, p.getId(), 1, c.getId()));
+                () -> createOrder(buyer, p.getId(), 1, c.getId()));
 
         assertEquals("优惠券不可用", e.getMessage());
         assertEquals(10, stockOf(p.getId()));
@@ -231,10 +247,11 @@ class OrderCreateTest {
     void idempotentByRequestId() {
         long userId = newUser();
         Product p = newProduct(1L, "100.00", 10);
-        String requestId = "req-" + System.nanoTime();
+        String requestId = UUID.randomUUID().toString();
+        OrderService.AmountSnapshot expected = quotedAmounts(userId, p.getId(), 1, null);
 
-        Order first = orderCreateService.create(userId, p.getId(), 1, null, requestId);
-        Order second = orderCreateService.create(userId, p.getId(), 1, null, requestId);
+        Order first = orderCreateService.create(userId, p.getId(), 1, null, requestId, expected);
+        Order second = orderCreateService.create(userId, p.getId(), 1, null, requestId, expected);
 
         assertEquals(first.getOrderNo(), second.getOrderNo(), "重复提交要返回同一张单");
         assertEquals(1, orderCountOf(userId));
@@ -242,9 +259,8 @@ class OrderCreateTest {
     }
 
     @Test
-    @DisplayName("并发抢库存：12 个线程抢 5 件，只有 5 单成功")
+    @DisplayName("并发抢库存：12 个用户抢 5 件，只有 5 单成功")
     void concurrentOrdersNeverOversell() throws Exception {
-        long userId = newUser();
         Product p = newProduct(1L, "100.00", 5);
         int threads = 12;
 
@@ -255,12 +271,14 @@ class OrderCreateTest {
         List<Future<?>> futures = new ArrayList<>();
 
         for (int i = 0; i < threads; i++) {
+            long userId = newUser();
             futures.add(pool.submit(() -> {
                 go.await();
                 try {
-                    orderService.create(userId, p.getId(), 1, null);
+                    createOrder(userId, p.getId(), 1, null);
                     ok.incrementAndGet();
                 } catch (BizException e) {
+                    assertEquals("库存不足", e.getMessage());
                     rejected.incrementAndGet();
                 }
                 return null;
@@ -275,6 +293,7 @@ class OrderCreateTest {
 
         assertEquals(5, ok.get(), "库存只有 5 件，成功数不能超过它");
         assertEquals(0, stockOf(p.getId()), "库存不能为负");
-        assertEquals(5, orderCountOf(userId));
+        assertEquals(5, orderMapper.selectCount(new LambdaQueryWrapper<Order>()
+                .eq(Order::getProductId, p.getId())));
     }
 }

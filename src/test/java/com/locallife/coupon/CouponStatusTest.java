@@ -7,6 +7,7 @@ import com.locallife.coupon.job.CouponExpireJob;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.gateway.MockPaymentGateway;
@@ -24,6 +25,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CouponStatusTest {
 
     @Autowired OrderService orderService;
+    @Autowired OrderCreateService orderCreateService;
     @Autowired OrderMapper orderMapper;
     @Autowired ProductMapper productMapper;
     @Autowired UserCouponMapper userCouponMapper;
@@ -107,8 +110,12 @@ class CouponStatusTest {
     }
 
     private Order createOrder(long userId, Product product, UserCoupon coupon) {
-        Order o = orderService.create(userId, product.getId(), 1,
-                coupon == null ? null : coupon.getId());
+        Long couponId = coupon == null ? null : coupon.getId();
+        OrderService.Quote quote = orderService.quote(userId, product.getId(), 1, couponId);
+        OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
+                quote.originalAmount(), quote.discountAmount(), quote.payAmount());
+        Order o = orderCreateService.create(userId, product.getId(), 1, couponId,
+                UUID.randomUUID().toString(), expected);
         orderNos.add(o.getOrderNo());
         return o;
     }

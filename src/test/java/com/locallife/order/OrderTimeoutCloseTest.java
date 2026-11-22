@@ -8,6 +8,7 @@ import com.locallife.order.entity.Order;
 import com.locallife.order.job.OrderTimeoutJob;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutListener;
+import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
@@ -21,6 +22,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -35,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class OrderTimeoutCloseTest {
 
     @Autowired OrderService orderService;
+    @Autowired OrderCreateService orderCreateService;
     @Autowired OrderTimeoutJob job;
     @Autowired OrderTimeoutListener listener;
     @Autowired OrderMapper orderMapper;
@@ -109,6 +112,14 @@ class OrderTimeoutCloseTest {
         return orderMapper.selectById(order.getId()).getStatus();
     }
 
+    private Order createOrder(long userId, Long productId, int quantity, Long couponId) {
+        OrderService.Quote quote = orderService.quote(userId, productId, quantity, couponId);
+        OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
+                quote.originalAmount(), quote.discountAmount(), quote.payAmount());
+        return orderCreateService.create(userId, productId, quantity, couponId,
+                UUID.randomUUID().toString(), expected);
+    }
+
     // ------------------------------------------------------------
 
     @Test
@@ -117,7 +128,7 @@ class OrderTimeoutCloseTest {
         long userId = newUser();
         Product p = newProduct(10);
         UserCoupon c = newCoupon(userId);
-        Order order = orderService.create(userId, p.getId(), 2, c.getId());
+        Order order = createOrder(userId, p.getId(), 2, c.getId());
         assertEquals(8, stockOf(p.getId()));
 
         expire(order, 60);
@@ -138,7 +149,7 @@ class OrderTimeoutCloseTest {
     void secondCloseIsNoop() {
         long userId = newUser();
         Product p = newProduct(10);
-        Order order = orderService.create(userId, p.getId(), 2, null);
+        Order order = createOrder(userId, p.getId(), 2, null);
         expire(order, 60);
 
         assertTrue(orderService.closeExpired(order));
@@ -152,7 +163,7 @@ class OrderTimeoutCloseTest {
     void paidOrderIsNotClosed() {
         long userId = newUser();
         Product p = newProduct(10);
-        Order order = orderService.create(userId, p.getId(), 1, null);
+        Order order = createOrder(userId, p.getId(), 1, null);
         orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getId, order.getId())
                 .set(Order::getStatus, Order.PAID));
@@ -168,7 +179,7 @@ class OrderTimeoutCloseTest {
     void scanRespectsGrace() {
         long userId = newUser();
         Product p = newProduct(10);
-        Order order = orderService.create(userId, p.getId(), 1, null);
+        Order order = createOrder(userId, p.getId(), 1, null);
 
         expire(order, 60);   // 过期 1 分钟
         assertFalse(containsOrder(orderService.findExpiredBefore(LocalDateTime.now().minusMinutes(5), 500),
@@ -184,8 +195,8 @@ class OrderTimeoutCloseTest {
     void jobClosesExpiredOrders() {
         long userId = newUser();
         Product p = newProduct(10);
-        Order a = orderService.create(userId, p.getId(), 1, null);
-        Order b = orderService.create(userId, p.getId(), 1, null);
+        Order a = createOrder(userId, p.getId(), 1, null);
+        Order b = createOrder(userId, p.getId(), 1, null);
         expire(a, 600);
         expire(b, 600);
 
@@ -202,7 +213,7 @@ class OrderTimeoutCloseTest {
     void listenerClosesExpiredOrder() {
         long userId = newUser();
         Product p = newProduct(10);
-        Order order = orderService.create(userId, p.getId(), 1, null);
+        Order order = createOrder(userId, p.getId(), 1, null);
         expire(order, 60);
 
         listener.onMessage(order.getOrderNo());
