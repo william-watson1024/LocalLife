@@ -153,31 +153,25 @@ public class SeckillMaintenanceJob {
     public int reconcileStock() {
         List<CouponTemplate> templates = nextReconcilePage();
         int fixed = 0;
-        for (CouponTemplate tpl : templates) {
-            // 只跳过「这个活动」有在途 claim 的对账，不再因为别的活动残留而全局跳过
-            Long pending = seckillService.pendingCount(tpl.getId());
+        for (CouponTemplate candidate : templates) {
+            Long templateId = candidate.getId();
+            // 先记住 Redis 版本，再读 DB。期间新预扣即使已发券并清空 pending，也会改变版本。
+            CouponSeckillService.StockSnapshot snapshot = seckillService.stockSnapshot(templateId);
+            if (snapshot == null) continue; // 缓存缺失时由实际领取入口按需预热
+            Long pending = seckillService.pendingCount(templateId);
             if (pending != null && pending > 0) {
                 continue;
             }
 
+            CouponTemplate tpl = templateMapper.selectById(templateId);
+            if (tpl == null || !Integer.valueOf(1).equals(tpl.getStatus())) continue;
             int total = tpl.getTotalCount() == null ? 0 : tpl.getTotalCount();
             int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
             long expected = Math.max(0, total - issued);
 
-            Long current = seckillService.currentStock(tpl.getId());
-            if (current == null) {
-                // Redis 重启/过期：按 DB 重新预热；init 会减掉 pending，不覆盖在途预扣
-                seckillService.prepare(tpl, false);
-                fixed++;
-                continue;
-            }
-            int changed = seckillService.reconcileStockAtomic(tpl.getId(), expected);
-            if (changed < 0) {
-                seckillService.prepare(tpl, false);
-                fixed++;
-            } else if (changed > 0) {
+            if (snapshot.stock() != expected && seckillService.reconcileStockAtomic(templateId, expected, snapshot)) {
                 log.warn("[秒杀对账] stock 不一致 templateId={} redis={} db={}",
-                        tpl.getId(), current, expected);
+                        templateId, snapshot.stock(), expected);
                 fixed++;
             }
         }
@@ -187,6 +181,7 @@ public class SeckillMaintenanceJob {
     private List<CouponTemplate> nextPendingPage() {
         List<CouponTemplate> page = templateMapper.selectList(
                 new LambdaQueryWrapper<CouponTemplate>()
+                        .select(CouponTemplate::getId)
                         .eq(CouponTemplate::getSaleMode, 2)
                         .gt(CouponTemplate::getId, pendingCursor)
                         .orderByAsc(CouponTemplate::getId)
@@ -199,6 +194,7 @@ public class SeckillMaintenanceJob {
     private List<CouponTemplate> nextReconcilePage() {
         List<CouponTemplate> page = templateMapper.selectList(
                 new LambdaQueryWrapper<CouponTemplate>()
+                        .select(CouponTemplate::getId)
                         .eq(CouponTemplate::getSaleMode, 2)
                         .eq(CouponTemplate::getStatus, 1)
                         .gt(CouponTemplate::getEndAt, LocalDateTime.now())

@@ -12,6 +12,7 @@
 -- ARGV[8] discountAmount
 -- ARGV[9] validDays
 -- ARGV[10] expireAt millis
+-- ARGV[11] stockRevision
 -- 返回 1 初始化成功，0 已存在
 if redis.call('EXISTS', KEYS[1]) == 1 then
   return 0
@@ -21,6 +22,7 @@ local pending = tonumber(redis.call('ZCARD', KEYS[3]) or '0')
 local stock = math.max(0, tonumber(ARGV[1]) - pending)
 redis.call('HSET', KEYS[1],
   'stock', tostring(stock),
+  'stockRevision', ARGV[11],
   'start', ARGV[2],
   'end', ARGV[3],
   'total', ARGV[4],

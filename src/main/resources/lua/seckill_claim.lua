@@ -46,6 +46,7 @@ if stock <= 0 then
 end
 
 redis.call('HINCRBY', KEYS[1], 'stock', -1)
+redis.call('HSET', KEYS[1], 'stockRevision', ARGV[7])
 redis.call('HINCRBY', KEYS[2], ARGV[1], 1)
 redis.call('HSET', KEYS[3],
   'userId', ARGV[1],

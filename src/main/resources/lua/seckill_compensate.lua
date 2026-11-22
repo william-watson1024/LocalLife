@@ -32,13 +32,14 @@ end
 
 if ARGV[6] == 'zero' then
   if redis.call('EXISTS', KEYS[1]) == 1 then
-    redis.call('HSET', KEYS[1], 'stock', 0)
+    redis.call('HSET', KEYS[1], 'stock', 0, 'stockRevision', 'refund:' .. ARGV[2])
   end
 else
   local stock = tonumber(redis.call('HGET', KEYS[1], 'stock') or '-1')
   local total = tonumber(redis.call('HGET', KEYS[1], 'total') or '0')
   if stock >= 0 and total > 0 and stock < total then
     redis.call('HINCRBY', KEYS[1], 'stock', 1)
+    redis.call('HSET', KEYS[1], 'stockRevision', 'refund:' .. ARGV[2])
   end
 end
 

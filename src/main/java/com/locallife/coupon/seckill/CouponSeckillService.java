@@ -70,7 +70,8 @@ public class CouponSeckillService {
 
     /** 把模板的库存、时间窗、限领和券快照写进 Redis；force 用于重新上架时覆盖旧库存。 */
     public void prepare(CouponTemplate tpl, boolean force) {
-        if (tpl == null || tpl.getId() == null || !isFlash(tpl)) return;
+        if (tpl == null || tpl.getId() == null || !isFlash(tpl)
+                || !Integer.valueOf(1).equals(tpl.getStatus())) return;
 
         long now = System.currentTimeMillis();
         long start = millis(tpl.getStartAt());
@@ -96,7 +97,8 @@ public class CouponSeckillService {
                 amount(tpl.getThresholdAmount()),
                 amount(tpl.getDiscountAmount()),
                 String.valueOf(nvl(tpl.getValidDays())),
-                String.valueOf(expireAt));
+                String.valueOf(expireAt),
+                CanonicalId.generate().value());
     }
 
     /** 下架时只删活动快照；用户已领次数保留，重新上架后仍然限领。 */
@@ -187,9 +189,12 @@ public class CouponSeckillService {
         CanonicalId attemptId = CanonicalId.generate();
         long[] r = runClaim(claimId, attemptId, userId, templateId, meta, now);
         if (r[0] == -1) {
-            // 活动 key 在读出 meta 之后被删/过期：按 DB 重建一次再试
-            CouponTemplate tpl = templateMapper.selectById(templateId);
-            if (tpl != null) prepare(tpl, false);
+            // 只重建仍上架的模板，消息和预扣使用同一份活动快照。
+            meta = readMeta(templateId, true);
+            if (meta == null) {
+                throw new BizException(ResultCode.BIZ_ERROR, "该券不是秒杀券或已下架");
+            }
+            now = System.currentTimeMillis();
             r = runClaim(claimId, attemptId, userId, templateId, meta, now);
         }
 
@@ -595,19 +600,22 @@ public class CouponSeckillService {
         return value == null ? null : parseLong(value);
     }
 
-    public void setStock(Long templateId, long remaining) {
-        redis.opsForHash().put(SeckillKeys.coupon(templateId), "stock", String.valueOf(Math.max(0, remaining)));
+    public record StockSnapshot(long stock, String revision) {}
+
+    public StockSnapshot stockSnapshot(Long templateId) {
+        List<Object> fields = redis.opsForHash().multiGet(
+                SeckillKeys.coupon(templateId), List.of("stock", "stockRevision"));
+        Long stock = parseLong(fields.get(0));
+        if (stock == null) return null;
+        Object revision = fields.get(1);
+        return new StockSnapshot(stock, revision == null ? "" : String.valueOf(revision));
     }
 
-    /**
-     * pending 检查和 stock 写入在同一个 Lua 里；返回 1 修正、0 无需修改/有在途、-1 key 不存在。
-     * 这样新预扣不可能插在「检查 pending」和「写 stock」之间被覆盖。
-     */
-    public int reconcileStockAtomic(Long templateId, long expected) {
+    public boolean reconcileStockAtomic(Long templateId, long expected, StockSnapshot snapshot) {
         Long result = redis.execute(seckillReconcile,
                 List.of(SeckillKeys.coupon(templateId), SeckillKeys.pending(templateId)),
-                String.valueOf(expected));
-        return result == null ? 0 : result.intValue();
+                String.valueOf(expected), snapshot.revision(), CanonicalId.generate().value());
+        return Long.valueOf(1).equals(result);
     }
 
     public void removePending(Long templateId, String claimId) {

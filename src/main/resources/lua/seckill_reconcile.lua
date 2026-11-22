@@ -1,18 +1,17 @@
--- 秒杀库存对账：pending 检查 + stock 写入必须在同一个 Lua 里完成。
--- 分开写会出现：Java 看到 pending=0，随后新的预扣扣了 stock，Java 又把 stock 覆盖回 total-issued。
+-- 只在没有在途预扣，且库存版本仍和读取 DB 前一致时写入库存。
 -- KEYS[1] = seckill:coupon:{templateId}
 -- KEYS[2] = seckill:coupon:{templateId}:pending
 -- ARGV[1] expectedStock（DB total - issued）
--- 返回 1 修正，0 无需修改/有在途，-1 活动 key 不存在
+-- ARGV[2] DB 查询前读取的库存版本（历史活动可能未设置）
+-- ARGV[3] 修正后的库存版本
+-- 返回 1 修正，0 快照不可用、已一致或有在途
 if redis.call('ZCARD', KEYS[2]) > 0 then
   return 0
 end
 local current = redis.call('HGET', KEYS[1], 'stock')
-if not current then
-  return -1
-end
-if tonumber(current) == tonumber(ARGV[1]) then
+local revision = redis.call('HGET', KEYS[1], 'stockRevision') or ''
+if not current or revision ~= ARGV[2] or tonumber(current) == tonumber(ARGV[1]) then
   return 0
 end
-redis.call('HSET', KEYS[1], 'stock', ARGV[1])
+redis.call('HSET', KEYS[1], 'stock', ARGV[1], 'stockRevision', ARGV[3])
 return 1
