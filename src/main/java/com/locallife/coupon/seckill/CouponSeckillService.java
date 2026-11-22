@@ -484,13 +484,6 @@ public class CouponSeckillService {
         if (attemptId == null || claimId == null || userId == null || templateId == null) {
             return;
         }
-        SeckillMeta meta = null;
-        try {
-            meta = readMeta(templateId, false);
-        } catch (RuntimeException e) {
-            log.warn("[秒杀] 补偿前读活动缓存失败 templateId={}", templateId, e);
-        }
-        long total = meta != null ? meta.total() : 0;
         redis.execute(seckillCompensate,
                 List.of(SeckillKeys.coupon(templateId),
                         SeckillKeys.users(templateId),
@@ -499,7 +492,8 @@ public class CouponSeckillService {
                         SeckillKeys.attemptRaw(attemptId)),
                 String.valueOf(userId),
                 attemptId,
-                String.valueOf(total),
+                claimId,
+                String.valueOf(templateId),
                 reason,
                 stockMode,
                 String.valueOf(TimeUnit.HOURS.toMillis(claimTtlHours)));
