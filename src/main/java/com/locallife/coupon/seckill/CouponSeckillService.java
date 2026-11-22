@@ -258,14 +258,15 @@ public class CouponSeckillService {
                 throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
             }
             // 如果终态是另一个 attempt 先写的，本次预扣是重复的，单独回补
-            if (claim.getAttemptId() != null && !attemptId.value().equals(claim.getAttemptId())) {
+            if (!attemptId.value().equals(claim.getAttemptId())) {
                 compensateAttempt(attemptId.value(), claimId.value(), message.userId(),
                         templateId, "DUPLICATE", "increment");
             }
             finishClaim(claim, claimId.value(), attemptId.value());
+            checkClaimBinding(claim.getUserId(), claim.getTemplateId(), message.userId(), templateId);
             if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
-                return new SeckillStartResult(claimId.value(), SUCCESS, templateId,
-                        claim.getUserCouponId(), null, remaining);
+                return new SeckillStartResult(claim.getClaimId(), SUCCESS, claim.getTemplateId(),
+                        claim.getUserCouponId(), null, currentStock(templateId));
             }
             throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
         }
@@ -291,12 +292,7 @@ public class CouponSeckillService {
         }
         finishClaim(existing, claimId.value(), attemptId.value());
 
-        if (!userId.equals(existing.getUserId())) {
-            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-        }
-        if (existing.getTemplateId() != null && !existing.getTemplateId().equals(templateId)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
-        }
+        checkClaimBinding(existing.getUserId(), existing.getTemplateId(), userId, templateId);
         boolean success = existing.getStatus() != null && existing.getStatus() == CouponClaim.SUCCESS;
         return new SeckillStartResult(existing.getClaimId(), success ? SUCCESS : FAILED,
                 existing.getTemplateId(), existing.getUserCouponId(), existing.getFailReason(),
@@ -332,16 +328,11 @@ public class CouponSeckillService {
     }
 
     private SeckillStartResult replay(SeckillClaimState state, Long userId, Long templateId) {
-        if (!userId.equals(state.userId())) {
-            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-        }
-        if (state.templateId() != null && !state.templateId().equals(templateId)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
-        }
         // Redis 可能停在 QUEUED/FAILED（例如一次重放覆盖了 claim hash）；MySQL 终态优先
         if (!SUCCESS.equals(state.status())) {
             CouponClaim db = claimMapper.selectByClaimId(state.claimId());
             if (db != null) {
+                checkClaimBinding(db.getUserId(), db.getTemplateId(), userId, templateId);
                 boolean duplicateAttempt = state.attemptId() != null
                         && !state.attemptId().equals(db.getAttemptId());
                 if (duplicateAttempt) {
@@ -349,17 +340,12 @@ public class CouponSeckillService {
                             state.templateId(), "DUPLICATE", "increment");
                 }
                 finishClaim(db, state.claimId(), state.attemptId());
-                if (!userId.equals(db.getUserId())) {
-                    throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-                }
-                if (db.getTemplateId() != null && !db.getTemplateId().equals(templateId)) {
-                    throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
-                }
                 boolean success = db.getStatus() != null && db.getStatus() == CouponClaim.SUCCESS;
                 return new SeckillStartResult(db.getClaimId(), success ? SUCCESS : FAILED,
                         db.getTemplateId(), db.getUserCouponId(), db.getFailReason(), null);
             }
         }
+        checkClaimBinding(state.userId(), state.templateId(), userId, templateId);
         return new SeckillStartResult(state.claimId(), state.status(), state.templateId(),
                 state.userCouponId(), state.reason(), null);
     }
@@ -367,18 +353,21 @@ public class CouponSeckillService {
     /** 缓存缺失但 MySQL 已有终态：不再看活动状态/库存/限领，直接按原结果收尾。 */
     private SeckillStartResult replayTerminal(CouponClaim claim, CanonicalId claimId,
                                               Long userId, Long templateId) {
-        // 原终态对应的 attempt 是有效预扣，不能补偿；只做 Redis 状态修复
+        checkClaimBinding(claim.getUserId(), claim.getTemplateId(), userId, templateId);
         finishClaim(claim, claimId.value(), claim.getAttemptId());
-        if (!userId.equals(claim.getUserId())) {
-            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-        }
-        if (claim.getTemplateId() != null && !claim.getTemplateId().equals(templateId)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
-        }
         boolean success = claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS;
         return new SeckillStartResult(claim.getClaimId(), success ? SUCCESS : FAILED,
                 claim.getTemplateId(), claim.getUserCouponId(), claim.getFailReason(),
                 currentStock(claim.getTemplateId() == null ? templateId : claim.getTemplateId()));
+    }
+
+    private void checkClaimBinding(Long claimUserId, Long claimTemplateId, Long userId, Long templateId) {
+        if (!userId.equals(claimUserId)) {
+            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+        }
+        if (claimTemplateId != null && !claimTemplateId.equals(templateId)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -394,9 +383,6 @@ public class CouponSeckillService {
             log.warn("[秒杀] 查询 claim 缓存失败 claimId={}", id.value(), e);
         }
         if (state != null) {
-            if (!userId.equals(state.userId())) {
-                throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-            }
             // Redis 停在 QUEUED/FAILED 时也要让 GET 看到 MySQL 终态；缓存缺失时走下面的 DB 分支。
             // 只读，不在这里补偿/改 Redis；真正收尾由 POST replay 或看门狗完成。
             if (!SUCCESS.equals(state.status())) {
@@ -410,6 +396,9 @@ public class CouponSeckillService {
                                     ? SUCCESS : FAILED,
                             db.getUserCouponId(), db.getFailReason(), db.getClaimCount());
                 }
+            }
+            if (!userId.equals(state.userId())) {
+                throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
             }
             return new SeckillClaimStatus(state.claimId(), state.templateId(), state.status(),
                     state.userCouponId(), state.reason(), state.claimCount());
