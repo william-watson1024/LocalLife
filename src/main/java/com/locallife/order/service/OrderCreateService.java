@@ -13,7 +13,6 @@ import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.RedisException;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -21,7 +20,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 /**
- * 下单入口：Redis 查结果 → 缓存未命中查库 → 请求认领 → 用户锁与待支付上限 → 事务下单。
+ * 下单入口：Redis 查结果 → 请求认领 → 用户锁与待支付上限 → 事务下单，失败后查原单。
  * <p>
  * 为什么要单独一个 bean：如果在 {@code OrderService} 里自己调自己，
  * 事务代理不生效（自调用不走代理），{@code @Transactional} 会静默失效。
@@ -68,18 +67,9 @@ public class OrderCreateService {
                 requireExpected(expected, cached);
                 return cached;
             }
-
-            // 2. 缓存未命中才读持久幂等键，找到原单后尝试重建缓存。
-            Order existing = findOrderByRequest(userId, requestId);
-            if (existing != null) {
-                requireExpected(expected, existing);
-                markDone(existing);
-                log.info("[下单幂等] requestId 已存在，直接返回 orderNo={}", existing.getOrderNo());
-                return existing;
-            }
         }
 
-        // 3. 查空后仍须原子认领。唯一 owner 用于失败时只清理本次认领。
+        // 2. 缓存未命中直接原子认领，正常新单不预查持久幂等键。
         String owner = OrderIdempotencyCache.PENDING + ":" + UUID.randomUUID();
         if (key != null && !claim(key, owner)) {
             Order cached = cachedOrder(userId, key);
@@ -89,23 +79,21 @@ public class OrderCreateService {
         }
 
         try {
-            // 4. 按用户加锁后检查待支付订单数，保护计数到事务提交的整个临界区。
+            // 3. 按用户加锁，保护待支付检查、事务执行和失败后的结果恢复。
             // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
             RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
             requirePendingOrderLock(lock);
             Order order;
             try {
-                requirePendingOrdersBelow(userId);
-
-                // 5. 在同一事务里扣库存、锁券并创建订单；唯一键冲突时回滚后找回原单。
-                order = createWithDuplicateFallback(
+                // 4. 检查或建单失败后查原单；跨 Bean 的事务已结束才进入补查。
+                order = createWithFailureFallback(
                         userId, productId, quantity, userCouponId, requestId, expected);
                 if (key != null) markDone(order);
             } finally {
                 unlockPendingOrderLock(lock);
             }
 
-            // 6. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
+            // 5. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
             // 发布器处理发送异常，漏发的订单由定时扫描兜底。
             timeoutPublisher.scheduleClose(order);
             return order;
@@ -122,21 +110,31 @@ public class OrderCreateService {
     }
 
     /**
-     * 真正落库；并发下同一 requestId 可能撞唯一键，撞了就返回已有订单。
+     * 正常新单直接检查并落库；待支付检查或建单失败后，再尝试找回同一请求的原单。
      * <p>
-     * {@link OrderService} 的事务在异常抛出时已经回滚，这里再查不会读到未提交的数据。
+     * {@link OrderService} 的事务代理完成回滚或提交异常处理后才抛到这里，补查在事务外进行。
+     * 补查也失败时保留原始异常，不能将查不到结果误当作订单不存在。
      */
-    private Order createWithDuplicateFallback(Long userId, Long productId, Integer quantity,
+    private Order createWithFailureFallback(Long userId, Long productId, Integer quantity,
                                               Long userCouponId, String requestId,
                                               OrderService.AmountSnapshot expected) {
         try {
+            requirePendingOrdersBelow(userId);
             return orderService.create(userId, productId, quantity, userCouponId,
                     requestId, expected);
-        } catch (DuplicateKeyException e) {
-            Order existing = findOrderByRequest(userId, requestId);
+        } catch (RuntimeException e) {
+            if (!StringUtils.hasText(requestId)) throw e;
+            Order existing;
+            try {
+                existing = findOrderByRequest(userId, requestId);
+            } catch (RuntimeException lookupFailure) {
+                e.addSuppressed(lookupFailure);
+                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}", userId, lookupFailure);
+                throw e;
+            }
             if (existing != null) {
                 requireExpected(expected, existing);
-                log.info("[下单幂等] 唯一键命中，返回已有订单 orderNo={}", existing.getOrderNo());
+                log.info("[下单幂等] 检查或建单失败后找回原单 orderNo={}", existing.getOrderNo());
                 return existing;
             }
             throw e;
@@ -240,7 +238,7 @@ public class OrderCreateService {
                 .eq(Order::getOrderNo, value)
                 .eq(Order::getUserId, userId));
         if (done != null) return done;
-        // 订单被删除或缓存内容失效时，只删除刚才读取的状态，再回到持久查单。
+        // 订单被删除或缓存内容失效时，只删除刚才读取的状态，再进入认领与执行路径。
         release(key, value);
         return null;
     }
