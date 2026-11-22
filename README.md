@@ -39,15 +39,22 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 （`agent_conversation`、`agent_message` 也走这条），不会清空商家/订单/退款数据，不需要 `docker compose down -v`。
 `seed.sql` 不是幂等的，只在空数据卷初始化时执行。
 
-已有数据卷升级（秒杀券 / 多张领取）需要跑 `db/migrate/003`、`004`。PowerShell 管道传中文注释可能乱码，
-推荐先 `docker cp` 进容器再重定向：
+已有数据卷升级（秒杀券 / 多张领取 / canonical ID）需要跑 `db/migrate/003`、`004`、`005`。
+005 会把存量 `coupon_claim.claim_id`、`orders.request_id` 回填成小写，并把第三方
+`channel_trade_no` 改成二进制 collation；执行前先看脚本里的冲突预检查询。
+PowerShell 管道传中文注释可能乱码，推荐先 `docker cp` 进容器再重定向：
 
 ```powershell
 docker cp db\migrate\003-coupon-seckill.sql ll-mysql:/tmp/003.sql
 docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /tmp/003.sql"
 docker cp db\migrate\004-coupon-multi-claim.sql ll-mysql:/tmp/004.sql
 docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /tmp/004.sql"
+docker cp db\migrate\005-canonical-ids.sql ll-mysql:/tmp/005.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/005.sql"
 ```
+
+ID 规则见 `docs/300-系统架构/310-外部ID与幂等键规范.md`；存量 Redis 里旧大小写 key
+需要等 TTL 或按该文档清理。
 
 ## Agent（Python）
 

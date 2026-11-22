@@ -34,29 +34,30 @@ public class SeckillClaimService {
             // 看门狗/API 发送失败补偿已经先抢到终态；这条消息不能再发券
             log.info("[秒杀] claim 已有终态，忽略消息 claimId={} status={}",
                     msg.claimId(), existing.getStatus());
-            finish(existing);
+            finish(existing, msg.claimId());
             return;
         }
 
         try {
             CouponClaim claim = writer.persist(msg);
-            finish(claim);
+            finish(claim, msg.claimId());
         } catch (PerUserLimitExceededException e) {
             log.info("[秒杀] 用户已达限领 claimId={} userId={} owned={}",
                     msg.claimId(), msg.userId(), e.getOwned());
             // 主事务已回滚（发行量 UPDATE 也回滚）；抢一个 FAILED 终态再收尾
             CouponClaim claim = terminalService.markFailed(msg, "LIMIT_REACHED");
-            finish(claim);
+            finish(claim, msg.claimId());
         } catch (DuplicateKeyException e) {
             // 看门狗/API 失败补偿/另一个 consumer 已经先写了终态
             CouponClaim claim = writer.findByClaimId(msg.claimId());
             if (claim == null) throw e;
-            finish(claim);
+            finish(claim, msg.claimId());
         }
     }
 
-    private void finish(CouponClaim claim) {
-        // 只有这里能改 Redis；补偿与否由 DB 终态和 Redis 当前状态决定，天然幂等
-        seckillService.finishClaim(claim);
+    private void finish(CouponClaim claim, String observedClaimId) {
+        // 只有这里能改 Redis；补偿与否由 DB 终态和 Redis 当前状态决定，天然幂等。
+        // observedClaimId 用于清理「DB 行只是大小写不同」时留下的别名 pending/key。
+        seckillService.finishClaim(claim, observedClaimId);
     }
 }

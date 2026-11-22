@@ -2,6 +2,8 @@ package com.locallife.coupon.seckill;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.id.CanonicalId;
+import com.locallife.common.id.CanonicalIds;
 import com.locallife.common.security.AbuseGuard;
 import com.locallife.coupon.entity.CouponClaim;
 import com.locallife.coupon.entity.CouponTemplate;
@@ -21,9 +23,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 /**
  * 秒杀主链路：Redis 预扣、claim 状态、补偿、库存对账。
@@ -31,6 +31,9 @@ import java.util.regex.Pattern;
  * 这里只负责「抢」和「查结果」；真正落库在 {@link SeckillClaimWriter}（consumer 调用）。
  * DB 是唯一权威：Redis 的库存/次数只是高并发下的前置闸门，任何不一致最多导致少发，
  * 不会导致超发——consumer 还要过 MySQL 条件 UPDATE 和用户计数。
+ * <p>
+ * claimId 一律先经过 {@link CanonicalId} 归一化后再进 Redis/MySQL，
+ * 避免 Redis 大小写敏感、MySQL collation 大小写不敏感造成的「同一 ID 两个键」。
  */
 @Slf4j
 @Service
@@ -41,8 +44,6 @@ public class CouponSeckillService {
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
     public static final String UNKNOWN = "UNKNOWN";
-
-    private static final Pattern CLAIM_ID = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
 
     private final StringRedisTemplate redis;
     private final CouponTemplateMapper templateMapper;
@@ -128,13 +129,15 @@ public class CouponSeckillService {
         if (!enabled) {
             throw new BizException(ResultCode.BIZ_ERROR, "秒杀暂未开放");
         }
-        String claimId = claimId(requestId);
+        CanonicalId claimId = requestId == null || requestId.isBlank()
+                ? CanonicalId.generate()
+                : CanonicalIds.required(requestId, "requestId");
 
         SeckillClaimState existing;
         try {
-            existing = readClaim(claimId);
+            existing = readClaim(claimId.value());
         } catch (RuntimeException e) {
-            log.warn("[秒杀] 读取 claim 失败 claimId={}", claimId, e);
+            log.warn("[秒杀] 读取 claim 失败 claimId={}", claimId.value(), e);
             throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
         }
         if (existing != null) {
@@ -173,14 +176,14 @@ public class CouponSeckillService {
         return switch ((int) r[0]) {
             case 1 -> {
                 SeckillClaimMessage message = new SeckillClaimMessage(
-                        claimId, userId, templateId, now,
+                        claimId.value(), userId, templateId, now,
                         now + TimeUnit.DAYS.toMillis(Math.max(1, meta.validDays())),
                         (int) r[2], meta.perUserLimit(), meta.merchantId(),
                         meta.thresholdAmount(), meta.discountAmount(), meta.validDays());
                 yield enqueue(claimId, templateId, message, r[1]);
             }
             case 5 -> {
-                SeckillClaimState state = readClaim(claimId);
+                SeckillClaimState state = readClaim(claimId.value());
                 if (state != null) yield replay(state, userId, templateId);
                 throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
             }
@@ -197,14 +200,14 @@ public class CouponSeckillService {
      * 发 MQ 并返回 QUEUED。发送失败时先把 claim 抢成 DB 终态，再决定是否回补：
      * syncSend 超时并不代表消息没进 broker，只有确认 DB 失败终态之后才能加回库存。
      */
-    private SeckillStartResult enqueue(String claimId, Long templateId,
+    private SeckillStartResult enqueue(CanonicalId claimId, Long templateId,
                                        SeckillClaimMessage message, long remaining) {
         try {
             publisher.send(message);
-            return new SeckillStartResult(claimId, QUEUED, templateId, null, null, remaining);
+            return new SeckillStartResult(claimId.value(), QUEUED, templateId, null, null, remaining);
         } catch (RuntimeException e) {
             log.warn("[秒杀] MQ 发送失败，先竞争终态 templateId={} claimId={}",
-                    templateId, claimId, e);
+                    templateId, claimId.value(), e);
             CouponClaim claim;
             try {
                 claim = terminalService.markFailed(message, "SEND_FAILED");
@@ -212,12 +215,12 @@ public class CouponSeckillService {
                 // 连终态都写不了：保留 QUEUED/pending，让看门狗和 consumer 去裁决；
                 // 此时绝不能单方面回补 Redis，否则迟到消息落库后会多发。
                 log.error("[秒杀] 发送失败后无法写终态，保留 QUEUED claimId={}",
-                        claimId, terminalFailure);
+                        claimId.value(), terminalFailure);
                 throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
             }
-            finishClaim(claim);
+            finishClaim(claim, claimId.value());
             if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
-                return new SeckillStartResult(claimId, SUCCESS, templateId,
+                return new SeckillStartResult(claimId.value(), SUCCESS, templateId,
                         claim.getUserCouponId(), null, remaining);
             }
             throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
@@ -225,17 +228,17 @@ public class CouponSeckillService {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private long[] runClaim(String claimId, Long userId, Long templateId, SeckillMeta meta, long now) {
+    private long[] runClaim(CanonicalId claimId, Long userId, Long templateId, SeckillMeta meta, long now) {
         long activityExpire = meta.endAt() > 0 ? meta.endAt() : now + TimeUnit.DAYS.toMillis(7);
         try {
             List<?> raw = redis.execute(seckillClaim,
                     List.of(SeckillKeys.coupon(templateId),
                             SeckillKeys.users(templateId),
                             SeckillKeys.claim(claimId),
-                            SeckillKeys.PENDING),
+                            SeckillKeys.pending(templateId)),
                     String.valueOf(userId),
                     String.valueOf(now),
-                    claimId,
+                    claimId.value(),
                     String.valueOf(templateId),
                     String.valueOf(TimeUnit.HOURS.toMillis(claimTtlHours)),
                     String.valueOf(activityExpire));
@@ -265,29 +268,30 @@ public class CouponSeckillService {
     // ------------------------------------------------------------------
 
     public SeckillClaimStatus status(Long userId, String claimId) {
-        String id = validateClaimId(claimId);
+        CanonicalId id = CanonicalIds.required(claimId, "claimId");
         SeckillClaimState state = null;
         try {
-            state = readClaim(id);
+            state = readClaim(id.value());
         } catch (RuntimeException e) {
-            log.warn("[秒杀] 查询 claim 缓存失败 claimId={}", id, e);
+            log.warn("[秒杀] 查询 claim 缓存失败 claimId={}", id.value(), e);
         }
         if (state != null) {
             if (!userId.equals(state.userId())) {
                 throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
             }
-            return new SeckillClaimStatus(id, state.templateId(), state.status(),
+            return new SeckillClaimStatus(state.claimId(), state.templateId(), state.status(),
                     state.userCouponId(), state.reason(), state.claimCount());
         }
 
-        CouponClaim claim = claimMapper.selectByClaimId(id);
+        CouponClaim claim = claimMapper.selectByClaimId(id.value());
         if (claim == null) {
-            return new SeckillClaimStatus(id, null, UNKNOWN, null, null, null);
+            return new SeckillClaimStatus(id.value(), null, UNKNOWN, null, null, null);
         }
         if (!userId.equals(claim.getUserId())) {
             throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
         }
-        return new SeckillClaimStatus(id, claim.getTemplateId(),
+        // DB 行才是权威：历史混合大小写时，返回库里实际的 claimId
+        return new SeckillClaimStatus(claim.getClaimId(), claim.getTemplateId(),
                 claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS ? SUCCESS : FAILED,
                 claim.getUserCouponId(), claim.getFailReason(), claim.getClaimCount());
     }
@@ -303,12 +307,29 @@ public class CouponSeckillService {
      * 如果 DB 是 SUCCESS，说明 consumer 赢了终态竞争，绝不能回补（否则 Redis 库存会多 1）。
      */
     public void finishClaim(CouponClaim claim) {
+        finishClaim(claim, claim.getClaimId());
+    }
+
+    /**
+     * @param observedClaimId 本次处理时拿到的 claimId（Redis pending / 消息 / 请求参数）。
+     *                        它可能和 DB 行里的 claimId 只是大小写不同；DB 行是权威，
+     *                        处理完必须把 observed 的 pending 和 claim key 一起清掉，
+     *                        否则会留下一条永远扫不掉的 pending。
+     */
+    public void finishClaim(CouponClaim claim, String observedClaimId) {
         if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
             markSuccess(claim);
-            return;
+        } else {
+            compensateIfQueued(claim);
+            markFailed(claim);
         }
-        compensateIfQueued(claim);
-        markFailed(claim);
+        if (observedClaimId != null && !observedClaimId.equals(claim.getClaimId())) {
+            // 历史/别名残留：报错前可能用另一个大小写建过 claim key 和 pending member
+            removePending(claim.getTemplateId(), observedClaimId);
+            redis.delete(SeckillKeys.claimRaw(observedClaimId));
+            log.warn("[秒杀] 清理别名终态 claimId={} authoritative={}",
+                    observedClaimId, claim.getClaimId());
+        }
     }
 
     /** consumer 落库成功：claim 置 SUCCESS，清掉可能残留的 reason，并把 pending 移走。 */
@@ -325,8 +346,8 @@ public class CouponSeckillService {
         }
         putClaimFields(claim.getClaimId(), fields);
         // 失败终态可能留下 reason；成功终态必须清掉，否则会出现 SUCCESS + TIMEOUT
-        redis.opsForHash().delete(SeckillKeys.claim(claim.getClaimId()), "reason");
-        removePending(claim.getClaimId());
+        redis.opsForHash().delete(SeckillKeys.claimRaw(claim.getClaimId()), "reason");
+        removePending(claim.getTemplateId(), claim.getClaimId());
     }
 
     /** claim 已是失败终态：只保证 Redis 状态一致，不动库存。 */
@@ -342,7 +363,7 @@ public class CouponSeckillService {
             fields.put("claimCount", String.valueOf(claim.getClaimCount()));
         }
         putClaimFields(claim.getClaimId(), fields);
-        removePending(claim.getClaimId());
+        removePending(claim.getTemplateId(), claim.getClaimId());
     }
 
     /**
@@ -353,11 +374,11 @@ public class CouponSeckillService {
         SeckillClaimState state = readClaim(claim.getClaimId());
         if (state == null) {
             // claim 缓存已过期：不再补偿，避免对已经处理过的 claim 二次回补；库存由对账修正
-            removePending(claim.getClaimId());
+            removePending(claim.getTemplateId(), claim.getClaimId());
             return;
         }
         if (!QUEUED.equals(state.status())) {
-            removePending(claim.getClaimId());
+            removePending(claim.getTemplateId(), claim.getClaimId());
             return;
         }
         compensate(claim.getTemplateId(), claim.getUserId(), claim.getClaimId(),
@@ -381,8 +402,8 @@ public class CouponSeckillService {
         redis.execute(seckillCompensate,
                 List.of(SeckillKeys.coupon(templateId),
                         SeckillKeys.users(templateId),
-                        SeckillKeys.claim(claimId),
-                        SeckillKeys.PENDING),
+                        SeckillKeys.claimRaw(claimId),
+                        SeckillKeys.pending(templateId)),
                 String.valueOf(userId),
                 claimId,
                 String.valueOf(total),
@@ -402,12 +423,12 @@ public class CouponSeckillService {
     // 对账/看门狗辅助
     // ------------------------------------------------------------------
 
-    public Set<String> overduePending(long cutoffMillis, int limit) {
-        return redis.opsForZSet().rangeByScore(SeckillKeys.PENDING, 0, cutoffMillis, 0, limit);
+    public Set<String> overduePending(Long templateId, long cutoffMillis, int limit) {
+        return redis.opsForZSet().rangeByScore(SeckillKeys.pending(templateId), 0, cutoffMillis, 0, limit);
     }
 
-    public Long pendingCount() {
-        return redis.opsForZSet().zCard(SeckillKeys.PENDING);
+    public Long pendingCount(Long templateId) {
+        return redis.opsForZSet().zCard(SeckillKeys.pending(templateId));
     }
 
     public SeckillClaimState claimState(String claimId) {
@@ -423,12 +444,13 @@ public class CouponSeckillService {
         redis.opsForHash().put(SeckillKeys.coupon(templateId), "stock", String.valueOf(Math.max(0, remaining)));
     }
 
-    public void removePending(String claimId) {
-        redis.opsForZSet().remove(SeckillKeys.PENDING, claimId);
+    public void removePending(Long templateId, String claimId) {
+        redis.opsForZSet().remove(SeckillKeys.pending(templateId), claimId);
     }
 
-    public String claimIdOf(String requestId) {
-        return claimId(requestId);
+    /** 清掉没有 DB 终态可对应的 claim key（历史别名/脏 pending）。 */
+    public void discardClaim(String claimId) {
+        redis.delete(SeckillKeys.claimRaw(claimId));
     }
 
     // ------------------------------------------------------------------
@@ -436,7 +458,7 @@ public class CouponSeckillService {
     // ------------------------------------------------------------------
 
     private SeckillClaimState readClaim(String claimId) {
-        Map<Object, Object> map = redis.opsForHash().entries(SeckillKeys.claim(claimId));
+        Map<Object, Object> map = redis.opsForHash().entries(SeckillKeys.claimRaw(claimId));
         if (map.isEmpty()) return null;
         return new SeckillClaimState(
                 claimId,
@@ -449,7 +471,7 @@ public class CouponSeckillService {
     }
 
     private void putClaimFields(String claimId, Map<String, String> fields) {
-        String key = SeckillKeys.claim(claimId);
+        String key = SeckillKeys.claimRaw(claimId);
         redis.opsForHash().putAll(key, fields);
         redis.expire(key, claimTtlHours, TimeUnit.HOURS);
     }
@@ -523,23 +545,5 @@ public class CouponSeckillService {
 
     private static boolean isFlash(CouponTemplate tpl) {
         return Integer.valueOf(2).equals(tpl.getSaleMode());
-    }
-
-    private String claimId(String requestId) {
-        if (requestId == null || requestId.isBlank()) {
-            return UUID.randomUUID().toString();
-        }
-        String id = requestId.trim();
-        if (!CLAIM_ID.matcher(id).matches()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "requestId 不合法");
-        }
-        return id;
-    }
-
-    private String validateClaimId(String claimId) {
-        if (claimId == null || !CLAIM_ID.matcher(claimId).matches()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "claimId 不合法");
-        }
-        return claimId;
     }
 }

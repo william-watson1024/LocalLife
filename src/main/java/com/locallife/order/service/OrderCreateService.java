@@ -3,6 +3,8 @@ package com.locallife.order.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.id.CanonicalId;
+import com.locallife.common.id.CanonicalIds;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
@@ -52,8 +54,12 @@ public class OrderCreateService {
      */
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
                         String requestId, OrderService.AmountSnapshot expected) {
-        String key = (requestId == null || requestId.isBlank())
-                ? null : idempotency.key(userId, requestId);
+        // requestId 是 Redis 幂等 key + MySQL uk_user_request 的唯一键；
+        // 必须在两个存储之前统一成 canonical 小写，否则大小写变化会被当成新请求重复预扣。
+        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
+        String requestIdValue = canonicalRequestId == null ? null : canonicalRequestId.value();
+        String key = canonicalRequestId == null
+                ? null : idempotency.key(userId, canonicalRequestId);
 
         // 1. 先读 Redis。处理中直接返回提示，已完成按订单号读取原单。
         if (key != null) {
@@ -82,7 +88,7 @@ public class OrderCreateService {
             try {
                 // 4. 检查或建单失败后查原单；跨 Bean 的事务已结束才进入补查。
                 order = createWithFailureFallback(
-                        userId, productId, quantity, userCouponId, requestId, expected);
+                        userId, productId, quantity, userCouponId, requestIdValue, expected);
                 if (key != null) markDone(order);
             } finally {
                 unlockPendingOrderLock(lock);
@@ -151,10 +157,8 @@ public class OrderCreateService {
      * 只返回白名单字段，不带券码等敏感列。
      */
     public OrderRef findByRequest(Long userId, String requestId) {
-        if (!StringUtils.hasText(requestId) || requestId.length() > 64) {
-            throw new BizException(ResultCode.PARAM_ERROR, "幂等键不合法");
-        }
-        Order order = findOrderByRequest(userId, requestId);
+        CanonicalId canonical = CanonicalIds.required(requestId, "requestId");
+        Order order = findOrderByRequest(userId, canonical.value());
         if (order == null) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
@@ -248,7 +252,8 @@ public class OrderCreateService {
 
     private void markDone(Order order) {
         try {
-            idempotency.complete(order.getUserId(), order.getRequestId(), order.getOrderNo());
+            idempotency.complete(order.getUserId(),
+                    CanonicalId.of(order.getRequestId()), order.getOrderNo());
         } catch (RuntimeException e) {
             // 数据库已提交，保留成功结果；短认领过期后，重试通过查单找回并重建缓存。
             log.warn("[下单幂等] 订单已创建但缓存回填失败 orderNo={}", order.getOrderNo(), e);

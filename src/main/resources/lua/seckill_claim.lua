@@ -54,4 +54,5 @@ redis.call('HSET', KEYS[3],
 redis.call('PEXPIRE', KEYS[3], ARGV[5])
 redis.call('ZADD', KEYS[4], now, ARGV[3])
 redis.call('PEXPIREAT', KEYS[2], ARGV[6])
+redis.call('PEXPIREAT', KEYS[4], ARGV[6])
 return {1, stock - 1, count + 1}

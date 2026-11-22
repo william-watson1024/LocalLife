@@ -1,19 +1,23 @@
 package com.locallife.coupon.seckill;
 
+import com.locallife.common.id.CanonicalId;
+
 /**
  * 秒杀链路的 Redis key 约定。
  * <p>
- * 活动库存/用户次数都带模板 id，claim 和 pending 是全局的。当前单机 Redis，
- * Lua 里的多 key 不涉及 Cluster 跨槽；将来上 Cluster 时要把 claim/pending 拆到模板 slot，
- * 或者把 Lua 拆成「先占库存、后写 claim」两步，这个限制写在 741 文档里。
+ * 活动库存/用户次数/pending 都带模板 id；claim 是全局 key。
+ * claimId 必须来自 {@link CanonicalId}，保证与 MySQL 的
+ * {@code utf8mb4_0900_ai_ci} 查询使用同一个 ID 形态。
+ * <p>
+ * 当前单机 Redis；Lua 里跨了模板 key 和全局 claim/pending，上 Cluster 需要把
+ * claim 拆到模板 slot 或把 Lua 拆两步，这个限制写在 741 文档里。
  */
 public final class SeckillKeys {
-
-    public static final String PENDING = "seckill:pending";
 
     private static final String COUPON_PREFIX = "seckill:coupon:";
     private static final String CLAIM_PREFIX = "seckill:claim:";
     private static final String USERS_SUFFIX = ":users";
+    private static final String PENDING_SUFFIX = ":pending";
 
     private SeckillKeys() {}
 
@@ -25,7 +29,22 @@ public final class SeckillKeys {
         return COUPON_PREFIX + templateId + USERS_SUFFIX;
     }
 
-    public static String claim(String claimId) {
+    /** 每个活动自己的在途 claim 集合；一条残留只影响这张券，不阻塞全局对账。 */
+    public static String pending(Long templateId) {
+        return COUPON_PREFIX + templateId + PENDING_SUFFIX;
+    }
+
+    public static String claim(CanonicalId claimId) {
+        return CLAIM_PREFIX + claimId.value();
+    }
+
+    /**
+     * 读取/清理历史或别名用的原始 key。
+     * <p>
+     * 新 key 必须走 {@link #claim(CanonicalId)}；这里只用于「DB 找到的是另一个大小写」
+     * 的防御性清理，不能拿来生成新 claim。
+     */
+    public static String claimRaw(String claimId) {
         return CLAIM_PREFIX + claimId;
     }
 }

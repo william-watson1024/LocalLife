@@ -1,5 +1,6 @@
 package com.locallife.order.support;
 
+import com.locallife.common.id.CanonicalId;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -25,8 +26,9 @@ public class OrderIdempotencyCache {
     @Value("${order.idempotent-pending-seconds:60}")
     private long pendingTtlSeconds;
 
-    public String key(Long userId, String requestId) {
-        return "order:idem:" + userId + ":" + requestId;
+    /** requestId 必须已经过 CanonicalId 归一化，保证 Redis key 与 MySQL 唯一键同一形态。 */
+    public String key(Long userId, CanonicalId requestId) {
+        return "order:idem:" + userId + ":" + requestId.value();
     }
 
     public String read(String key) {
@@ -46,7 +48,7 @@ public class OrderIdempotencyCache {
     }
 
     /** 只写入已提交订单的固定映射，重复补写相同订单号是幂等的。 */
-    public void complete(Long userId, String requestId, String orderNo) {
+    public void complete(Long userId, CanonicalId requestId, String orderNo) {
         redis.opsForValue().set(key(userId, requestId), orderNo,
                 Duration.ofMinutes(completedTtlMinutes));
     }

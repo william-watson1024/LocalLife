@@ -20,9 +20,9 @@ import java.util.concurrent.TimeUnit;
  * 秒杀兜底任务，两个独立动作：
  * <ul>
  *   <li><b>在途 claim 超时</b>：MQ 消息发出后长时间没落库（丢消息、consumer 一直失败），
- *       从 pending 里捞出来，DB 没有终态记录就回补 Redis 并置 FAILED/TIMEOUT；</li>
- *   <li><b>库存对账</b>：没有在途 claim 时，用 DB 的 {@code total - issued} 校正 Redis stock。
- *       有 pending 时跳过，避免把「Redis 已预扣、DB 还没落」误判成漏扣。</li>
+ *       从对应活动的 pending 里捞出来，先抢 DB 终态，抢到 FAILED 才回补 Redis；</li>
+ *   <li><b>库存对账</b>：某个活动没有在途 claim 时，用 DB 的 {@code total - issued} 校正它的 stock。
+ *       pending 改成按活动存，一条残留只影响这张券，不会让所有活动都跳过对账。</li>
  * </ul>
  * 两个动作都只改 Redis；DB 永远是权威，方向只会少发，不会超发。
  */
@@ -48,7 +48,11 @@ public class SeckillMaintenanceJob {
             initialDelayString = "${coupon.seckill.pending-initial-delay-ms:20000}")
     public void scheduledPending() {
         try {
-            int handled = compensateOverdue();
+            int handled = 0;
+            // 扫所有秒杀券的 pending；包含已下架/已结束的，避免残留永远清不掉
+            for (CouponTemplate tpl : flashTemplates()) {
+                handled += compensateOverdue(tpl.getId());
+            }
             if (handled > 0) {
                 log.info("[秒杀看门狗] 处理超时 claim {} 条", handled);
             }
@@ -70,29 +74,34 @@ public class SeckillMaintenanceJob {
         }
     }
 
-    /** 返回本轮处理的超时 claim 数。public 方便手工触发。 */
-    public int compensateOverdue() {
+    /** 返回某个活动本轮处理的超时 claim 数。public 方便手工触发。 */
+    public int compensateOverdue(Long templateId) {
         long cutoff = System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(pendingTimeoutSeconds);
-        Set<String> ids = seckillService.overduePending(cutoff, pendingBatchSize);
+        Set<String> ids = seckillService.overduePending(templateId, cutoff, pendingBatchSize);
         if (ids == null || ids.isEmpty()) return 0;
 
         int handled = 0;
         for (String claimId : ids) {
             CouponClaim claim = claimWriter.findByClaimId(claimId);
             if (claim != null) {
-                // consumer 已经落库，只是 Redis 没写完；按 DB 终态补齐
-                seckillService.finishClaim(claim);
+                // consumer 已经落库，只是 Redis 没写完；按 DB 终态补齐。
+                // 同时传入 observed claimId：DB 行若只是大小写不同，清掉别名 pending/key。
+                seckillService.finishClaim(claim, claimId);
                 handled++;
                 continue;
             }
 
             SeckillClaimState state = seckillService.claimState(claimId);
             if (state == null || !CouponSeckillService.QUEUED.equals(state.status())) {
-                seckillService.removePending(claimId);
+                // 没有 DB 行、Redis 也不是在途：只可能是过期/脏数据，连 claim key 一起清掉，
+                // 否则大小写别名会一直留在 pending 里
+                seckillService.removePending(templateId, claimId);
+                seckillService.discardClaim(claimId);
                 continue;
             }
             if (state.templateId() == null || state.userId() == null) {
-                seckillService.removePending(claimId);
+                seckillService.removePending(templateId, claimId);
+                seckillService.discardClaim(claimId);
                 continue;
             }
 
@@ -102,7 +111,7 @@ public class SeckillMaintenanceJob {
             int claimCount = state.claimCount() == null ? 1 : state.claimCount();
             CouponClaim failed = terminalService.markFailed(
                     claimId, state.userId(), state.templateId(), claimCount, "TIMEOUT");
-            seckillService.finishClaim(failed);
+            seckillService.finishClaim(failed, claimId);
             handled++;
             log.warn("[秒杀看门狗] claim 超时，按 DB 终态收尾 claimId={} templateId={} status={}",
                     claimId, state.templateId(), failed.getStatus());
@@ -112,21 +121,15 @@ public class SeckillMaintenanceJob {
 
     /** 返回本轮修正的模板数。public 方便手工触发。 */
     public int reconcileStock() {
-        Long pending = seckillService.pendingCount();
-        if (pending != null && pending > 0) {
-            return 0;
-        }
-
-        List<CouponTemplate> templates = templateMapper.selectList(
-                new LambdaQueryWrapper<CouponTemplate>()
-                        .eq(CouponTemplate::getSaleMode, 2)
-                        .eq(CouponTemplate::getStatus, 1)
-                        .gt(CouponTemplate::getEndAt, LocalDateTime.now())
-                        .orderByAsc(CouponTemplate::getId)
-                        .last("LIMIT " + reconcileBatchSize));
-
+        List<CouponTemplate> templates = activeFlashTemplates();
         int fixed = 0;
         for (CouponTemplate tpl : templates) {
+            // 只跳过「这个活动」有在途 claim 的对账，不再因为别的活动残留而全局跳过
+            Long pending = seckillService.pendingCount(tpl.getId());
+            if (pending != null && pending > 0) {
+                continue;
+            }
+
             int total = tpl.getTotalCount() == null ? 0 : tpl.getTotalCount();
             int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
             long expected = Math.max(0, total - issued);
@@ -146,5 +149,23 @@ public class SeckillMaintenanceJob {
             }
         }
         return fixed;
+    }
+
+    private List<CouponTemplate> flashTemplates() {
+        return templateMapper.selectList(
+                new LambdaQueryWrapper<CouponTemplate>()
+                        .eq(CouponTemplate::getSaleMode, 2)
+                        .orderByAsc(CouponTemplate::getId)
+                        .last("LIMIT " + reconcileBatchSize));
+    }
+
+    private List<CouponTemplate> activeFlashTemplates() {
+        return templateMapper.selectList(
+                new LambdaQueryWrapper<CouponTemplate>()
+                        .eq(CouponTemplate::getSaleMode, 2)
+                        .eq(CouponTemplate::getStatus, 1)
+                        .gt(CouponTemplate::getEndAt, LocalDateTime.now())
+                        .orderByAsc(CouponTemplate::getId)
+                        .last("LIMIT " + reconcileBatchSize));
     }
 }

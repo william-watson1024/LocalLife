@@ -7,6 +7,8 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.id.CanonicalId;
+import com.locallife.common.id.CanonicalIds;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.merchant.entity.Merchant;
@@ -322,7 +324,9 @@ public class OrderService {
         order.setDiscountAmount(discountAmount);
         order.setPayAmount(payAmount);
         order.setUserCouponId(lockedCouponId);
-        order.setRequestId(StringUtils.hasText(requestId) ? requestId : null);
+        // 兜底：即使绕过 OrderCreateService 直接调用，也保证落库的是 canonical requestId
+        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
+        order.setRequestId(canonicalRequestId == null ? null : canonicalRequestId.value());
         order.setStatus(Order.WAIT_PAY);
         order.setPayDeadline(LocalDateTime.now().plusSeconds(payTimeoutSeconds));
         orderMapper.insert(order);
