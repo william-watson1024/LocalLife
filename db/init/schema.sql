@@ -78,8 +78,13 @@ CREATE TABLE IF NOT EXISTS `coupon_template` (
   `per_user_limit`   INT           NOT NULL DEFAULT 1,
   `valid_days`       INT           NOT NULL DEFAULT 7,
   `status`           TINYINT       NOT NULL DEFAULT 1,
+  `sale_mode`        TINYINT       NOT NULL DEFAULT 1 COMMENT '1普通 2秒杀',
+  `start_at`         DATETIME      NULL COMMENT '秒杀开始时间',
+  `end_at`           DATETIME      NULL COMMENT '秒杀结束时间',
   `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  KEY `idx_flash` (`sale_mode`, `status`, `end_at`),
+  KEY `idx_merchant_status` (`merchant_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='券模板';
 
 CREATE TABLE IF NOT EXISTS `user_coupon` (
@@ -95,10 +100,27 @@ CREATE TABLE IF NOT EXISTS `user_coupon` (
   `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `used_at`          DATETIME      NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_template` (`user_id`, `template_id`),
+  KEY `idx_user_template` (`user_id`, `template_id`),
   KEY `idx_status_expire` (`status`, `expire_at`),
   KEY `idx_order_no` (`order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户券';
+
+CREATE TABLE IF NOT EXISTS `coupon_claim` (
+  `id`             BIGINT      NOT NULL AUTO_INCREMENT,
+  `claim_id`       VARCHAR(64) NOT NULL COMMENT '领取请求幂等键',
+  `user_id`        BIGINT      NOT NULL,
+  `template_id`    BIGINT      NOT NULL,
+  `user_coupon_id` BIGINT      NULL COMMENT '成功时对应的用户券',
+  `claim_count`    INT         NOT NULL DEFAULT 1 COMMENT '该用户对这张券的第几次领取',
+  `status`         TINYINT     NOT NULL COMMENT '1成功 2失败',
+  `fail_reason`    VARCHAR(64) NULL COMMENT 'SOLD_OUT/ENDED/OFF_SHELF/LIMIT_REACHED/TIMEOUT',
+  `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_claim_id` (`claim_id`),
+  KEY `idx_user_created` (`user_id`, `created_at`),
+  KEY `idx_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='秒杀领取记录';
 
 CREATE TABLE IF NOT EXISTS `orders` (
   `id`              BIGINT        NOT NULL AUTO_INCREMENT,

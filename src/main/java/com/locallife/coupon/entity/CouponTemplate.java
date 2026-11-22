@@ -19,6 +19,12 @@ public class CouponTemplate {
     private Integer perUserLimit;
     private Integer validDays;
     private Integer status;
+    /** 1 普通券，2 秒杀券 */
+    private Integer saleMode;
+    /** 秒杀开始时间；普通券为空 */
+    private LocalDateTime startAt;
+    /** 秒杀结束时间；普通券为空 */
+    private LocalDateTime endAt;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
 }
