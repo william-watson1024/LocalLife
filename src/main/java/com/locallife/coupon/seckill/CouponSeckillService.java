@@ -175,6 +175,19 @@ public class CouponSeckillService {
 
         return switch ((int) r[0]) {
             case 1 -> {
+                // 预扣成功不代表这是一次新请求：claim 缓存可能被删/过期，而 MySQL 已经有终态。
+                // 先回查 uk_claim_id；有终态就撤销这次预扣，按 DB 结果返回，绝不能继续发 MQ。
+                CouponClaim dbClaim;
+                try {
+                    dbClaim = claimMapper.selectByClaimId(claimId.value());
+                } catch (RuntimeException e) {
+                    log.error("[秒杀] 预扣后查 DB 终态失败，撤销本次预扣 claimId={}", claimId.value(), e);
+                    compensate(templateId, userId, claimId.value(), "DUP_CHECK_FAILED", "increment");
+                    throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+                }
+                if (dbClaim != null) {
+                    yield resolveExistingAfterPreDeduct(dbClaim, claimId, userId, templateId);
+                }
                 SeckillClaimMessage message = new SeckillClaimMessage(
                         claimId.value(), userId, templateId, now,
                         now + TimeUnit.DAYS.toMillis(Math.max(1, meta.validDays())),
@@ -227,6 +240,33 @@ public class CouponSeckillService {
         }
     }
 
+    /**
+     * 预扣后才发现的 DB 终态：这次 Lua 不是新 claim，必须把刚扣的库存/次数还回去，
+     * 再用 DB 行修正 Redis，并按 DB 结果返回。
+     * <p>
+     * 这里同时覆盖两种缓存缺失后的重放：
+     * <ul>
+     *   <li>同券同 requestId：补偿后返回原 SUCCESS/FAILED，用户限领次数不被吃掉；</li>
+     *   <li>换券同 requestId：补偿新券的预扣，返回 400，新券的 pending 不会留下。</li>
+     * </ul>
+     */
+    private SeckillStartResult resolveExistingAfterPreDeduct(CouponClaim existing, CanonicalId claimId,
+                                                              Long userId, Long templateId) {
+        compensate(templateId, userId, claimId.value(), "DUPLICATE", "increment");
+        finishClaim(existing, claimId.value());
+
+        if (!userId.equals(existing.getUserId())) {
+            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+        }
+        if (existing.getTemplateId() != null && !existing.getTemplateId().equals(templateId)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
+        }
+        boolean success = existing.getStatus() != null && existing.getStatus() == CouponClaim.SUCCESS;
+        return new SeckillStartResult(existing.getClaimId(), success ? SUCCESS : FAILED,
+                existing.getTemplateId(), existing.getUserCouponId(), existing.getFailReason(),
+                currentStock(templateId));
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     private long[] runClaim(CanonicalId claimId, Long userId, Long templateId, SeckillMeta meta, long now) {
         long activityExpire = meta.endAt() > 0 ? meta.endAt() : now + TimeUnit.DAYS.toMillis(7);
@@ -259,6 +299,18 @@ public class CouponSeckillService {
         if (state.templateId() != null && !state.templateId().equals(templateId)) {
             throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
         }
+        // Redis 可能因为一次失败的补偿而停在 FAILED；MySQL 的 SUCCESS 才是最终结果
+        if (FAILED.equals(state.status())) {
+            CouponClaim db = claimMapper.selectByClaimId(state.claimId());
+            if (db != null && db.getStatus() != null && db.getStatus() == CouponClaim.SUCCESS) {
+                if (!userId.equals(db.getUserId())) {
+                    throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+                }
+                finishClaim(db, state.claimId());
+                return new SeckillStartResult(db.getClaimId(), SUCCESS, db.getTemplateId(),
+                        db.getUserCouponId(), null, null);
+            }
+        }
         return new SeckillStartResult(state.claimId(), state.status(), state.templateId(),
                 state.userCouponId(), state.reason(), null);
     }
@@ -278,6 +330,17 @@ public class CouponSeckillService {
         if (state != null) {
             if (!userId.equals(state.userId())) {
                 throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+            }
+            // 与 replay 同理：FAILED 的 Redis 状态可能是补偿留下的，DB SUCCESS 优先
+            if (FAILED.equals(state.status())) {
+                CouponClaim db = claimMapper.selectByClaimId(state.claimId());
+                if (db != null && db.getStatus() != null && db.getStatus() == CouponClaim.SUCCESS) {
+                    if (!userId.equals(db.getUserId())) {
+                        throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+                    }
+                    return new SeckillClaimStatus(db.getClaimId(), db.getTemplateId(), SUCCESS,
+                            db.getUserCouponId(), null, db.getClaimCount());
+                }
             }
             return new SeckillClaimStatus(state.claimId(), state.templateId(), state.status(),
                     state.userCouponId(), state.reason(), state.claimCount());
