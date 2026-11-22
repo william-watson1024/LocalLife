@@ -11,8 +11,8 @@ import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -27,9 +27,14 @@ public class CouponService {
     private final AbuseGuard abuseGuard;
 
     public PageResult<CouponTemplate> listTemplates(PageQuery query) {
+        LocalDateTime now = LocalDateTime.now();
         return PageResult.of(templateMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<CouponTemplate>()
                         .eq(CouponTemplate::getStatus, 1)
+                        // 秒杀券还没开始也要展示（前端倒计时），但已结束的不再出现
+                        .and(w -> w.eq(CouponTemplate::getSaleMode, 1)
+                                .or()
+                                .gt(CouponTemplate::getEndAt, now))
                         .orderByAsc(CouponTemplate::getThresholdAmount)
                         .orderByAsc(CouponTemplate::getId)));
     }
@@ -48,7 +53,17 @@ public class CouponService {
                         .orderByDesc(UserCoupon::getId)));
     }
 
-    @Transactional
+    /**
+     * 普通领券。秒杀券不走这里，必须去 {@code /seckill} 走 Redis 预扣。
+     * <p>
+     * 多张领取的并发正确性靠两件事：
+     * <ol>
+     *   <li>{@code deductIssuedCount} 先锁住模板行，所有领取按模板串行；</li>
+     *   <li>用户已领数量用当前读（READ_COMMITTED）数，RR 快照会漏掉并发已提交的券。</li>
+     * </ol>
+     * 超限抛异常，整个事务回滚，刚扣的发行量一起退回去。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public UserCoupon receive(Long userId, Long templateId) {
         // 先限流、再扣发行量：被频控挡下的请求连库存都不该碰
         abuseGuard.checkCouponReceive(userId);
@@ -57,10 +72,22 @@ public class CouponService {
         if (tpl == null || tpl.getStatus() == null || tpl.getStatus() != 1) {
             throw new BizException(ResultCode.NOT_FOUND, "coupon not found");
         }
+        if (Integer.valueOf(2).equals(tpl.getSaleMode())) {
+            throw new BizException(ResultCode.BIZ_ERROR, "该券为秒杀券，请到券页抢购");
+        }
 
         int affected = templateMapper.deductIssuedCount(templateId);
         if (affected == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "sold out");
+        }
+
+        int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1
+                ? 1 : tpl.getPerUserLimit();
+        Long owned = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
+                .eq(UserCoupon::getUserId, userId)
+                .eq(UserCoupon::getTemplateId, templateId));
+        if (owned != null && owned >= limit) {
+            throw new BizException(ResultCode.BIZ_ERROR, "最多领取 " + limit + " 张");
         }
 
         UserCoupon uc = new UserCoupon();
@@ -71,11 +98,7 @@ public class CouponService {
         uc.setDiscountAmount(tpl.getDiscountAmount());
         uc.setStatus(0);
         uc.setExpireAt(LocalDateTime.now().plusDays(tpl.getValidDays()));
-        try {
-            userCouponMapper.insert(uc);
-        } catch (DuplicateKeyException e) {
-            throw new BizException(ResultCode.BIZ_ERROR, "already received");
-        }
+        userCouponMapper.insert(uc);
         return uc;
     }
 }
