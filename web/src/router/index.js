@@ -15,6 +15,7 @@ const routes = [
   // 商户端独立登录：public 只表示不要求 C 端 token，页面自己判断商户登录态。
   // merchant: true 让 App.vue 隐藏 C 端导航；新增商户页时记得带上这个标记。
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },
+  { path: '/merchant/coupons', component: () => import('../views/MerchantCoupons.vue'), meta: { public: true, merchant: true, title: '商户券管理' } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 

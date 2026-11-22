@@ -97,6 +97,13 @@ export const api = {
   couponTemplates: (params) => request('/coupons/templates?' + qs(params)),
   myCoupons: (params) => request('/coupons/mine?' + qs(params)),
   receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
+  seckillCoupon: (id, requestId) => request('/coupons/' + id + '/seckill', {
+    method: 'POST',
+    body: { requestId }
+  }),
+  seckillClaim: (claimId) => request('/coupons/seckill/claims/' + encodeURIComponent(claimId), {
+    silent: true
+  }),
 
   myOrders: (params) => request('/orders/mine?' + qs(params)),
   order: (no) => request('/orders/' + no),
@@ -146,7 +153,15 @@ export const merchantApi = {
   login: (d) => request('/merchant/auth/login', { method: 'POST', body: d }),
   preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
-  today: () => merchantRequest('/merchant/verifications/today')
+  today: () => merchantRequest('/merchant/verifications/today'),
+
+  // 商户券管理：merchantId 永远由后端从 token 取
+  coupons: (params) => merchantRequest('/merchant/coupons?' + qs(params)),
+  createCoupon: (d) => merchantRequest('/merchant/coupons', { method: 'POST', body: d }),
+  updateCouponStatus: (id, status) => merchantRequest(
+    '/merchant/coupons/' + id + '/status',
+    { method: 'PATCH', body: { status } }
+  )
 }
 
 /**
