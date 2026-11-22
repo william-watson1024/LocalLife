@@ -9,6 +9,10 @@ const templates = ref([])
 const initialLoading = ref(true)
 const receiving = ref(null)
 const claiming = ref(null)
+// 券页生命周期内保留每个模板的 requestId/claimId：
+// - POST 结果未知时复用原 requestId，避免一次点击意图变成两次；
+// - 已 QUEUED 时直接轮询原 claim，不重新 POST。
+const flashClaims = ref({})
 const tab = ref('available')
 // 一个模板可能领多张，这里记「模板 id → 已领数量」，不能再用 Set 只看有没有领过
 const claimedCounts = ref({})
@@ -131,7 +135,7 @@ function reasonText(reason) {
   return map[reason] || '领取失败，请稍后重试'
 }
 
-async function pollClaim(claimId) {
+async function pollClaim(claimId, templateId) {
   // 先密后疏：consumer 正常是毫秒级，10 秒还没结果就提示稍后看我的券
   for (let i = 0; i < 20; i++) {
     await sleep(500)
@@ -143,51 +147,95 @@ async function pollClaim(claimId) {
       continue
     }
     if (state.status === 'SUCCESS') {
+      clearFlashClaim(templateId)
       ElMessage.success('已抢到，去「我的券」看看')
       await refreshAll()
       return
     }
     if (state.status === 'FAILED') {
+      clearFlashClaim(templateId)
       ElMessage.warning(reasonText(state.reason))
       await refreshAll()
       return
     }
     if (state.status === 'UNKNOWN' && i >= 6) break
+    if (state.status === 'QUEUED') {
+      setFlashClaim(templateId, { ...flashClaims.value[templateId], claimId, status: 'QUEUED' })
+    }
   }
   ElMessage.info('已受理，正在发放，请稍后到「我的券」查看')
   await refreshAll()
 }
 
+function setFlashClaim(templateId, value) {
+  flashClaims.value = { ...flashClaims.value, [templateId]: value }
+}
+
+function clearFlashClaim(templateId) {
+  if (!flashClaims.value[templateId]) return
+  const next = { ...flashClaims.value }
+  delete next[templateId]
+  flashClaims.value = next
+}
+
 async function seckill(t) {
   if (claiming.value) return
+  const current = flashClaims.value[t.id]
+
+  // 已经受理过：查原 claim，不要换新 requestId 再 POST
+  if (current?.claimId && (current.status === 'QUEUED' || current.status === 'UNKNOWN')) {
+    claiming.value = t.id
+    try {
+      ElMessage.info('已受理，正在确认发放结果')
+      await pollClaim(current.claimId, t.id)
+    } finally {
+      claiming.value = null
+    }
+    return
+  }
+
   claiming.value = t.id
+  // 结果未知期间沿用同一个 requestId；只有明确终态后才换新 ID
+  const requestId = current?.requestId || newRequestId()
+  setFlashClaim(t.id, { requestId, claimId: null, status: 'SUBMITTING' })
   try {
-    const res = await api.seckillCoupon(t.id, newRequestId())
+    const res = await api.seckillCoupon(t.id, requestId)
     if (res.status === 'SUCCESS') {
+      clearFlashClaim(t.id)
       ElMessage.success('已抢到')
       await refreshAll()
       return
     }
     if (res.status === 'FAILED') {
+      clearFlashClaim(t.id)
       ElMessage.warning(reasonText(res.reason))
       await refreshAll()
       return
     }
-    ElMessage.success('抢购成功，正在发放')
-    await pollClaim(res.claimId)
-  } catch { /* 已提示 */ } finally {
+    setFlashClaim(t.id, { requestId, claimId: res.claimId, status: 'QUEUED' })
+    ElMessage.success('已受理，正在发放')
+    await pollClaim(res.claimId, t.id)
+  } catch {
+    // 响应可能丢了；保留 requestId，再点一次会沿用原 ID，由后端按 MySQL 终态找回
+    const cur = flashClaims.value[t.id]
+    if (cur) setFlashClaim(t.id, { ...cur, status: 'UNKNOWN' })
+    ElMessage.info('结果未知，请再点一次；会沿用原请求，不会重复领券')
+  } finally {
     claiming.value = null
   }
 }
 
 function buttonText(t) {
   if (isFlash(t)) {
+    const tracked = flashClaims.value[t.id]
+    if (tracked?.status === 'QUEUED') return '已受理'
+    if (tracked?.status === 'UNKNOWN') return '重试'
+    if (claiming.value === t.id) return '抢购中…'
     const state = flashState(t)
     if (state === 'NOT_STARTED') return '未开始'
     if (state === 'ENDED') return '已结束'
     if (state === 'OWNED') return '已领满'
     if (state === 'SOLD_OUT') return '已抢完'
-    if (claiming.value === t.id) return '抢购中…'
     return claimed(t) > 0 ? '再抢一张' : '立即抢'
   }
   if (reached(t)) return claimed(t) > 0 ? '已领满' : '已领取'
@@ -198,7 +246,11 @@ function buttonText(t) {
 
 function buttonDisabled(t) {
   if (isFlash(t)) {
-    return flashState(t) !== 'READY' || claiming.value === t.id
+    if (claiming.value === t.id) return true
+    const tracked = flashClaims.value[t.id]
+    // 已受理/结果未知时允许点击：只查原 claim 或用原 requestId 重试，不会新开一次
+    if (tracked?.claimId || tracked?.status === 'UNKNOWN') return false
+    return flashState(t) !== 'READY'
   }
   return reached(t) || remain(t) <= 0 || receiving.value === t.id
 }

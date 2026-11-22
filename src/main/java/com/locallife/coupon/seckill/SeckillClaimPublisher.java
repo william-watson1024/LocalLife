@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.apache.rocketmq.spring.support.RocketMQHeaders;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,7 +52,13 @@ public class SeckillClaimPublisher {
                 .setHeader(RocketMQHeaders.KEYS, message.claimId())
                 .build();
         try {
-            rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
+            SendResult result = rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
+            // syncSend 返回只代表 broker ack；非 SEND_OK 不能当成已受理。
+            // 本地 broker 是 ASYNC_FLUSH，SEND_OK 也不等于落盘；真正的发券终态仍由 DB 唯一键裁决。
+            if (result == null || result.getSendStatus() != SendStatus.SEND_OK) {
+                String status = result == null ? "null" : String.valueOf(result.getSendStatus());
+                throw new IllegalStateException("秒杀消息发送状态非 SEND_OK: " + status);
+            }
         } catch (RuntimeException e) {
             log.warn("[秒杀] 消息发送失败 claimId={}", message.claimId(), e);
             throw new IllegalStateException("秒杀消息发送失败", e);
