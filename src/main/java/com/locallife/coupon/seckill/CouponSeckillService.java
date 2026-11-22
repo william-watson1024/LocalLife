@@ -1,0 +1,517 @@
+package com.locallife.coupon.seckill;
+
+import com.locallife.common.api.ResultCode;
+import com.locallife.common.exception.BizException;
+import com.locallife.common.security.AbuseGuard;
+import com.locallife.coupon.entity.CouponClaim;
+import com.locallife.coupon.entity.CouponTemplate;
+import com.locallife.coupon.mapper.CouponClaimMapper;
+import com.locallife.coupon.mapper.CouponTemplateMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/**
+ * 秒杀主链路：Redis 预扣、claim 状态、补偿、库存对账。
+ * <p>
+ * 这里只负责「抢」和「查结果」；真正落库在 {@link SeckillClaimWriter}（consumer 调用）。
+ * DB 是唯一权威：Redis 的库存/次数只是高并发下的前置闸门，任何不一致最多导致少发，
+ * 不会导致超发——consumer 还要过 MySQL 条件 UPDATE 和用户计数。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class CouponSeckillService {
+
+    public static final String QUEUED = "QUEUED";
+    public static final String SUCCESS = "SUCCESS";
+    public static final String FAILED = "FAILED";
+    public static final String UNKNOWN = "UNKNOWN";
+
+    private static final Pattern CLAIM_ID = Pattern.compile("^[A-Za-z0-9_-]{8,64}$");
+
+    private final StringRedisTemplate redis;
+    private final CouponTemplateMapper templateMapper;
+    private final CouponClaimMapper claimMapper;
+    private final AbuseGuard abuseGuard;
+    private final SeckillClaimPublisher publisher;
+    private final RedisScript<Long> seckillInit;
+    @SuppressWarnings("rawtypes")
+    private final RedisScript<List> seckillClaim;
+    private final RedisScript<Long> seckillCompensate;
+
+    @Value("${coupon.seckill.enabled:true}")
+    private boolean enabled;
+    @Value("${coupon.seckill.claim-ttl-hours:168}")
+    private long claimTtlHours;
+    @Value("${coupon.seckill.stock-ttl-padding-hours:24}")
+    private long stockTtlPaddingHours;
+
+    // ------------------------------------------------------------------
+    // 活动预热 / 清理
+    // ------------------------------------------------------------------
+
+    /** 把模板的库存、时间窗、限领和券快照写进 Redis；force 用于重新上架时覆盖旧库存。 */
+    public void prepare(CouponTemplate tpl, boolean force) {
+        if (tpl == null || tpl.getId() == null || !isFlash(tpl)) return;
+
+        long now = System.currentTimeMillis();
+        long start = millis(tpl.getStartAt());
+        long end = millis(tpl.getEndAt());
+        long expireAt = Math.max(now, end) + TimeUnit.HOURS.toMillis(stockTtlPaddingHours);
+        int total = nvl(tpl.getTotalCount());
+        int stock = Math.max(0, total - nvl(tpl.getIssuedCount()));
+        String key = SeckillKeys.coupon(tpl.getId());
+
+        if (force) {
+            redis.delete(key);
+        }
+        redis.execute(seckillInit,
+                List.of(key, SeckillKeys.users(tpl.getId())),
+                String.valueOf(stock),
+                String.valueOf(start),
+                String.valueOf(end),
+                String.valueOf(total),
+                String.valueOf(limit(tpl)),
+                tpl.getMerchantId() == null ? "" : String.valueOf(tpl.getMerchantId()),
+                amount(tpl.getThresholdAmount()),
+                amount(tpl.getDiscountAmount()),
+                String.valueOf(nvl(tpl.getValidDays())),
+                String.valueOf(expireAt));
+    }
+
+    /** 下架时只删活动快照；用户已领次数保留，重新上架后仍然限领。 */
+    public void evict(Long templateId) {
+        try {
+            redis.delete(SeckillKeys.coupon(templateId));
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 清理活动缓存失败 templateId={}", templateId, e);
+        }
+    }
+
+    /** 读活动快照；miss 时按需从 DB 重建。返回 null 表示不是可抢的秒杀券。 */
+    public SeckillMeta readMeta(Long templateId, boolean prepareOnMiss) {
+        Map<Object, Object> map = redis.opsForHash().entries(SeckillKeys.coupon(templateId));
+        if (map.isEmpty()) {
+            if (!prepareOnMiss) return null;
+            CouponTemplate tpl = templateMapper.selectById(templateId);
+            if (tpl == null || !isFlash(tpl) || tpl.getStatus() == null || tpl.getStatus() != 1) {
+                return null;
+            }
+            prepare(tpl, false);
+            map = redis.opsForHash().entries(SeckillKeys.coupon(templateId));
+            if (map.isEmpty()) return null;
+        }
+        return parseMeta(templateId, map);
+    }
+
+    // ------------------------------------------------------------------
+    // 抢券
+    // ------------------------------------------------------------------
+
+    public SeckillStartResult claim(Long userId, Long templateId, String requestId) {
+        if (!enabled) {
+            throw new BizException(ResultCode.BIZ_ERROR, "秒杀暂未开放");
+        }
+        String claimId = claimId(requestId);
+
+        SeckillClaimState existing;
+        try {
+            existing = readClaim(claimId);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 读取 claim 失败 claimId={}", claimId, e);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+        }
+        if (existing != null) {
+            return replay(existing, userId, templateId);
+        }
+
+        abuseGuard.checkCouponSeckill(userId);
+
+        SeckillMeta meta;
+        try {
+            meta = readMeta(templateId, true);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 读取活动缓存失败 templateId={}", templateId, e);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+        }
+        if (meta == null) {
+            throw new BizException(ResultCode.BIZ_ERROR, "该券不是秒杀券或已下架");
+        }
+
+        long now = System.currentTimeMillis();
+        if (!meta.started(now)) {
+            throw new BizException(ResultCode.BIZ_ERROR, "活动未开始");
+        }
+        if (meta.ended(now)) {
+            throw new BizException(ResultCode.BIZ_ERROR, "活动已结束");
+        }
+
+        long[] r = runClaim(claimId, userId, templateId, meta, now);
+        if (r[0] == -1) {
+            // 活动 key 在读出 meta 之后被删/过期：按 DB 重建一次再试
+            CouponTemplate tpl = templateMapper.selectById(templateId);
+            if (tpl != null) prepare(tpl, false);
+            r = runClaim(claimId, userId, templateId, meta, now);
+        }
+
+        return switch ((int) r[0]) {
+            case 1 -> {
+                SeckillClaimMessage message = new SeckillClaimMessage(
+                        claimId, userId, templateId, now,
+                        now + TimeUnit.DAYS.toMillis(Math.max(1, meta.validDays())),
+                        (int) r[2], meta.perUserLimit(), meta.merchantId(),
+                        meta.thresholdAmount(), meta.discountAmount(), meta.validDays());
+                try {
+                    publisher.send(message);
+                } catch (RuntimeException e) {
+                    log.warn("[秒杀] MQ 发送失败，回补 templateId={} claimId={}", templateId, claimId, e);
+                    try {
+                        compensate(meta, userId, claimId, "SEND_FAILED", "increment");
+                    } catch (RuntimeException compensationFailure) {
+                        log.error("[秒杀] 发送失败后补偿也失败 claimId={}", claimId, compensationFailure);
+                    }
+                    throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
+                }
+                yield new SeckillStartResult(claimId, QUEUED, templateId, null, null, r[1]);
+            }
+            case 5 -> {
+                SeckillClaimState state = readClaim(claimId);
+                if (state != null) yield replay(state, userId, templateId);
+                throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+            }
+            case 3 -> throw new BizException(ResultCode.BIZ_ERROR, "活动未开始");
+            case 4 -> throw new BizException(ResultCode.BIZ_ERROR, "活动已结束");
+            case 0 -> throw new BizException(ResultCode.BIZ_ERROR, "该券已抢完");
+            case 2 -> throw new BizException(ResultCode.BIZ_ERROR,
+                    "最多领取 " + meta.perUserLimit() + " 张");
+            default -> throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+        };
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private long[] runClaim(String claimId, Long userId, Long templateId, SeckillMeta meta, long now) {
+        long activityExpire = meta.endAt() > 0 ? meta.endAt() : now + TimeUnit.DAYS.toMillis(7);
+        try {
+            List<?> raw = redis.execute(seckillClaim,
+                    List.of(SeckillKeys.coupon(templateId),
+                            SeckillKeys.users(templateId),
+                            SeckillKeys.claim(claimId),
+                            SeckillKeys.PENDING),
+                    String.valueOf(userId),
+                    String.valueOf(now),
+                    claimId,
+                    String.valueOf(templateId),
+                    String.valueOf(TimeUnit.HOURS.toMillis(claimTtlHours)),
+                    String.valueOf(activityExpire));
+            if (raw == null || raw.size() < 3) {
+                throw new IllegalStateException("秒杀脚本未返回结果");
+            }
+            return new long[]{asLong(raw.get(0)), asLong(raw.get(1)), asLong(raw.get(2))};
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] Lua 预扣失败 templateId={} claimId={}", templateId, claimId, e);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
+        }
+    }
+
+    private SeckillStartResult replay(SeckillClaimState state, Long userId, Long templateId) {
+        if (!userId.equals(state.userId())) {
+            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+        }
+        if (state.templateId() != null && !state.templateId().equals(templateId)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "requestId 已用于其他券");
+        }
+        return new SeckillStartResult(state.claimId(), state.status(), state.templateId(),
+                state.userCouponId(), state.reason(), null);
+    }
+
+    // ------------------------------------------------------------------
+    // 状态查询
+    // ------------------------------------------------------------------
+
+    public SeckillClaimStatus status(Long userId, String claimId) {
+        String id = validateClaimId(claimId);
+        SeckillClaimState state = null;
+        try {
+            state = readClaim(id);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 查询 claim 缓存失败 claimId={}", id, e);
+        }
+        if (state != null) {
+            if (!userId.equals(state.userId())) {
+                throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+            }
+            return new SeckillClaimStatus(id, state.templateId(), state.status(),
+                    state.userCouponId(), state.reason(), state.claimCount());
+        }
+
+        CouponClaim claim = claimMapper.selectByClaimId(id);
+        if (claim == null) {
+            return new SeckillClaimStatus(id, null, UNKNOWN, null, null, null);
+        }
+        if (!userId.equals(claim.getUserId())) {
+            throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+        }
+        return new SeckillClaimStatus(id, claim.getTemplateId(),
+                claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS ? SUCCESS : FAILED,
+                claim.getUserCouponId(), claim.getFailReason(), claim.getClaimCount());
+    }
+
+    // ------------------------------------------------------------------
+    // consumer 回写 / 补偿
+    // ------------------------------------------------------------------
+
+    /** consumer 落库成功：claim 置 SUCCESS，并把待处理 claim 从 pending 移走。 */
+    public void markSuccess(CouponClaim claim) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("status", SUCCESS);
+        fields.put("templateId", String.valueOf(claim.getTemplateId()));
+        fields.put("userId", String.valueOf(claim.getUserId()));
+        if (claim.getUserCouponId() != null) {
+            fields.put("userCouponId", String.valueOf(claim.getUserCouponId()));
+        }
+        if (claim.getClaimCount() != null) {
+            fields.put("claimCount", String.valueOf(claim.getClaimCount()));
+        }
+        putClaimFields(claim.getClaimId(), fields);
+        removePending(claim.getClaimId());
+    }
+
+    /** claim 已是失败终态：只保证 Redis 状态一致，不动库存。 */
+    public void markFailed(CouponClaim claim) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("status", FAILED);
+        fields.put("templateId", String.valueOf(claim.getTemplateId()));
+        fields.put("userId", String.valueOf(claim.getUserId()));
+        if (claim.getFailReason() != null) {
+            fields.put("reason", claim.getFailReason());
+        }
+        if (claim.getClaimCount() != null) {
+            fields.put("claimCount", String.valueOf(claim.getClaimCount()));
+        }
+        putClaimFields(claim.getClaimId(), fields);
+        removePending(claim.getClaimId());
+    }
+
+    /**
+     * 消费失败/重复消息时，如果 Redis 里仍是 QUEUED，补一次库存/次数回退。
+     * 已经 SUCCESS/FAILED 的直接跳过，避免重投把库存加回去。
+     */
+    public void compensateIfQueued(CouponClaim claim) {
+        SeckillClaimState state = readClaim(claim.getClaimId());
+        if (state == null) {
+            // claim 缓存已过期：不再补偿，避免对已经处理过的 claim 二次回补；库存由对账修正
+            removePending(claim.getClaimId());
+            return;
+        }
+        if (!QUEUED.equals(state.status())) {
+            removePending(claim.getClaimId());
+            return;
+        }
+        compensate(claim.getTemplateId(), claim.getUserId(), claim.getClaimId(),
+                claim.getFailReason() == null ? "FAILED" : claim.getFailReason(),
+                stockMode(claim.getFailReason()));
+    }
+
+    /** API 发送 MQ 失败、consumer 业务失败、看门狗超时时调用。 */
+    public void compensate(SeckillMeta meta, Long userId, String claimId, String reason, String stockMode) {
+        long total = meta == null ? 0 : meta.total();
+        Long templateId = meta == null ? null : meta.templateId();
+        if (templateId == null) {
+            throw new IllegalArgumentException("templateId required");
+        }
+        executeCompensate(templateId, userId, claimId, total, reason, stockMode);
+    }
+
+    public void compensate(Long templateId, Long userId, String claimId, String reason, String stockMode) {
+        SeckillMeta meta = null;
+        try {
+            meta = readMeta(templateId, false);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 补偿前读活动缓存失败 templateId={}", templateId, e);
+        }
+        long total = meta != null ? meta.total() : 0;
+        executeCompensate(templateId, userId, claimId, total, reason, stockMode);
+    }
+
+    private void executeCompensate(Long templateId, Long userId, String claimId, long total,
+                                   String reason, String stockMode) {
+        redis.execute(seckillCompensate,
+                List.of(SeckillKeys.coupon(templateId),
+                        SeckillKeys.users(templateId),
+                        SeckillKeys.claim(claimId),
+                        SeckillKeys.PENDING),
+                String.valueOf(userId),
+                claimId,
+                String.valueOf(total),
+                reason,
+                stockMode,
+                String.valueOf(TimeUnit.HOURS.toMillis(claimTtlHours)));
+    }
+
+    public static String stockMode(String reason) {
+        return switch (reason == null ? "" : reason) {
+            case "SOLD_OUT", "ENDED", "OFF_SHELF", "NOT_STARTED", "INVALID" -> "zero";
+            default -> "increment";
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // 对账/看门狗辅助
+    // ------------------------------------------------------------------
+
+    public Set<String> overduePending(long cutoffMillis, int limit) {
+        return redis.opsForZSet().rangeByScore(SeckillKeys.PENDING, 0, cutoffMillis, 0, limit);
+    }
+
+    public Long pendingCount() {
+        return redis.opsForZSet().zCard(SeckillKeys.PENDING);
+    }
+
+    public SeckillClaimState claimState(String claimId) {
+        return readClaim(claimId);
+    }
+
+    public Long currentStock(Long templateId) {
+        Object value = redis.opsForHash().get(SeckillKeys.coupon(templateId), "stock");
+        return value == null ? null : parseLong(value);
+    }
+
+    public void setStock(Long templateId, long remaining) {
+        redis.opsForHash().put(SeckillKeys.coupon(templateId), "stock", String.valueOf(Math.max(0, remaining)));
+    }
+
+    public void removePending(String claimId) {
+        redis.opsForZSet().remove(SeckillKeys.PENDING, claimId);
+    }
+
+    public String claimIdOf(String requestId) {
+        return claimId(requestId);
+    }
+
+    // ------------------------------------------------------------------
+    // 解析
+    // ------------------------------------------------------------------
+
+    private SeckillClaimState readClaim(String claimId) {
+        Map<Object, Object> map = redis.opsForHash().entries(SeckillKeys.claim(claimId));
+        if (map.isEmpty()) return null;
+        return new SeckillClaimState(
+                claimId,
+                parseLong(map.get("userId")),
+                parseLong(map.get("templateId")),
+                map.get("status") == null ? QUEUED : String.valueOf(map.get("status")),
+                map.get("reason") == null ? null : String.valueOf(map.get("reason")),
+                parseLong(map.get("userCouponId")),
+                parseInt(map.get("claimCount")));
+    }
+
+    private void putClaimFields(String claimId, Map<String, String> fields) {
+        String key = SeckillKeys.claim(claimId);
+        redis.opsForHash().putAll(key, fields);
+        redis.expire(key, claimTtlHours, TimeUnit.HOURS);
+    }
+
+    private SeckillMeta parseMeta(Long templateId, Map<Object, Object> map) {
+        return new SeckillMeta(
+                templateId,
+                value(map, "stock"),
+                value(map, "start"),
+                value(map, "end"),
+                (int) value(map, "total"),
+                (int) Math.max(1, value(map, "perUserLimit")),
+                parseLong(map.get("merchantId")),
+                decimal(map.get("thresholdAmount")),
+                decimal(map.get("discountAmount")),
+                (int) Math.max(1, value(map, "validDays")));
+    }
+
+    private static long value(Map<Object, Object> map, String field) {
+        Long v = parseLong(map.get(field));
+        return v == null ? 0 : v;
+    }
+
+    private static Long parseLong(Object value) {
+        if (value == null) return null;
+        if (value instanceof Number n) return n.longValue();
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty()) return null;
+        try {
+            return Long.parseLong(text);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static Integer parseInt(Object value) {
+        Long v = parseLong(value);
+        return v == null ? null : v.intValue();
+    }
+
+    private static BigDecimal decimal(Object value) {
+        if (value == null) return BigDecimal.ZERO;
+        try {
+            return new BigDecimal(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private static long asLong(Object value) {
+        Long v = parseLong(value);
+        return v == null ? 0 : v;
+    }
+
+    private static String amount(BigDecimal value) {
+        return value == null ? "0.00" : value.toPlainString();
+    }
+
+    private static long millis(LocalDateTime time) {
+        return time == null ? 0 : time.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    private static int nvl(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private static int limit(CouponTemplate tpl) {
+        Integer value = tpl.getPerUserLimit();
+        return value == null || value < 1 ? 1 : value;
+    }
+
+    private static boolean isFlash(CouponTemplate tpl) {
+        return Integer.valueOf(2).equals(tpl.getSaleMode());
+    }
+
+    private String claimId(String requestId) {
+        if (requestId == null || requestId.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        String id = requestId.trim();
+        if (!CLAIM_ID.matcher(id).matches()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "requestId 不合法");
+        }
+        return id;
+    }
+
+    private String validateClaimId(String claimId) {
+        if (claimId == null || !CLAIM_ID.matcher(claimId).matches()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "claimId 不合法");
+        }
+        return claimId;
+    }
+}

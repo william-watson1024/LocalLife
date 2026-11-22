@@ -49,20 +49,33 @@ public class AbuseGuard {
     @Value("${abuse.coupon-receive.window-seconds:60}")
     private long couponReceiveWindow;
 
+    @Value("${abuse.coupon-seckill.max:10}")
+    private int couponSeckillMax;
+    @Value("${abuse.coupon-seckill.window-seconds:60}")
+    private long couponSeckillWindow;
+
     /** 下单接口请求：默认 10 次/分钟/用户，在账号状态查库之前执行。 */
     public void checkOrderCreate(Long userId) {
         hit("order:create", userId, orderCreateMax, orderCreateWindow,
-                "下单请求过于频繁，请 %d 秒后再试", true);
+                "下单请求过于频繁，请 %d 秒后再试", true,
+                "下单服务暂不可用，请稍后重试");
     }
 
     /** 领券：默认 5 次/分钟/用户 */
     public void checkCouponReceive(Long userId) {
         hit("coupon:receive", userId, couponReceiveMax, couponReceiveWindow,
-                "领取过于频繁，请 %d 秒后再试", false);
+                "领取过于频繁，请 %d 秒后再试", false, null);
+    }
+
+    /** 秒杀：默认 10 次/分钟/用户；Redis 故障时拒绝，避免绕过预扣直接打 DB。 */
+    public void checkCouponSeckill(Long userId) {
+        hit("coupon:seckill", userId, couponSeckillMax, couponSeckillWindow,
+                "抢购过于频繁，请 %d 秒后再试", true,
+                "秒杀服务暂不可用，请稍后再试");
     }
 
     private void hit(String bucket, Long subject, int max, long windowSeconds, String message,
-                     boolean rejectOnFailure) {
+                     boolean rejectOnFailure, String failureMessage) {
         // 阈值配成 0 或负数等于关闭这条限流
         if (max <= 0 || subject == null) return;
 
@@ -76,7 +89,8 @@ public class AbuseGuard {
             log.warn("[防刷] 计数失败 bucket={} subject={} rejectOnFailure={}",
                     bucket, subject, rejectOnFailure, e);
             if (rejectOnFailure) {
-                throw new BizException(ResultCode.SYSTEM_ERROR, "下单服务暂不可用，请稍后重试");
+                throw new BizException(ResultCode.SYSTEM_ERROR,
+                        failureMessage == null ? "服务暂不可用，请稍后重试" : failureMessage);
             }
             return;
         }

@@ -51,6 +51,25 @@ public class RedisScripts {
         return script("lua/sms_issue.lua", Long.class);
     }
 
+    /** 秒杀活动缓存初始化：key 不存在才写，避免覆盖已扣库存 */
+    @Bean
+    public RedisScript<Long> seckillInit() {
+        return script("lua/seckill_init.lua", Long.class);
+    }
+
+    /** 秒杀预扣：时间窗 + claimId 幂等 + 用户限领 + 扣库存原子化 */
+    @Bean
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public RedisScript<List> seckillClaim() {
+        return script("lua/seckill_claim.lua", List.class);
+    }
+
+    /** 秒杀失败补偿：回补库存/用户次数，claim 置失败并移出 pending */
+    @Bean
+    public RedisScript<Long> seckillCompensate() {
+        return script("lua/seckill_compensate.lua", Long.class);
+    }
+
     private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));

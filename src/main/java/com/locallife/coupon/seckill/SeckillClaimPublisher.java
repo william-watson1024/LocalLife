@@ -1,0 +1,59 @@
+package com.locallife.coupon.seckill;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.apache.rocketmq.spring.support.RocketMQHeaders;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.stereotype.Component;
+
+/**
+ * 秒杀领取消息生产者。
+ * <p>
+ * 用 syncSend 等 broker 落盘，再让接口返回 QUEUED：这里等的是 MQ ack，不是 MySQL。
+ * 发送失败必须让调用方补偿 Redis；消息真的进了 broker 但客户端超时的极端情况，
+ * 由 consumer 的 claimId 幂等和 DB 兜底处理。
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class SeckillClaimPublisher {
+
+    private final RocketMQTemplate rocketMQTemplate;
+    private final ObjectMapper objectMapper;
+
+    @Value("${coupon.seckill.topic:coupon-seckill}")
+    private String topic;
+    @Value("${coupon.seckill.tag:claim}")
+    private String tag;
+    @Value("${coupon.seckill.send-timeout-ms:1000}")
+    private long sendTimeoutMs;
+    @Value("${rocketmq.publish-enabled:true}")
+    private boolean publishEnabled;
+
+    public void send(SeckillClaimMessage message) {
+        if (!publishEnabled) {
+            throw new IllegalStateException("rocketmq.publish-enabled=false");
+        }
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(message);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("秒杀消息序列化失败", e);
+        }
+
+        Message<String> mq = MessageBuilder.withPayload(payload)
+                .setHeader(RocketMQHeaders.KEYS, message.claimId())
+                .build();
+        try {
+            rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] 消息发送失败 claimId={}", message.claimId(), e);
+            throw new IllegalStateException("秒杀消息发送失败", e);
+        }
+    }
+}

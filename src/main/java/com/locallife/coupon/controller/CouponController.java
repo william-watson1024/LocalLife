@@ -6,6 +6,9 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
+import com.locallife.coupon.seckill.CouponSeckillService;
+import com.locallife.coupon.seckill.SeckillClaimStatus;
+import com.locallife.coupon.seckill.SeckillStartResult;
 import com.locallife.coupon.service.CouponService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -18,6 +21,9 @@ import java.util.List;
 public class CouponController {
 
     private final CouponService couponService;
+    private final CouponSeckillService seckillService;
+
+    public record SeckillReq(String requestId) {}
 
     @GetMapping("/templates")
     public R<PageResult<CouponTemplate>> templates(PageQuery page) {
@@ -27,6 +33,23 @@ public class CouponController {
     @PostMapping("/{templateId}/receive")
     public R<UserCoupon> receive(@PathVariable Long templateId) {
         return R.ok(couponService.receive(UserContext.userId(), templateId));
+    }
+
+    /**
+     * 秒杀抢券：Redis 预扣成功、MQ 确认后立即返回 QUEUED，不落 MySQL。
+     * 同一个 requestId 重试返回同一个 claim 的当前状态。
+     */
+    @PostMapping("/{templateId}/seckill")
+    public R<SeckillStartResult> seckill(@PathVariable Long templateId,
+                                         @RequestBody(required = false) SeckillReq req) {
+        return R.ok(seckillService.claim(UserContext.userId(), templateId,
+                req == null ? null : req.requestId()));
+    }
+
+    /** 秒杀发放状态：Redis 优先，coupon_claim 兜底。 */
+    @GetMapping("/seckill/claims/{claimId}")
+    public R<SeckillClaimStatus> claimStatus(@PathVariable String claimId) {
+        return R.ok(seckillService.status(UserContext.userId(), claimId));
     }
 
     /** status 可重复也可逗号分隔（{@code status=2,3}），不传就是全部 */

@@ -72,6 +72,10 @@ abuse:
   coupon-receive:
     max: 5
     window-seconds: 60
+  # 秒杀：每人每分钟最多抢几次；Redis 故障时拒绝，避免绕过预扣直接打 DB
+  coupon-seckill:
+    max: 10
+    window-seconds: 60
   # 同一用户最多同时挂几笔待支付订单，防「先把库存占住再说」
   pending-orders:
     max: 3
@@ -85,6 +89,27 @@ coupon:
     initial-delay-ms: 30000
     batch-size: 200
     max-rounds: 20
+  # 秒杀：Redis 预扣 + RocketMQ 异步落库；Redis/MySQL 都是可关的本地依赖，测试时可整体关掉
+  seckill:
+    enabled: true
+    topic: coupon-seckill
+    tag: claim
+    consumer-group: ll-coupon-seckill-consumer
+    # 等 broker 落盘的超时；失败会回补 Redis 并返回 500
+    send-timeout-ms: 1000
+    # claim 状态在 Redis 里保留多久；过期后状态查询回落到 coupon_claim
+    claim-ttl-hours: 168
+    # 活动 key 的 TTL = 活动结束 + 这个小时数
+    stock-ttl-padding-hours: 24
+    # pending 里超过这么久还没落库的 claim，由看门狗回补并置 TIMEOUT
+    pending-timeout-seconds: 600
+    pending-batch-size: 100
+    pending-scan-interval-ms: 30000
+    pending-initial-delay-ms: 20000
+    reconcile:
+      interval-ms: 30000
+      initial-delay-ms: 15000
+      batch-size: 200
 
 rocketmq:
   name-server: 127.0.0.1:9876
