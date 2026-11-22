@@ -3,7 +3,7 @@
 -- KEYS[1] = seckill:coupon:{templateId}
 -- KEYS[2] = seckill:coupon:{templateId}:users
 -- KEYS[3] = seckill:claim:{claimId}
--- KEYS[4] = seckill:pending
+-- KEYS[4] = seckill:coupon:{templateId}:pending
 -- ARGV[1] userId
 -- ARGV[2] nowMillis
 -- ARGV[3] claimId
@@ -54,5 +54,7 @@ redis.call('HSET', KEYS[3],
 redis.call('PEXPIRE', KEYS[3], ARGV[5])
 redis.call('ZADD', KEYS[4], now, ARGV[3])
 redis.call('PEXPIREAT', KEYS[2], ARGV[6])
-redis.call('PEXPIREAT', KEYS[4], ARGV[6])
+-- pending 必须覆盖看门狗超时和重试窗口，不能跟活动 endAt 一起过期；
+-- 用和 claim hash 相同的 claim-ttl-hours（默认 7 天），终态时 ZREM 清理。
+redis.call('PEXPIRE', KEYS[4], ARGV[5])
 return {1, stock - 1, count + 1}

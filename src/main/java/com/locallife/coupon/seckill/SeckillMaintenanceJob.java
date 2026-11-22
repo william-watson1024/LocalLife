@@ -44,13 +44,17 @@ public class SeckillMaintenanceJob {
     @Value("${coupon.seckill.reconcile.batch-size:200}")
     private int reconcileBatchSize;
 
+    /** 轮转游标：每轮从上一页末尾继续，避免历史活动把前 200 个位置永久占满。 */
+    private long pendingCursor;
+    private long reconcileCursor;
+
     @Scheduled(fixedDelayString = "${coupon.seckill.pending-scan-interval-ms:30000}",
             initialDelayString = "${coupon.seckill.pending-initial-delay-ms:20000}")
     public void scheduledPending() {
         try {
             int handled = 0;
-            // 扫所有秒杀券的 pending；包含已下架/已结束的，避免残留永远清不掉
-            for (CouponTemplate tpl : flashTemplates()) {
+            // 按页轮转所有秒杀券；包含已下架/已结束的，避免残留永远清不掉
+            for (CouponTemplate tpl : nextPendingPage()) {
                 handled += compensateOverdue(tpl.getId());
             }
             if (handled > 0) {
@@ -121,7 +125,7 @@ public class SeckillMaintenanceJob {
 
     /** 返回本轮修正的模板数。public 方便手工触发。 */
     public int reconcileStock() {
-        List<CouponTemplate> templates = activeFlashTemplates();
+        List<CouponTemplate> templates = nextReconcilePage();
         int fixed = 0;
         for (CouponTemplate tpl : templates) {
             // 只跳过「这个活动」有在途 claim 的对账，不再因为别的活动残留而全局跳过
@@ -151,21 +155,29 @@ public class SeckillMaintenanceJob {
         return fixed;
     }
 
-    private List<CouponTemplate> flashTemplates() {
-        return templateMapper.selectList(
+    private List<CouponTemplate> nextPendingPage() {
+        List<CouponTemplate> page = templateMapper.selectList(
                 new LambdaQueryWrapper<CouponTemplate>()
                         .eq(CouponTemplate::getSaleMode, 2)
+                        .gt(CouponTemplate::getId, pendingCursor)
                         .orderByAsc(CouponTemplate::getId)
                         .last("LIMIT " + reconcileBatchSize));
+        pendingCursor = page.size() < reconcileBatchSize
+                ? 0 : page.get(page.size() - 1).getId();
+        return page;
     }
 
-    private List<CouponTemplate> activeFlashTemplates() {
-        return templateMapper.selectList(
+    private List<CouponTemplate> nextReconcilePage() {
+        List<CouponTemplate> page = templateMapper.selectList(
                 new LambdaQueryWrapper<CouponTemplate>()
                         .eq(CouponTemplate::getSaleMode, 2)
                         .eq(CouponTemplate::getStatus, 1)
                         .gt(CouponTemplate::getEndAt, LocalDateTime.now())
+                        .gt(CouponTemplate::getId, reconcileCursor)
                         .orderByAsc(CouponTemplate::getId)
                         .last("LIMIT " + reconcileBatchSize));
+        reconcileCursor = page.size() < reconcileBatchSize
+                ? 0 : page.get(page.size() - 1).getId();
+        return page;
     }
 }

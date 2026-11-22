@@ -3,7 +3,7 @@
 -- KEYS[1] = seckill:coupon:{templateId}
 -- KEYS[2] = seckill:coupon:{templateId}:users
 -- KEYS[3] = seckill:claim:{claimId}
--- KEYS[4] = seckill:pending
+-- KEYS[4] = seckill:coupon:{templateId}:pending
 -- ARGV[1] userId
 -- ARGV[2] claimId
 -- ARGV[3] total
