@@ -4,11 +4,10 @@ import { ElMessage } from 'element-plus'
 import { merchantApi } from '../api'
 import { merchantAuth } from '../store/merchantAuth'
 import PageState from '../components/PageState.vue'
+import MerchantShell from '../components/MerchantShell.vue'
+import MerchantLogin from '../components/MerchantLogin.vue'
 
 const loggedIn = computed(() => !!merchantAuth.token && !!merchantAuth.staff)
-
-const loginForm = ref({ phone: '', password: '' })
-const loggingIn = ref(false)
 
 const codeInput = ref('')
 const loadingPreview = ref(false)
@@ -40,31 +39,6 @@ function onCodeInput(v) {
   previewSeq++
   current.value = null
   loadingPreview.value = false
-}
-
-async function submitLogin() {
-  if (loggingIn.value) return
-  const phone = loginForm.value.phone.trim()
-  if (!phone) return ElMessage.warning('请输入手机号')
-  if (!loginForm.value.password) return ElMessage.warning('请输入密码')
-
-  loggingIn.value = true
-  try {
-    const data = await merchantApi.login({ phone, password: loginForm.value.password })
-    merchantAuth.login(data)
-    loginForm.value.password = ''
-    ElMessage.success('登录成功')
-    await loadToday()
-  } catch { /* 已提示 */ } finally {
-    loggingIn.value = false
-  }
-}
-
-function logout() {
-  merchantAuth.logout()
-  current.value = null
-  today.value = []
-  codeInput.value = ''
 }
 
 async function loadToday() {
@@ -131,191 +105,95 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="mv-shell">
-    <header class="mv-top">
-      <div class="mv-brand">
-        本地生活<span class="mv-brand-sub">商户核销台</span>
-      </div>
-      <div v-if="loggedIn && merchantAuth.staff" class="mv-user">
-        <span class="mv-merchant">{{ merchantAuth.staff.merchantName }}</span>
-        <span class="mv-staff">{{ merchantAuth.staff.name }}</span>
-        <button class="btn-ghost btn-sm" @click="logout">退出</button>
-      </div>
-    </header>
+  <MerchantShell>
+    <MerchantLogin v-if="!loggedIn" @success="loadToday" />
 
-    <main class="mv-main">
-      <!-- 未登录：独立于 C 端的商户账号 -->
-      <section v-if="!loggedIn" class="mv-login panel">
-        <p class="eyebrow">Merchant</p>
-        <h1 class="mv-title">商户登录</h1>
-        <p class="mv-sub">登录后为顾客核销到店券，记录自动留痕。</p>
+    <template v-else>
+      <section class="mv-verify panel">
+        <p class="eyebrow">Verify</p>
+        <h1 class="mv-title">核销到店券</h1>
 
-        <el-form label-position="top" @submit.prevent="submitLogin">
-          <el-form-item label="手机号">
-            <el-input v-model="loginForm.phone" maxlength="32" size="large" placeholder="商户账号手机号" />
-          </el-form-item>
-          <el-form-item label="密码">
-            <el-input v-model="loginForm.password" type="password" show-password maxlength="32"
-                      size="large" placeholder="密码" @keyup.enter="submitLogin" />
-          </el-form-item>
-        </el-form>
+        <div class="mv-search">
+          <el-input :model-value="codeInput" maxlength="8" size="large"
+                    placeholder="输入 8 位券码" @update:model-value="onCodeInput"
+                    @keyup.enter="preview" />
+          <button class="btn-gold mv-search-btn" :disabled="loadingPreview" @click="preview">
+            {{ loadingPreview ? '查询中…' : '查 询' }}
+          </button>
+        </div>
+        <p class="mv-hint">查询只读取券信息，不会核销；确认核销后不可撤销。</p>
 
-        <button class="btn-gold mv-submit" :disabled="loggingIn" @click="submitLogin">
-          {{ loggingIn ? '登录中…' : '登 录' }}
-        </button>
+        <article v-if="current" class="mv-card" :class="{ 'is-used': current.alreadyVerified }">
+          <header class="mv-card-head">
+            <span class="status-pill" :class="current.alreadyVerified ? 'status-60' : 'status-20'">
+              {{ current.alreadyVerified ? '已核销' : '待核销' }}
+            </span>
+            <span class="mv-code">{{ codeText(current.voucherCode) }}</span>
+          </header>
 
-        <p class="mv-demo">演示账号 <b>13800000001</b> / <b>merchant123</b></p>
+          <h2 class="mv-product">
+            {{ current.productTitle }}
+            <span class="dim">× {{ current.quantity }}</span>
+          </h2>
+
+          <dl class="mv-facts">
+            <div>
+              <dt>实付</dt>
+              <dd class="mv-amount">¥{{ Number(current.payAmount).toFixed(2) }}</dd>
+            </div>
+            <div>
+              <dt>支付时间</dt>
+              <dd>{{ fmt(current.paidAt) }}</dd>
+            </div>
+            <div>
+              <dt>核销时间</dt>
+              <dd>{{ fmt(current.verifiedAt) }}</dd>
+            </div>
+          </dl>
+
+          <button v-if="!current.alreadyVerified" class="btn-gold mv-confirm"
+                  :disabled="verifying" @click="verify">
+            {{ verifying ? '核销中…' : '确认核销' }}
+          </button>
+          <p v-else class="mv-done">该券已核销，请勿重复使用。</p>
+        </article>
       </section>
 
-      <!-- 已登录：核销台 -->
-      <template v-else>
-        <section class="mv-verify panel">
-          <p class="eyebrow">Verify</p>
-          <h1 class="mv-title">核销到店券</h1>
+      <section class="mv-today">
+        <div class="mv-today-head">
+          <h2 class="mv-today-title">今日核销</h2>
+          <span class="dim">{{ today.length }} 笔</span>
+          <button class="btn-ghost btn-sm" style="margin-left:auto" @click="loadToday">刷新</button>
+        </div>
 
-          <div class="mv-search">
-            <el-input :model-value="codeInput" maxlength="8" size="large"
-                      placeholder="输入 8 位券码" @update:model-value="onCodeInput"
-                      @keyup.enter="preview" />
-            <button class="btn-gold mv-search-btn" :disabled="loadingPreview" @click="preview">
-              {{ loadingPreview ? '查询中…' : '查 询' }}
-            </button>
+        <PageState :loading="todayLoading" :empty="!today.length" empty-text="今天还没有核销记录">
+          <div class="mv-list">
+            <article v-for="r in today" :key="r.orderNo" class="mv-row">
+              <div class="mv-row-main">
+                <p class="mv-row-title">{{ r.productTitle }}</p>
+                <p class="mv-row-meta">
+                  {{ codeText(r.voucherCode) }} · 数量 {{ r.quantity }} · {{ fmt(r.verifiedAt) }}
+                </p>
+              </div>
+              <div class="mv-row-side">
+                <span class="mv-row-amount">¥{{ Number(r.payAmount).toFixed(2) }}</span>
+                <span class="status-pill status-60">已核销</span>
+              </div>
+            </article>
           </div>
-          <p class="mv-hint">查询只读取券信息，不会核销；确认核销后不可撤销。</p>
-
-          <article v-if="current" class="mv-card" :class="{ 'is-used': current.alreadyVerified }">
-            <header class="mv-card-head">
-              <span class="status-pill" :class="current.alreadyVerified ? 'status-60' : 'status-20'">
-                {{ current.alreadyVerified ? '已核销' : '待核销' }}
-              </span>
-              <span class="mv-code">{{ codeText(current.voucherCode) }}</span>
-            </header>
-
-            <h2 class="mv-product">
-              {{ current.productTitle }}
-              <span class="dim">× {{ current.quantity }}</span>
-            </h2>
-
-            <dl class="mv-facts">
-              <div>
-                <dt>实付</dt>
-                <dd class="mv-amount">¥{{ Number(current.payAmount).toFixed(2) }}</dd>
-              </div>
-              <div>
-                <dt>支付时间</dt>
-                <dd>{{ fmt(current.paidAt) }}</dd>
-              </div>
-              <div>
-                <dt>核销时间</dt>
-                <dd>{{ fmt(current.verifiedAt) }}</dd>
-              </div>
-            </dl>
-
-            <button v-if="!current.alreadyVerified" class="btn-gold mv-confirm"
-                    :disabled="verifying" @click="verify">
-              {{ verifying ? '核销中…' : '确认核销' }}
-            </button>
-            <p v-else class="mv-done">该券已核销，请勿重复使用。</p>
-          </article>
-        </section>
-
-        <section class="mv-today">
-          <div class="mv-today-head">
-            <h2 class="mv-today-title">今日核销</h2>
-            <span class="dim">{{ today.length }} 笔</span>
-            <button class="btn-ghost btn-sm" style="margin-left:auto" @click="loadToday">刷新</button>
-          </div>
-
-          <PageState :loading="todayLoading" :empty="!today.length" empty-text="今天还没有核销记录">
-            <div class="mv-list">
-              <article v-for="r in today" :key="r.orderNo" class="mv-row">
-                <div class="mv-row-main">
-                  <p class="mv-row-title">{{ r.productTitle }}</p>
-                  <p class="mv-row-meta">
-                    {{ codeText(r.voucherCode) }} · 数量 {{ r.quantity }} · {{ fmt(r.verifiedAt) }}
-                  </p>
-                </div>
-                <div class="mv-row-side">
-                  <span class="mv-row-amount">¥{{ Number(r.payAmount).toFixed(2) }}</span>
-                  <span class="status-pill status-60">已核销</span>
-                </div>
-              </article>
-            </div>
-          </PageState>
-        </section>
-      </template>
-    </main>
-  </div>
+        </PageState>
+      </section>
+    </template>
+  </MerchantShell>
 </template>
 
 <style scoped>
-.mv-shell { min-height: 100vh; display: flex; flex-direction: column; }
-
-.mv-top {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px clamp(16px, 4vw, 32px);
-  border-bottom: 1px solid var(--line);
-  background: rgba(5, 5, 6, .82);
-  backdrop-filter: blur(18px) saturate(140%);
-}
-.mv-brand {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  letter-spacing: .12em;
-  white-space: nowrap;
-}
-.mv-brand-sub {
-  margin-left: 10px;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  letter-spacing: .18em;
-  color: var(--gold-3);
-}
-.mv-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.mv-merchant {
-  max-width: 42vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--text-1);
-}
-.mv-staff { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
-
-.mv-main {
-  flex: 1;
-  width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 30px 20px 80px;
-}
-
 .mv-title {
   margin: 14px 0 0;
   font-size: clamp(25px, 5vw, 34px);
   line-height: 1.2;
   letter-spacing: .04em;
 }
-.mv-sub { margin: 12px 0 26px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
-
-/* ---------- 登录 ---------- */
-.mv-login { margin-top: 8vh; padding: 32px clamp(22px, 5vw, 36px) 28px; }
-.mv-login .el-form { margin-top: 24px; }
-.mv-submit { width: 100%; margin-top: 6px; padding: 13px 22px; }
-.mv-demo {
-  margin: 18px 0 0;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  color: var(--text-3);
-  text-align: center;
-}
-.mv-demo b { color: var(--gold-4); font-weight: 500; }
 
 /* ---------- 核销 ---------- */
 .mv-verify { padding: 26px clamp(18px, 4vw, 30px) 26px; }
@@ -409,10 +287,6 @@ onMounted(() => {
 .mv-row-amount { font-family: var(--font-serif); font-size: 18px; color: var(--gold-4); }
 
 @media (max-width: 520px) {
-  .mv-main { padding: 20px 14px 64px; }
-  .mv-top { padding: 12px 14px; }
-  .mv-brand-sub { display: none; }
-  .mv-staff { display: none; }
   .mv-search { flex-direction: column; align-items: stretch; }
   .mv-search-btn { width: 100%; }
   .mv-code { font-size: 18px; }
