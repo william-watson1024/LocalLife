@@ -49,6 +49,7 @@ public class CouponSeckillService {
     private final CouponClaimMapper claimMapper;
     private final AbuseGuard abuseGuard;
     private final SeckillClaimPublisher publisher;
+    private final SeckillTerminalService terminalService;
     private final RedisScript<Long> seckillInit;
     @SuppressWarnings("rawtypes")
     private final RedisScript<List> seckillClaim;
@@ -176,18 +177,7 @@ public class CouponSeckillService {
                         now + TimeUnit.DAYS.toMillis(Math.max(1, meta.validDays())),
                         (int) r[2], meta.perUserLimit(), meta.merchantId(),
                         meta.thresholdAmount(), meta.discountAmount(), meta.validDays());
-                try {
-                    publisher.send(message);
-                } catch (RuntimeException e) {
-                    log.warn("[秒杀] MQ 发送失败，回补 templateId={} claimId={}", templateId, claimId, e);
-                    try {
-                        compensate(meta, userId, claimId, "SEND_FAILED", "increment");
-                    } catch (RuntimeException compensationFailure) {
-                        log.error("[秒杀] 发送失败后补偿也失败 claimId={}", claimId, compensationFailure);
-                    }
-                    throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
-                }
-                yield new SeckillStartResult(claimId, QUEUED, templateId, null, null, r[1]);
+                yield enqueue(claimId, templateId, message, r[1]);
             }
             case 5 -> {
                 SeckillClaimState state = readClaim(claimId);
@@ -201,6 +191,37 @@ public class CouponSeckillService {
                     "最多领取 " + meta.perUserLimit() + " 张");
             default -> throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
         };
+    }
+
+    /**
+     * 发 MQ 并返回 QUEUED。发送失败时先把 claim 抢成 DB 终态，再决定是否回补：
+     * syncSend 超时并不代表消息没进 broker，只有确认 DB 失败终态之后才能加回库存。
+     */
+    private SeckillStartResult enqueue(String claimId, Long templateId,
+                                       SeckillClaimMessage message, long remaining) {
+        try {
+            publisher.send(message);
+            return new SeckillStartResult(claimId, QUEUED, templateId, null, null, remaining);
+        } catch (RuntimeException e) {
+            log.warn("[秒杀] MQ 发送失败，先竞争终态 templateId={} claimId={}",
+                    templateId, claimId, e);
+            CouponClaim claim;
+            try {
+                claim = terminalService.markFailed(message, "SEND_FAILED");
+            } catch (RuntimeException terminalFailure) {
+                // 连终态都写不了：保留 QUEUED/pending，让看门狗和 consumer 去裁决；
+                // 此时绝不能单方面回补 Redis，否则迟到消息落库后会多发。
+                log.error("[秒杀] 发送失败后无法写终态，保留 QUEUED claimId={}",
+                        claimId, terminalFailure);
+                throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
+            }
+            finishClaim(claim);
+            if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
+                return new SeckillStartResult(claimId, SUCCESS, templateId,
+                        claim.getUserCouponId(), null, remaining);
+            }
+            throw new BizException(ResultCode.SYSTEM_ERROR, "抢购失败，请稍后重试");
+        }
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -275,8 +296,23 @@ public class CouponSeckillService {
     // consumer 回写 / 补偿
     // ------------------------------------------------------------------
 
-    /** consumer 落库成功：claim 置 SUCCESS，并把待处理 claim 从 pending 移走。 */
-    public void markSuccess(CouponClaim claim) {
+    /**
+     * 按 DB 终态收尾 Redis。必须幂等：consumer、看门狗、API 失败补偿都可能对同一个 claim 调它。
+     * <p>
+     * 只有 DB 的 {@code coupon_claim} 已经落定 FAILED，才允许回补库存/次数；
+     * 如果 DB 是 SUCCESS，说明 consumer 赢了终态竞争，绝不能回补（否则 Redis 库存会多 1）。
+     */
+    public void finishClaim(CouponClaim claim) {
+        if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
+            markSuccess(claim);
+            return;
+        }
+        compensateIfQueued(claim);
+        markFailed(claim);
+    }
+
+    /** consumer 落库成功：claim 置 SUCCESS，清掉可能残留的 reason，并把 pending 移走。 */
+    private void markSuccess(CouponClaim claim) {
         Map<String, String> fields = new HashMap<>();
         fields.put("status", SUCCESS);
         fields.put("templateId", String.valueOf(claim.getTemplateId()));
@@ -288,11 +324,13 @@ public class CouponSeckillService {
             fields.put("claimCount", String.valueOf(claim.getClaimCount()));
         }
         putClaimFields(claim.getClaimId(), fields);
+        // 失败终态可能留下 reason；成功终态必须清掉，否则会出现 SUCCESS + TIMEOUT
+        redis.opsForHash().delete(SeckillKeys.claim(claim.getClaimId()), "reason");
         removePending(claim.getClaimId());
     }
 
     /** claim 已是失败终态：只保证 Redis 状态一致，不动库存。 */
-    public void markFailed(CouponClaim claim) {
+    private void markFailed(CouponClaim claim) {
         Map<String, String> fields = new HashMap<>();
         fields.put("status", FAILED);
         fields.put("templateId", String.valueOf(claim.getTemplateId()));
@@ -308,10 +346,10 @@ public class CouponSeckillService {
     }
 
     /**
-     * 消费失败/重复消息时，如果 Redis 里仍是 QUEUED，补一次库存/次数回退。
-     * 已经 SUCCESS/FAILED 的直接跳过，避免重投把库存加回去。
+     * 只有 Redis claim 仍是 QUEUED 时才回补；终态直接跳过。
+     * 这是「回补只发生一次」的幂等闸门：DB 终态已经决定谁赢，Redis 状态只用来判断补偿是否已执行。
      */
-    public void compensateIfQueued(CouponClaim claim) {
+    private void compensateIfQueued(CouponClaim claim) {
         SeckillClaimState state = readClaim(claim.getClaimId());
         if (state == null) {
             // claim 缓存已过期：不再补偿，避免对已经处理过的 claim 二次回补；库存由对账修正
@@ -327,17 +365,7 @@ public class CouponSeckillService {
                 stockMode(claim.getFailReason()));
     }
 
-    /** API 发送 MQ 失败、consumer 业务失败、看门狗超时时调用。 */
-    public void compensate(SeckillMeta meta, Long userId, String claimId, String reason, String stockMode) {
-        long total = meta == null ? 0 : meta.total();
-        Long templateId = meta == null ? null : meta.templateId();
-        if (templateId == null) {
-            throw new IllegalArgumentException("templateId required");
-        }
-        executeCompensate(templateId, userId, claimId, total, reason, stockMode);
-    }
-
-    public void compensate(Long templateId, Long userId, String claimId, String reason, String stockMode) {
+    private void compensate(Long templateId, Long userId, String claimId, String reason, String stockMode) {
         SeckillMeta meta = null;
         try {
             meta = readMeta(templateId, false);

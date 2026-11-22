@@ -93,18 +93,29 @@ public class SeckillClaimWriter {
     }
 
     /**
-     * 主事务回滚后单独落一条失败记录。
+     * 把一次 claim 抢成失败终态。必须 REQUIRES_NEW：主事务可能已经回滚。
      * <p>
-     * 必须 REQUIRES_NEW：限领异常已经把主事务（含发行量 UPDATE）回滚了，
-     * 这里再开事务才能把「这次领取失败」留下来给状态接口读。
+     * 这是看门狗、API 发送失败补偿和 consumer 三方竞争终态的唯一入口：
+     * 谁先把 {@code coupon_claim.claim_id} 插进去，谁就是最终结果。并发插入由
+     * {@code uk_claim_id} 挡住；调用方 {@link SeckillTerminalService} 捕获
+     * DuplicateKeyException 后回查已存在的行。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
-    public CouponClaim markFailed(SeckillClaimMessage msg, String reason) {
-        CouponClaim existing = claimMapper.selectByClaimId(msg.claimId());
+    public CouponClaim markFailed(String claimId, Long userId, Long templateId,
+                                  int claimCount, String reason) {
+        CouponClaim existing = claimMapper.selectByClaimId(claimId);
         if (existing != null) {
             return existing;
         }
-        return insertFailed(msg, reason);
+        CouponClaim claim = new CouponClaim();
+        claim.setClaimId(claimId);
+        claim.setUserId(userId);
+        claim.setTemplateId(templateId);
+        claim.setStatus(CouponClaim.FAILED);
+        claim.setFailReason(reason);
+        claim.setClaimCount(claimCount <= 0 ? 1 : claimCount);
+        claimMapper.insert(claim);
+        return claim;
     }
 
     public CouponClaim findByClaimId(String claimId) {

@@ -49,6 +49,7 @@ redis.call('HSET', KEYS[3],
   'userId', ARGV[1],
   'templateId', ARGV[4],
   'status', 'QUEUED',
+  'claimCount', count + 1,
   'createdAt', ARGV[2])
 redis.call('PEXPIRE', KEYS[3], ARGV[5])
 redis.call('ZADD', KEYS[4], now, ARGV[3])

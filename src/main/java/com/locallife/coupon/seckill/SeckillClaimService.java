@@ -7,13 +7,17 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 /**
- * 秒杀消息的消费编排：先落库，再回写 Redis。
+ * 秒杀消息的消费编排：先落库，再按 DB 终态回写 Redis。
  * <p>
  * 幂等分三层：
  * 1. 同一个 claimId 已经落过 {@code coupon_claim} → 直接按已有结果收尾；
  * 2. 并发重复投递 → {@code uk_claim_id} 冲突，回查已有行；
  * 3. 用户对同一模板的领取次数 → DB 计数校验；超了回滚并置 LIMIT_REACHED。
- * 落库成功后才写 Redis；写 Redis 失败会抛异常让 RocketMQ 重投，重投走第 1 层。
+ * <p>
+ * 关键点：consumer 的 SUCCESS 和看门狗/API 失败补偿的 FAILED 抢的是同一个
+ * {@code coupon_claim.claim_id} 唯一键。consumer 如果在别人已经写 FAILED 之后才提交，
+ * 它的 `INSERT coupon_claim(SUCCESS)` 会撞唯一键并让整笔事务（含 user_coupon 和发行量）
+ * 回滚——不会再出现「看门狗判失败，consumer 仍发券」。
  */
 @Slf4j
 @Service
@@ -21,11 +25,15 @@ import org.springframework.stereotype.Service;
 public class SeckillClaimService {
 
     private final SeckillClaimWriter writer;
+    private final SeckillTerminalService terminalService;
     private final CouponSeckillService seckillService;
 
     public void handle(SeckillClaimMessage msg) {
         CouponClaim existing = writer.findByClaimId(msg.claimId());
         if (existing != null) {
+            // 看门狗/API 发送失败补偿已经先抢到终态；这条消息不能再发券
+            log.info("[秒杀] claim 已有终态，忽略消息 claimId={} status={}",
+                    msg.claimId(), existing.getStatus());
             finish(existing);
             return;
         }
@@ -36,12 +44,11 @@ public class SeckillClaimService {
         } catch (PerUserLimitExceededException e) {
             log.info("[秒杀] 用户已达限领 claimId={} userId={} owned={}",
                     msg.claimId(), msg.userId(), e.getOwned());
-            // 主事务已回滚（发行量 UPDATE 也回滚），这里另起事务落失败记录，再回补 Redis
-            CouponClaim claim = writer.markFailed(msg, "LIMIT_REACHED");
-            seckillService.compensate(msg.templateId(), msg.userId(), msg.claimId(),
-                    "LIMIT_REACHED", "increment");
-            seckillService.markFailed(claim);
+            // 主事务已回滚（发行量 UPDATE 也回滚）；抢一个 FAILED 终态再收尾
+            CouponClaim claim = terminalService.markFailed(msg, "LIMIT_REACHED");
+            finish(claim);
         } catch (DuplicateKeyException e) {
+            // 看门狗/API 失败补偿/另一个 consumer 已经先写了终态
             CouponClaim claim = writer.findByClaimId(msg.claimId());
             if (claim == null) throw e;
             finish(claim);
@@ -49,17 +56,7 @@ public class SeckillClaimService {
     }
 
     private void finish(CouponClaim claim) {
-        if (claim.getStatus() != null && claim.getStatus() == CouponClaim.SUCCESS) {
-            seckillService.markSuccess(claim);
-            return;
-        }
-        // 失败：如果 Redis 还是 QUEUED（提交后、补偿前进程挂了），补一次库存/次数
-        seckillService.compensateIfQueued(claim);
-        seckillService.markFailed(claim);
-    }
-
-    /** 看门狗查到 DB 已有终态时，直接按最终状态补齐 Redis。 */
-    public void finishExisting(CouponClaim claim) {
-        finish(claim);
+        // 只有这里能改 Redis；补偿与否由 DB 终态和 Redis 当前状态决定，天然幂等
+        seckillService.finishClaim(claim);
     }
 }

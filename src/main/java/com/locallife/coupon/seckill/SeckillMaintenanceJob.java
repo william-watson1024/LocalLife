@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 public class SeckillMaintenanceJob {
 
     private final CouponSeckillService seckillService;
-    private final SeckillClaimService claimService;
+    private final SeckillTerminalService terminalService;
     private final SeckillClaimWriter claimWriter;
     private final CouponTemplateMapper templateMapper;
 
@@ -81,7 +81,7 @@ public class SeckillMaintenanceJob {
             CouponClaim claim = claimWriter.findByClaimId(claimId);
             if (claim != null) {
                 // consumer 已经落库，只是 Redis 没写完；按 DB 终态补齐
-                claimService.finishExisting(claim);
+                seckillService.finishClaim(claim);
                 handled++;
                 continue;
             }
@@ -95,11 +95,17 @@ public class SeckillMaintenanceJob {
                 seckillService.removePending(claimId);
                 continue;
             }
-            seckillService.compensate(state.templateId(), state.userId(), claimId,
-                    "TIMEOUT", "increment");
+
+            // 关键：看门狗先抢 DB 终态，抢到 FAILED 才允许回补 Redis。
+            // 如果 consumer 已经先写 SUCCESS，markFailed 返回 SUCCESS，finishClaim 会按成功收尾，
+            // 不会把库存加回去；如果 consumer 还阻塞在行锁上，后面它的 SUCCESS 插入会撞唯一键回滚。
+            int claimCount = state.claimCount() == null ? 1 : state.claimCount();
+            CouponClaim failed = terminalService.markFailed(
+                    claimId, state.userId(), state.templateId(), claimCount, "TIMEOUT");
+            seckillService.finishClaim(failed);
             handled++;
-            log.warn("[秒杀看门狗] claim 超时未落库，已回补 claimId={} templateId={}",
-                    claimId, state.templateId());
+            log.warn("[秒杀看门狗] claim 超时，按 DB 终态收尾 claimId={} templateId={} status={}",
+                    claimId, state.templateId(), failed.getStatus());
         }
         return handled;
     }
