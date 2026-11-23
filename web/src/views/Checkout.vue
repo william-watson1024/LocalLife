@@ -68,7 +68,8 @@ function couponName(c) {
 }
 
 function couponScope(c) {
-  return c.merchantName ? `仅限「${c.merchantName}」` : '平台通用'
+  if (c.merchantId == null) return '平台通用'
+  return c.merchantName ? `仅限「${c.merchantName}」` : '仅限指定门店'
 }
 
 function pickCoupon(id) {

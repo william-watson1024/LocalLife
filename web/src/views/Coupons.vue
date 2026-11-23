@@ -121,7 +121,8 @@ function titleOf(c) {
 }
 
 function scopeText(c) {
-  return c.merchantName ? `仅限「${c.merchantName}」使用` : '平台通用'
+  if (c.merchantId == null) return '平台通用'
+  return c.merchantName ? `仅限「${c.merchantName}」使用` : '仅限指定门店使用'
 }
 
 function expireText(c) {
