@@ -143,6 +143,7 @@ rules:
       - ds_default.coupon_template
       - ds_default.coupon_detail_index
       - ds_default.order_voucher_route
+      - ds_default.merchant_verification
       - ds_default.agent_conversation
       - ds_default.agent_message
       - ds_default.agent_message_ui

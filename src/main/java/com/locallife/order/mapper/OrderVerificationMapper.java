@@ -24,4 +24,19 @@ public interface OrderVerificationMapper extends BaseMapper<OrderVerification> {
             "ORDER BY verified_at DESC LIMIT 100")
     List<OrderVerification> selectToday(@Param("merchantId") Long merchantId,
                                         @Param("since") LocalDateTime since);
+
+    /**
+     * 读模型对账用：按 (verified_at, id) 游标翻页取最近几天的账本。
+     * <p>
+     * 这是唯一按时间跨分片扫的查询，走 {@code idx_verified_at}；只在启动、写失败和
+     * 兜底周期执行，不在请求路径上。
+     */
+    @Select("SELECT * FROM order_verification " +
+            "WHERE verified_at >= #{since} " +
+            "AND (verified_at > #{cursorTime} OR (verified_at = #{cursorTime} AND id > #{cursorId})) " +
+            "ORDER BY verified_at, id LIMIT #{limit}")
+    List<OrderVerification> selectSince(@Param("since") LocalDateTime since,
+                                        @Param("cursorTime") LocalDateTime cursorTime,
+                                        @Param("cursorId") Long cursorId,
+                                        @Param("limit") int limit);
 }

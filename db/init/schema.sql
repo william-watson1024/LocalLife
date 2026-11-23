@@ -185,6 +185,24 @@ CREATE TABLE IF NOT EXISTS `order_verification` (
   KEY `idx_verified_at` (`verified_at`) COMMENT '读模型对账按时间扫用'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销记录';
 
+-- 商家核销读模型：按 merchant_id 组织的展示副本，只读不判定。
+-- 主键就是订单号（一单一条核销），所以重复同步天然幂等。
+-- 数据可以从 order_verification 全量重建，丢了不影响核销本身。
+CREATE TABLE IF NOT EXISTS `merchant_verification` (
+  `order_no`      VARCHAR(32)   NOT NULL,
+  `merchant_id`   BIGINT        NOT NULL,
+  `staff_id`      BIGINT        NOT NULL,
+  `verified_at`   DATETIME      NOT NULL,
+  `voucher_code`  VARCHAR(12)   NOT NULL,
+  `product_title` VARCHAR(64)   NOT NULL,
+  `quantity`      INT           NOT NULL,
+  `pay_amount`    DECIMAL(10,2) NOT NULL,
+  `paid_at`       DATETIME      NULL,
+  `synced_at`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家核销读模型';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,

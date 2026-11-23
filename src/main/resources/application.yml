@@ -166,6 +166,23 @@ sms:
   # 演示用：把模拟短信验证码回显给前端，生产必须 false
   mock-expose: true
 
+merchant:
+  verify:
+    # 商家核销读模型：按 merchant_id 组织的展示副本。
+    # false 时 today 回落到账本查询（D 的单表广播），用于读模型出问题时的逃生。
+    read-model:
+      enabled: true
+    sync:
+      # 失败补偿 + 定时兜底。tick 只做内存判断，不碰库。
+      enabled: true
+      check-ms: 30000
+      initial-delay-ms: 60000
+      # 全量兜底间隔；设 0 关闭兜底（只靠启动扫 + 失败补偿）
+      full-sweep-ms: 1800000
+      # 对账往前看几天：跨零点时"昨天 23:59 失败、今天 00:00 启动"也能补到
+      lookback-days: 2
+      batch-size: 200
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

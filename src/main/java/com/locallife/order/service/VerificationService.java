@@ -6,11 +6,16 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderVerification;
+import com.locallife.order.event.VerificationCompletedEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mapper.OrderVerificationMapper;
 import com.locallife.order.mapper.OrderVoucherRouteMapper;
+import com.locallife.order.readmodel.MerchantVerification;
+import com.locallife.order.readmodel.MerchantVerificationMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +45,15 @@ public class VerificationService {
     private final OrderMapper orderMapper;
     private final OrderVerificationMapper verificationMapper;
     private final OrderVoucherRouteMapper voucherRouteMapper;
+    private final MerchantVerificationMapper merchantVerificationMapper;
+    private final ApplicationEventPublisher events;
+
+    /**
+     * 读模型开关：false 时"今日核销"回落到账本查询（D 的单表广播），
+     * 用于读模型出问题时不改代码就能切换。写路径仍然维护读模型，切回来是热的。
+     */
+    @Value("${merchant.verify.read-model.enabled:true}")
+    private boolean readModelEnabled;
 
     public record Result(
             String orderNo,
@@ -93,6 +107,7 @@ public class VerificationService {
         if (order.getStatus() != null && order.getStatus() == Order.VERIFIED) {
             log.info("[核销] 重复核销，幂等返回 orderNo={} merchantId={} staffId={}",
                     order.getOrderNo(), merchantId, staffId);
+            publishCompleted(order.getOrderNo());
             return toResult(order, true);
         }
         requireVerifiableStatus(order.getStatus());
@@ -135,14 +150,21 @@ public class VerificationService {
 
         order.setStatus(Order.VERIFIED);
         order.setVerifiedAt(now);
+        // 提交之后（AFTER_COMMIT）写商家读模型；写失败只记脏，不影响本次核销结果
+        events.publishEvent(new VerificationCompletedEvent(record));
         log.info("[核销] 成功 orderNo={} merchantId={} staffId={}", order.getOrderNo(), merchantId, staffId);
         return toResult(order, false);
     }
 
-    /** 今日核销记录，最多 100 条 */
+    /** 今日核销记录，最多 100 条。默认读商家读模型；开关关掉时回落到账本。 */
     public List<Result> today(Long merchantId) {
-        return verificationMapper.selectToday(merchantId, LocalDate.now().atStartOfDay())
-                .stream()
+        LocalDateTime since = LocalDate.now().atStartOfDay();
+        if (readModelEnabled) {
+            return merchantVerificationMapper.selectToday(merchantId, since).stream()
+                    .map(this::toResult)
+                    .toList();
+        }
+        return verificationMapper.selectToday(merchantId, since).stream()
                 .map(this::toResult)
                 .toList();
     }
@@ -214,5 +236,31 @@ public class VerificationService {
                 record.getPaidAt(),
                 record.getVerifiedAt(),
                 true);
+    }
+
+    /** 读模型的一行：字段和账本快照一一对应，状态同样是固定的 60。 */
+    private Result toResult(MerchantVerification row) {
+        return new Result(
+                row.getOrderNo(),
+                row.getVoucherCode(),
+                Order.VERIFIED,
+                row.getProductTitle(),
+                row.getQuantity(),
+                row.getPayAmount(),
+                row.getPaidAt(),
+                row.getVerifiedAt(),
+                true);
+    }
+
+    /**
+     * 幂等分支顺手补一次读模型：如果上一次提交后进程死在了"写读模型"之前，
+     * 店员重复扫一次就能自愈，不必等对账。读不到记录说明数据不一致，交给对账日志。
+     */
+    private void publishCompleted(String orderNo) {
+        OrderVerification existing = verificationMapper.selectOne(
+                new LambdaQueryWrapper<OrderVerification>().eq(OrderVerification::getOrderNo, orderNo));
+        if (existing != null) {
+            events.publishEvent(new VerificationCompletedEvent(existing));
+        }
     }
 }
