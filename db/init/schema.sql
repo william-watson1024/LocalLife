@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS `orders` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单';
 
 -- 核销记录：一单一条。uk_order 是核销幂等的关键，重复请求只会撞唯一键。
+CREATE TABLE IF NOT EXISTS `order_voucher_route` (
+  `voucher_code` CHAR(8)     CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `user_id`      BIGINT      NOT NULL,
+  `order_no`     VARCHAR(32) NOT NULL,
+  PRIMARY KEY (`voucher_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销码全局占位与订单路由';
+
 CREATE TABLE IF NOT EXISTS `order_verification` (
   `id`          BIGINT      NOT NULL AUTO_INCREMENT,
   `order_no`    VARCHAR(32) NOT NULL,

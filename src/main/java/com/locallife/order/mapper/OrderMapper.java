@@ -27,7 +27,7 @@ public interface OrderMapper extends BaseMapper<Order> {
      * 按 (user_id, order_no) 查并锁行。
      * <p>
      * {@code user_id} 是分片键，必须带——只有 order_no 的入口先用 {@code OrderUserIndex}
-     * 把它换出来（Redis 缓存 + 广播只读探测兜底），再用这个条件加锁。
+     * 把它换出来（Redis 索引或按单号查询），再用这个条件加锁。
      * <p>
      * 加锁读而不是普通 SELECT 的原因在 MySQL 默认 RR：普通 SELECT 读快照，会和后面
      * UPDATE 看到的最新状态不一致，出现「订单已关闭 + 钱已收 + 没有退款单」。
@@ -40,22 +40,10 @@ public interface OrderMapper extends BaseMapper<Order> {
     Order selectByOrderNo(@Param("userId") Long userId, @Param("orderNo") String orderNo);
 
     /**
-     * 只按订单号的全分片探测，**只用于建立 user_id 索引**，不进业务主路径。
-     * <p>
-     * 分片键是 user_id，这条没有分片键，会被广播到 64 张表；只读、有唯一键、命中即返回，
-     * 代价是一次性 64 次点查，比「跨分片 FOR UPDATE」安全得多。
+     * 索引缺失时只读找回 user_id。新单号按尾基因定位，历史单号保留只读探测。
      */
     @Select("SELECT * FROM orders WHERE order_no = #{orderNo} LIMIT 1")
-    Order selectByOrderNoGlobal(@Param("orderNo") String orderNo);
-
-    /**
-     * 按券码只读查询。
-     * <p>
-     * 券码是 8 位随机数，不含分片基因，只能广播到全部分片。所以它**不能**加 {@code FOR UPDATE}：
-     * 广播加锁会在 64 个连接上各持一把锁。核销先用它拿到订单号，再按单号加锁。
-     */
-    @Select("SELECT * FROM orders WHERE voucher_code = #{code}")
-    Order selectByVoucherCode(@Param("code") String code);
+    Order selectByOrderNoWithoutUser(@Param("orderNo") String orderNo);
 
     /**
      * 今日核销记录：以核销记录表为准 join 回订单，按核销时间倒序。

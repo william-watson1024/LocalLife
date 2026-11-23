@@ -13,11 +13,8 @@ import java.time.Duration;
  * 订单号 → user_id 的索引。
  * <p>
  * 订单按 {@code user_id} 分片，但支付回调、退款结算、超时关单手里只有订单号。
- * ShardingSphere 的标准分片算法只认一个分片列，不能「有单号走单号、有用户走用户」，
- * 所以这里在订单创建时把映射写进 Redis，缺的时候再用一次全分片只读探测补上。
- * <p>
- * 为什么不用映射表：一张和订单同量级的表，写它又要跨分片，成本比一次 Redis GET 高得多。
- * 为什么不让回调去广播加锁：64 个连接各持一把锁，等于自造死锁。
+ * 新订单在 Redis 索引缺失时按尾基因查回用户；没有基因的历史单保留只读探测。
+ * 加锁读取始终使用用户分片键。
  * <p>
  * 过期时间与券码占位一致（7 天），远超订单的支付/退款窗口；过期后走探测兜底，只是慢一点。
  */
@@ -32,13 +29,13 @@ public class OrderUserIndex {
     private final StringRedisTemplate redis;
     private final OrderMapper orderMapper;
 
-    /** 订单落库后记一笔映射。失败只记日志：探测兜底仍然能找到。 */
+    /** 订单落库后记一笔映射。写入失败时可按单号查询。 */
     public void remember(String orderNo, Long userId) {
         if (orderNo == null || userId == null) return;
         try {
             redis.opsForValue().set(PREFIX + orderNo, String.valueOf(userId), TTL);
         } catch (RuntimeException e) {
-            log.warn("[订单索引] 写入失败，后续靠探测兜底 orderNo={}", orderNo, e);
+            log.warn("[订单索引] 写入失败，后续按单号查询 orderNo={}", orderNo, e);
         }
     }
 
@@ -52,9 +49,9 @@ public class OrderUserIndex {
             String cached = redis.opsForValue().get(PREFIX + orderNo);
             if (cached != null) return Long.valueOf(cached);
         } catch (RuntimeException e) {
-            log.warn("[订单索引] 读取失败，改走全分片探测 orderNo={}", orderNo, e);
+            log.warn("[订单索引] 读取失败，按单号查询 orderNo={}", orderNo, e);
         }
-        Order probe = orderMapper.selectByOrderNoGlobal(orderNo);
+        Order probe = orderMapper.selectByOrderNoWithoutUser(orderNo);
         if (probe == null) return null;
         remember(orderNo, probe.getUserId());
         return probe.getUserId();

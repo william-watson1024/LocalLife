@@ -45,6 +45,12 @@ public final class ShardRule {
         return logicTable + "_" + (physicalShard % TABLES_PER_SCHEMA);
     }
 
+    public static boolean hasOrderNoGene(String orderNo) {
+        return orderNo != null && orderNo.length() == 31
+                && orderNo.chars().allMatch(c -> c >= '0' && c <= '9')
+                && Integer.parseInt(orderNo.substring(27)) < LOGICAL_SHARDS;
+    }
+
     /**
      * 从订单号尾部 4 位还原物理片号。支付回调、退款结算、超时关单只有单号，靠这个路由。
      *

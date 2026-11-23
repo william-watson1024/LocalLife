@@ -1,11 +1,11 @@
 package com.locallife.payment.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.service.OrderUserIndex;
+import com.locallife.order.service.OrderVoucherService;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.CallbackMessage;
@@ -15,12 +15,9 @@ import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -40,19 +37,13 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PaymentCallbackService {
 
-    /** 券码全局占位的 key 前缀。 */
-    private static final String VOUCHER_KEY_PREFIX = "pay:voucher:";
-    private static final SecureRandom VOUCHER_RANDOM = new SecureRandom();
-    /** 券码全局占位的保留时间：订单生命周期的上限，过期后重复占位无意义。 */
-    private static final Duration VOUCHER_TTL = Duration.ofDays(7);
-
     private final List<PaymentGateway> gateways;
     private final OrderMapper orderMapper;
     private final PaymentRecordMapper recordMapper;
     private final PaymentRefundMapper refundMapper;
     private final UserCouponMapper userCouponMapper;
-    private final StringRedisTemplate redis;
     private final OrderUserIndex orderUserIndex;
+    private final OrderVoucherService voucherService;
 
     /**
      * @return true 表示可以让渠道停止重试；false 表示让它稍后再发（验签失败、系统异常）
@@ -119,8 +110,13 @@ public class PaymentCallbackService {
             return true;
         }
 
+        if (!Integer.valueOf(Order.WAIT_PAY).equals(order.getStatus())) {
+            handleNotPayable(order, record);
+            return true;
+        }
+
         LocalDateTime paidAt = msg.paidAt() == null ? LocalDateTime.now() : msg.paidAt();
-        String voucherCode = nextVoucherCode();
+        String voucherCode = voucherService.reserve(order);
 
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getUserId, order.getUserId())
@@ -132,7 +128,8 @@ public class PaymentCallbackService {
 
         if (rows == 0) {
             // 钱到了，订单却已经不能收货了（用户取消 / 超时关单 / 已经付过）
-            handleNotPayable(order.getOrderNo(), record);
+            Order current = orderMapper.selectByOrderNoForUpdate(userId, order.getOrderNo());
+            handleNotPayable(current, record);
         } else if (userCouponMapper.markUsed(order.getOrderNo(), order.getUserId()) == 0
                 && order.getUserCouponId() != null) {
             // 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。
@@ -144,50 +141,11 @@ public class PaymentCallbackService {
         return true;
     }
 
-    /**
-     * 生成 8 位券码。
-     * <p>
-     * 分片后 {@code uk_voucher_code} 变成「分片内唯一」，全局唯一改由 Redis {@code SETNX} 抢：
-     * 抢到才算这个码归我，不必知道另外 63 张表里有没有同码。
-     * Redis 不可用时退回「数据库查重」——分片后会广播 64 次，但只是降级路径，
-     * 正确性不降、只是慢，比让支付回调直接失败强。
-     */
-    private String nextVoucherCode() {
-        for (int i = 0; i < 5; i++) {
-            String code = String.format("%08d", 10_000_000 + VOUCHER_RANDOM.nextInt(90_000_000));
-            try {
-                Boolean first = redis.opsForValue()
-                        .setIfAbsent(VOUCHER_KEY_PREFIX + code, "1", VOUCHER_TTL);
-                if (Boolean.TRUE.equals(first)) {
-                    return code;
-                }
-            } catch (RuntimeException e) {
-                log.warn("[支付回调] 券码全局占位不可用，退回数据库查重", e);
-                if (notInDatabase(code)) {
-                    return code;
-                }
-            }
-        }
-        throw new IllegalStateException("生成券码失败");
-    }
-
-    private boolean notInDatabase(String code) {
-        Long count = orderMapper.selectCount(
-                new LambdaQueryWrapper<Order>().eq(Order::getVoucherCode, code));
-        return count == null || count == 0;
-    }
-
-    private void handleNotPayable(String orderNo, PaymentRecord record) {
-        // 同样必须加锁读：这里是要「根据当前状态决定退款原因」，
-        // 读到旧快照就会走进 else 分支，退款单直接漏建。
-        Long userId = orderUserIndex.userIdOf(orderNo);
-        if (userId == null) {
-            return;
-        }
-        Order current = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
+    private void handleNotPayable(Order current, PaymentRecord record) {
         if (current == null || current.getStatus() == null) {
             return;
         }
+        String orderNo = current.getOrderNo();
 
         String reason;
         // 60 已核销、70 退款中、80 已退款都算「重复支付」：

@@ -8,6 +8,7 @@ import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderVerification;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mapper.OrderVerificationMapper;
+import com.locallife.order.mapper.OrderVoucherRouteMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -38,6 +39,7 @@ public class VerificationService {
 
     private final OrderMapper orderMapper;
     private final OrderVerificationMapper verificationMapper;
+    private final OrderVoucherRouteMapper voucherRouteMapper;
 
     public record Result(
             String orderNo,
@@ -57,10 +59,7 @@ public class VerificationService {
      */
     public Result preview(Long merchantId, String rawCode) {
         String code = normalizeCode(rawCode);
-        Order order = orderMapper.selectByVoucherCode(code);
-        if (order == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
-        }
+        Order order = findByVoucherCode(code);
         // 先判归属：不是本店的券不能借预览接口探订单状态
         requireOwnership(order, merchantId);
 
@@ -81,17 +80,12 @@ public class VerificationService {
     public Result verify(Long merchantId, Long staffId, String rawCode) {
         String code = normalizeCode(rawCode);
 
-        // 券码不含分片基因，只能先广播查一次拿到订单号；再用订单号按基因路由加锁。
-        // 广播只做只读探测，锁一定落在单个分片上。
-        Order probe = orderMapper.selectByVoucherCode(code);
-        if (probe == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
-        }
+        Order probe = findByVoucherCode(code);
         requireOwnership(probe, merchantId);
 
         // 必须先锁行：后到的请求要排队，等前一个提交后读到 60 再走幂等分支
         Order order = orderMapper.selectByOrderNoForUpdate(probe.getUserId(), probe.getOrderNo());
-        if (order == null) {
+        if (order == null || !code.equals(order.getVoucherCode())) {
             throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
         }
         requireOwnership(order, merchantId);
@@ -145,6 +139,15 @@ public class VerificationService {
                 .stream()
                 .map(o -> toResult(o, true))
                 .toList();
+    }
+
+    private Order findByVoucherCode(String code) {
+        OrderVoucherRouteMapper.Route route = voucherRouteMapper.find(code);
+        Order order = route == null ? null : orderMapper.selectByOrderNo(route.userId(), route.orderNo());
+        if (order == null || !code.equals(order.getVoucherCode())) {
+            throw new BizException(ResultCode.NOT_FOUND, "券码不存在");
+        }
+        return order;
     }
 
     private String normalizeCode(String rawCode) {

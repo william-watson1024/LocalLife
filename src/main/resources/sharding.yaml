@@ -33,19 +33,17 @@ dataSources:
 rules:
   - !SHARDING
     tables:
-      # 订单主表：C 端全部按 user_id。
-      # 「只有单号」的入口（支付回调/退款/关单）先从 OrderUserIndex 拿到 user_id，再用
-      # (user_id, order_no) 条件路由，不广播、也不跨分片加锁。
+      # 订单主表：用户条件优先，只有新单号时按尾基因定位。
       orders:
         actualDataNodes: ds${0..1}.orders_${0..31}
         databaseStrategy:
-          standard:
-            shardingColumn: user_id
-            shardingAlgorithmName: db_by_user
+          complex:
+            shardingColumns: user_id,order_no
+            shardingAlgorithmName: db_by_order_lookup
         tableStrategy:
-          standard:
-            shardingColumn: user_id
-            shardingAlgorithmName: tbl_by_user
+          complex:
+            shardingColumns: user_id,order_no
+            shardingAlgorithmName: tbl_by_order_lookup
 
       user_coupon:
         actualDataNodes: ds${0..1}.user_coupon_${0..31}
@@ -102,6 +100,18 @@ rules:
             shardingAlgorithmName: tbl_by_order_no
 
     shardingAlgorithms:
+      db_by_order_lookup:
+        type: CLASS_BASED
+        props:
+          strategy: COMPLEX
+          target: database
+          algorithmClassName: com.locallife.common.shard.OrderLookupAlgorithm
+      tbl_by_order_lookup:
+        type: CLASS_BASED
+        props:
+          strategy: COMPLEX
+          target: table
+          algorithmClassName: com.locallife.common.shard.OrderLookupAlgorithm
       db_by_user:
         type: CLASS_BASED
         props:
@@ -131,6 +141,7 @@ rules:
       - ds_default.merchant_staff
       - ds_default.user
       - ds_default.coupon_template
+      - ds_default.order_voucher_route
       - ds_default.agent_conversation
       - ds_default.agent_message
       - ds_default.agent_message_ui
