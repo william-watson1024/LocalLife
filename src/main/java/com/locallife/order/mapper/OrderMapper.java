@@ -44,17 +44,4 @@ public interface OrderMapper extends BaseMapper<Order> {
      */
     @Select("SELECT * FROM orders WHERE order_no = #{orderNo} LIMIT 1")
     Order selectByOrderNoWithoutUser(@Param("orderNo") String orderNo);
-
-    /**
-     * 今日核销记录：以核销记录表为准 join 回订单，按核销时间倒序。
-     * <p>
-     * 走 {@code order_verification.idx_merchant_time (merchant_id, verified_at)}；
-     * 结果行里带 orders.verified_at，和 v.verified_at 是同一次核销写入的同一个值。
-     */
-    @Select("SELECT o.* FROM orders o " +
-            "JOIN order_verification v ON v.order_no = o.order_no " +
-            "WHERE v.merchant_id = #{merchantId} AND v.verified_at >= #{since} " +
-            "ORDER BY v.verified_at DESC LIMIT 100")
-    List<Order> selectVerifiedToday(@Param("merchantId") Long merchantId,
-                                    @Param("since") LocalDateTime since);
 }

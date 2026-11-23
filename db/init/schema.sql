@@ -166,16 +166,23 @@ CREATE TABLE IF NOT EXISTS `order_voucher_route` (
   PRIMARY KEY (`voucher_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销码全局占位与订单路由';
 
+-- 展示字段是核销时的快照：核销记录不随商品改名/改价变化，也省掉读路径回表 join orders。
 CREATE TABLE IF NOT EXISTS `order_verification` (
-  `id`          BIGINT      NOT NULL AUTO_INCREMENT,
-  `order_no`    VARCHAR(32) NOT NULL,
-  `merchant_id` BIGINT      NOT NULL,
-  `staff_id`    BIGINT      NOT NULL,
-  `verified_at` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `created_at`  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `id`            BIGINT        NOT NULL AUTO_INCREMENT,
+  `order_no`      VARCHAR(32)   NOT NULL,
+  `merchant_id`   BIGINT        NOT NULL,
+  `staff_id`      BIGINT        NOT NULL,
+  `verified_at`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `voucher_code`  VARCHAR(12)   NOT NULL COMMENT '核销时的券码快照',
+  `product_title` VARCHAR(64)   NOT NULL COMMENT '核销时的套餐名快照',
+  `quantity`      INT           NOT NULL COMMENT '核销时的数量快照',
+  `pay_amount`    DECIMAL(10,2) NOT NULL COMMENT '核销时的实付金额快照',
+  `paid_at`       DATETIME      NULL COMMENT '支付时间快照，历史上未支付成功的记录为 NULL',
+  `created_at`    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_order` (`order_no`),
-  KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
+  KEY `idx_merchant_time` (`merchant_id`, `verified_at`),
+  KEY `idx_verified_at` (`verified_at`) COMMENT '读模型对账按时间扫用'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销记录';
 
 CREATE TABLE IF NOT EXISTS `payment_record` (

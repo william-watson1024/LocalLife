@@ -116,6 +116,12 @@ public class VerificationService {
         record.setMerchantId(merchantId);
         record.setStaffId(staffId);
         record.setVerifiedAt(now);
+        // 核销时把展示字段写成快照：今日核销只读本表，不再回表 join 订单
+        record.setVoucherCode(order.getVoucherCode());
+        record.setProductTitle(order.getProductTitle());
+        record.setQuantity(order.getQuantity());
+        record.setPayAmount(order.getPayAmount());
+        record.setPaidAt(order.getPaidAt());
         try {
             verificationMapper.insert(record);
         } catch (DuplicateKeyException e) {
@@ -135,9 +141,9 @@ public class VerificationService {
 
     /** 今日核销记录，最多 100 条 */
     public List<Result> today(Long merchantId) {
-        return orderMapper.selectVerifiedToday(merchantId, LocalDate.now().atStartOfDay())
+        return verificationMapper.selectToday(merchantId, LocalDate.now().atStartOfDay())
                 .stream()
-                .map(o -> toResult(o, true))
+                .map(this::toResult)
                 .toList();
     }
 
@@ -191,5 +197,22 @@ public class VerificationService {
                 order.getPaidAt(),
                 order.getVerifiedAt(),
                 alreadyVerified);
+    }
+
+    /**
+     * 今日核销的一行：数据全部来自核销记录的快照。
+     * 状态固定 60——能出现在这张表里就说明核销已经发生。
+     */
+    private Result toResult(OrderVerification record) {
+        return new Result(
+                record.getOrderNo(),
+                record.getVoucherCode(),
+                Order.VERIFIED,
+                record.getProductTitle(),
+                record.getQuantity(),
+                record.getPayAmount(),
+                record.getPaidAt(),
+                record.getVerifiedAt(),
+                true);
     }
 }
