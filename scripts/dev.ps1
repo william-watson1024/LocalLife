@@ -449,21 +449,20 @@ function Start-All([switch]$SkipBuild) {
 }
 
 # 只起三个服务：不碰容器、不构建。
-# -Force 时先把占用端口的进程强杀（自己的记录 + 别人起的都清），用于重启调试。
-function Start-Only([switch]$Force) {
-    if ($Force) {
-        Write-Step '强制清端口'
-        Stop-Tracked
-        Stop-PortOwners
-        Start-Sleep -Seconds 2
-    }
+# start / run 都是「重启」语义：先把占用端口的进程停掉（自己的记录 + 别人起的都清），再启动。
+# 要「已经在跑就跳过」用 make / make up-fast。
+function Start-Only {
+    Write-Step '停掉占用端口的进程'
+    Stop-Tracked
+    Stop-PortOwners
+    Start-Sleep -Seconds 2
 
     Write-Step '端口预检'
     $pending = @()
     foreach ($svc in $Services) {
         $owner = Get-PortOwner $svc.Port
         if ($owner) {
-            Write-Warn ("{0} :{1} 已被 {2} (pid {3}) 占用，跳过" -f $svc.Label, $svc.Port, $owner.Name, $owner.Pid)
+            Write-Warn ("{0} :{1} 仍被 {2} (pid {3}) 占用，跳过" -f $svc.Label, $svc.Port, $owner.Name, $owner.Pid)
             continue
         }
         $pending += $svc
@@ -605,8 +604,8 @@ function Show-Help {
     Write-Host ''
     Write-Host '  make              一键启动：容器 + 后端 :8080 + Agent :8000 + 前端 :5173'
     Write-Host '  make up-fast      同上，但跳过 mvn 构建，复用已有 jar'
-    Write-Host '  make start        只起三个服务（容器就绪时用，不构建；端口占用就跳过）'
-    Write-Host '  make run          强杀占用 8080/8000/5173 的进程，再起三个服务'
+    Write-Host '  make start        先停掉占用 8080/8000/5173 的进程，再起三个服务（不构建）'
+    Write-Host '  make run          同 start，保留旧名'
     Write-Host '  make infra        只起 MySQL / Redis / RocketMQ 并等健康'
     Write-Host '  make build        只构建后端 jar（自动找 JDK 21）'
     Write-Host '  make backend      只跑后端（前台，:8080）'
@@ -632,7 +631,7 @@ switch ($Command.ToLower()) {
     'up' { Start-All }
     'up-fast' { Start-All -SkipBuild }
     'start' { Start-Only }
-    'run' { Start-Only -Force }
+    'run' { Start-Only }
     'infra' { Start-Infra }
     'build' { Invoke-Build }
     'backend' { Run-Backend }
