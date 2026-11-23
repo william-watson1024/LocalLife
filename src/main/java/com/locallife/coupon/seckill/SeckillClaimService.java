@@ -30,7 +30,7 @@ public class SeckillClaimService {
     private final CouponSeckillService seckillService;
 
     public void handle(SeckillClaimMessage msg) {
-        CouponClaim existing = writer.findByClaimId(msg.claimId());
+        CouponClaim existing = writer.findByClaimId(msg.userId(), msg.claimId());
         if (existing != null) {
             // 看门狗/API 发送失败补偿已经先抢到终态；这条消息不能再发券
             log.info("[秒杀] claim 已有终态，忽略消息 claimId={} status={} attempt={}",
@@ -52,7 +52,7 @@ public class SeckillClaimService {
             finish(claim, msg);
         } catch (DuplicateKeyException e) {
             // 看门狗/API 失败补偿/另一个 consumer 已经先写了终态
-            CouponClaim claim = writer.findByClaimId(msg.claimId());
+            CouponClaim claim = writer.findByClaimId(msg.userId(), msg.claimId());
             if (claim == null) throw e;
             compensateIfDuplicate(claim, msg);
             finish(claim, msg);

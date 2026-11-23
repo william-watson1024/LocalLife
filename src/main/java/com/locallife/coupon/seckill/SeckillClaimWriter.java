@@ -41,7 +41,7 @@ public class SeckillClaimWriter {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CouponClaim persist(SeckillClaimMessage msg) {
-        CouponClaim existing = claimMapper.selectByClaimId(msg.claimId());
+        CouponClaim existing = claimMapper.selectByClaimId(msg.userId(), msg.claimId());
         if (existing != null) {
             return existing;
         }
@@ -103,7 +103,7 @@ public class SeckillClaimWriter {
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public CouponClaim markFailed(String claimId, String attemptId, Long userId, Long templateId,
                                   int claimCount, String reason) {
-        CouponClaim existing = claimMapper.selectByClaimId(claimId);
+        CouponClaim existing = claimMapper.selectByClaimId(userId, claimId);
         if (existing != null) {
             return existing;
         }
@@ -119,8 +119,8 @@ public class SeckillClaimWriter {
         return claim;
     }
 
-    public CouponClaim findByClaimId(String claimId) {
-        return claimMapper.selectByClaimId(claimId);
+    public CouponClaim findByClaimId(Long userId, String claimId) {
+        return claimMapper.selectByClaimId(userId, claimId);
     }
 
     private CouponClaim insertFailed(SeckillClaimMessage msg, String reason) {

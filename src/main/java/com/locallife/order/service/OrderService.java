@@ -295,7 +295,7 @@ public class OrderService {
         Long appliedCouponId = null;
 
         if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectById(userCouponId);
+            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
             if (couponIssue(coupon, userId, product, originalAmount) == null) {
                 couponApplied = true;
                 discountAmount = coupon.getDiscountAmount().min(originalAmount);
@@ -355,7 +355,7 @@ public class OrderService {
         Long lockedCouponId = null;
 
         if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectById(userCouponId);
+            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
             CouponIssue issue = couponIssue(coupon, userId, product, originalAmount);
             if (issue != null) {
                 throw new BizException(ResultCode.BIZ_ERROR, couponMessage(issue, coupon));

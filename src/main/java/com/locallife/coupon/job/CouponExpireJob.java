@@ -1,5 +1,6 @@
 package com.locallife.coupon.job;
 
+import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -7,6 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
 
 /**
  * 券过期任务：把「未使用且已过期」的券从 0 推进到 3。
@@ -46,10 +49,13 @@ public class CouponExpireJob {
     public int runOnce() {
         int total = 0;
         for (int round = 0; round < maxRounds; round++) {
-            int affected = userCouponMapper.expireExpired(batchSize);
+            List<UserCoupon> candidates = userCouponMapper.findExpired(batchSize);
+            int affected = 0;
+            for (UserCoupon coupon : candidates) {
+                affected += userCouponMapper.expire(coupon.getUserId(), coupon.getId());
+            }
             total += affected;
-            // 这一批没装满，说明积压已经清完
-            if (affected < batchSize) {
+            if (candidates.size() < batchSize || affected == 0) {
                 break;
             }
         }

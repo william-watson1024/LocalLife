@@ -88,7 +88,7 @@ public class SeckillMaintenanceJob {
         for (String pendingId : ids) {
             SeckillAttempt attempt = seckillService.claimAttempt(pendingId);
             if (attempt != null) {
-                CouponClaim db = claimWriter.findByClaimId(attempt.claimId());
+                CouponClaim db = claimWriter.findByClaimId(attempt.userId(), attempt.claimId());
                 if (db != null) {
                     // DB 已有终态：只有 DB 记录的那次 attempt 是有效预扣；
                     // pending 里的另一次 attempt 是缓存缺失后的重复预扣，单独回补。
@@ -118,7 +118,9 @@ public class SeckillMaintenanceJob {
             }
 
             // 兼容旧数据：pending member 是 claimId，没有 attempt 记录
-            CouponClaim claim = claimWriter.findByClaimId(pendingId);
+            SeckillClaimState state = seckillService.claimState(pendingId);
+            CouponClaim claim = state == null || state.userId() == null
+                    ? null : claimWriter.findByClaimId(state.userId(), pendingId);
             if (claim != null) {
                 // observedAttemptId 也传 pendingId，确保旧格式的 member 被清掉
                 seckillService.finishClaim(claim, pendingId, pendingId);
@@ -126,7 +128,6 @@ public class SeckillMaintenanceJob {
                 continue;
             }
 
-            SeckillClaimState state = seckillService.claimState(pendingId);
             if (state == null || !CouponSeckillService.QUEUED.equals(state.status())) {
                 seckillService.removePending(templateId, pendingId);
                 seckillService.discardClaim(pendingId);

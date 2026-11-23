@@ -154,7 +154,7 @@ public class CouponSeckillService {
         // 不会在业务校验处被 1000 挡住，也不会再预扣。
         CouponClaim dbTerminal;
         try {
-            dbTerminal = claimMapper.selectByClaimId(claimId.value());
+            dbTerminal = claimMapper.selectByClaimId(userId, claimId.value());
         } catch (RuntimeException e) {
             log.warn("[秒杀] 入口查 claim 终态失败 claimId={}", claimId.value(), e);
             throw new BizException(ResultCode.SYSTEM_ERROR, "秒杀服务暂不可用，请稍后再试");
@@ -204,7 +204,7 @@ public class CouponSeckillService {
                 // 先回查 uk_claim_id；有终态就撤销这次预扣，按 DB 结果返回，绝不能继续发 MQ。
                 CouponClaim dbClaim;
                 try {
-                    dbClaim = claimMapper.selectByClaimId(claimId.value());
+                    dbClaim = claimMapper.selectByClaimId(userId, claimId.value());
                 } catch (RuntimeException e) {
                     log.error("[秒杀] 预扣后查 DB 终态失败，撤销本次预扣 claimId={}", claimId.value(), e);
                     compensateAttempt(attemptId.value(), claimId.value(), userId, templateId,
@@ -328,9 +328,10 @@ public class CouponSeckillService {
     }
 
     private SeckillStartResult replay(SeckillClaimState state, Long userId, Long templateId) {
+        checkClaimBinding(state.userId(), state.templateId(), userId, templateId);
         // Redis 可能停在 QUEUED/FAILED（例如一次重放覆盖了 claim hash）；MySQL 终态优先
         if (!SUCCESS.equals(state.status())) {
-            CouponClaim db = claimMapper.selectByClaimId(state.claimId());
+            CouponClaim db = claimMapper.selectByClaimId(userId, state.claimId());
             if (db != null) {
                 checkClaimBinding(db.getUserId(), db.getTemplateId(), userId, templateId);
                 boolean duplicateAttempt = state.attemptId() != null
@@ -345,7 +346,6 @@ public class CouponSeckillService {
                         db.getTemplateId(), db.getUserCouponId(), db.getFailReason(), null);
             }
         }
-        checkClaimBinding(state.userId(), state.templateId(), userId, templateId);
         return new SeckillStartResult(state.claimId(), state.status(), state.templateId(),
                 state.userCouponId(), state.reason(), null);
     }
@@ -383,10 +383,13 @@ public class CouponSeckillService {
             log.warn("[秒杀] 查询 claim 缓存失败 claimId={}", id.value(), e);
         }
         if (state != null) {
+            if (!userId.equals(state.userId())) {
+                throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
+            }
             // Redis 停在 QUEUED/FAILED 时也要让 GET 看到 MySQL 终态；缓存缺失时走下面的 DB 分支。
             // 只读，不在这里补偿/改 Redis；真正收尾由 POST replay 或看门狗完成。
             if (!SUCCESS.equals(state.status())) {
-                CouponClaim db = claimMapper.selectByClaimId(state.claimId());
+                CouponClaim db = claimMapper.selectByClaimId(userId, state.claimId());
                 if (db != null) {
                     if (!userId.equals(db.getUserId())) {
                         throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
@@ -397,14 +400,11 @@ public class CouponSeckillService {
                             db.getUserCouponId(), db.getFailReason(), db.getClaimCount());
                 }
             }
-            if (!userId.equals(state.userId())) {
-                throw new BizException(ResultCode.NOT_FOUND, "领取记录不存在");
-            }
             return new SeckillClaimStatus(state.claimId(), state.templateId(), state.status(),
                     state.userCouponId(), state.reason(), state.claimCount());
         }
 
-        CouponClaim claim = claimMapper.selectByClaimId(id.value());
+        CouponClaim claim = claimMapper.selectByClaimId(userId, id.value());
         if (claim == null) {
             return new SeckillClaimStatus(id.value(), null, UNKNOWN, null, null, null);
         }

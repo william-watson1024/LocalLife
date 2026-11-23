@@ -1,13 +1,23 @@
 package com.locallife.coupon.mapper;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.locallife.coupon.entity.UserCoupon;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 @Mapper
 public interface UserCouponMapper extends BaseMapper<UserCoupon> {
+
+    default UserCoupon selectOwned(Long userId, Long couponId) {
+        return selectOne(new LambdaQueryWrapper<UserCoupon>()
+                .eq(UserCoupon::getUserId, userId)
+                .eq(UserCoupon::getId, couponId));
+    }
 
     /**
      * 锁券：把「还没用、没过期、是本人的」三个条件都放进 WHERE。
@@ -40,13 +50,17 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
      * <p>
      * 只碰 {@code status = 0}。被订单锁住的券（1）不归它管——那张券要么随支付变成 2，
      * 要么在关单时由 {@code OrderService.releaseCoupon} 判过期后落到 3。
-     * WHERE 里带状态位，多实例并发跑也只会把同一行匹配一次。
+     * 跨片只读候选，写入按券的归属用户定位物理片。
      *
-     * @return 本批实际推进的条数，小于 limit 说明积压清完了
+     * @return 本轮最早过期的券
      */
+    @Select("SELECT id, user_id FROM user_coupon WHERE status = 0 AND expire_at <= NOW() " +
+            "ORDER BY expire_at, id LIMIT #{limit}")
+    List<UserCoupon> findExpired(@Param("limit") int limit);
+
     @Update("UPDATE user_coupon SET status = 3 " +
-            "WHERE status = 0 AND expire_at <= NOW() LIMIT #{limit}")
-    int expireExpired(@Param("limit") int limit);
+            "WHERE user_id = #{userId} AND id = #{id} AND status = 0 AND expire_at <= NOW()")
+    int expire(@Param("userId") Long userId, @Param("id") Long id);
 
     /**
      * 用户退款成功：把这张券按是否过期退回去。

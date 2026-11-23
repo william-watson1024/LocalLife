@@ -9,8 +9,9 @@ import org.apache.ibatis.annotations.Mapper;
 public interface CouponClaimMapper extends BaseMapper<CouponClaim> {
 
     /** 按幂等键查一次领取的最终结果；没有说明 consumer 还没处理或失败重试中。 */
-    default CouponClaim selectByClaimId(String claimId) {
+    default CouponClaim selectByClaimId(Long userId, String claimId) {
         return selectOne(new LambdaQueryWrapper<CouponClaim>()
+                .eq(CouponClaim::getUserId, userId)
                 .eq(CouponClaim::getClaimId, claimId));
     }
 }

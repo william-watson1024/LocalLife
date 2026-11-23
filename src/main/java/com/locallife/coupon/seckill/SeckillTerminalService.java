@@ -34,7 +34,7 @@ public class SeckillTerminalService {
             return claimWriter.markFailed(claimId, attemptId, userId, templateId, claimCount, reason);
         } catch (DuplicateKeyException e) {
             // 另一个线程（consumer/看门狗/另一次 API 失败）先写成了终态
-            CouponClaim existing = claimWriter.findByClaimId(claimId);
+            CouponClaim existing = claimWriter.findByClaimId(userId, claimId);
             if (existing == null) {
                 // 唯一键冲突但查不到，说明是别的问题；交给 MQ 重试/上层处理
                 throw e;
