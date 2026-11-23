@@ -141,6 +141,7 @@ rules:
       - ds_default.merchant_staff
       - ds_default.user
       - ds_default.coupon_template
+      - ds_default.coupon_detail_index
       - ds_default.order_voucher_route
       - ds_default.agent_conversation
       - ds_default.agent_message

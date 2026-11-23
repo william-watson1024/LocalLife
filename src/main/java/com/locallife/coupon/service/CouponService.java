@@ -10,13 +10,18 @@ import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
+import com.locallife.merchant.entity.Merchant;
+import com.locallife.merchant.mapper.MerchantMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -25,10 +30,11 @@ public class CouponService {
     private final CouponTemplateMapper templateMapper;
     private final UserCouponMapper userCouponMapper;
     private final AbuseGuard abuseGuard;
+    private final MerchantMapper merchantMapper;
 
     public PageResult<CouponTemplate> listTemplates(PageQuery query) {
         LocalDateTime now = LocalDateTime.now();
-        return PageResult.of(templateMapper.selectPage(query.toPage(),
+        PageResult<CouponTemplate> page = PageResult.of(templateMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<CouponTemplate>()
                         .eq(CouponTemplate::getStatus, 1)
                         // 秒杀券还没开始也要展示（前端倒计时），但已结束的不再出现
@@ -37,6 +43,19 @@ public class CouponService {
                                 .gt(CouponTemplate::getEndAt, now))
                         .orderByAsc(CouponTemplate::getThresholdAmount)
                         .orderByAsc(CouponTemplate::getId)));
+        List<CouponTemplate> flashCoupons = page.records().stream()
+                .filter(tpl -> Integer.valueOf(2).equals(tpl.getSaleMode()))
+                .toList();
+        List<Long> merchantIds = flashCoupons.stream().map(CouponTemplate::getMerchantId)
+                .filter(Objects::nonNull).distinct().toList();
+        if (!merchantIds.isEmpty()) {
+            Map<Long, String> names = new HashMap<>();
+            for (Merchant merchant : merchantMapper.selectByIds(merchantIds)) {
+                names.put(merchant.getId(), merchant.getName());
+            }
+            flashCoupons.forEach(tpl -> tpl.setMerchantName(names.get(tpl.getMerchantId())));
+        }
+        return page;
     }
 
     /**

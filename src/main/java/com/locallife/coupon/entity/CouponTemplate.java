@@ -11,6 +11,8 @@ public class CouponTemplate {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long merchantId;
+    @TableField(exist = false)
+    private String merchantName;
     private String title;
     private BigDecimal thresholdAmount;
     private BigDecimal discountAmount;

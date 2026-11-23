@@ -4,10 +4,22 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.locallife.coupon.entity.CouponTemplate;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
 
 @Mapper
 public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
+
+    @Select("SELECT id FROM coupon_detail_index WHERE id = 1 FOR UPDATE")
+    Integer lockDetailIndex();
+
+    @Select("SELECT COALESCE(MAX(id), 0) FROM coupon_template WHERE sale_mode = 2")
+    long maxFlashId();
+
+    @Select("SELECT id FROM coupon_template WHERE sale_mode = 2 AND id <= #{maxId}")
+    List<Long> flashIdsThrough(@Param("maxId") long maxId);
 
     /**
      * 扣减发行量：把「还能不能发」的判断挪进 WHERE，用影响行数判断结果。

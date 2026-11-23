@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS `coupon_template` (
   KEY `idx_merchant_status` (`merchant_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='券模板';
 
+CREATE TABLE IF NOT EXISTS coupon_detail_index (
+  id TINYINT NOT NULL PRIMARY KEY
+) ENGINE=InnoDB COMMENT='协调秒杀券发布与布隆快照';
+
+INSERT IGNORE INTO coupon_detail_index (id) VALUES (1);
+
 CREATE TABLE IF NOT EXISTS `user_coupon` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `user_id`          BIGINT        NOT NULL,

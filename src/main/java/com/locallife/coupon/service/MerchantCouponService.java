@@ -37,6 +37,8 @@ public class MerchantCouponService {
 
     private final CouponTemplateMapper templateMapper;
     private final CouponSeckillService seckillService;
+    private final CouponDetailService detailService;
+    private final CouponDetailIndex detailIndex;
 
     public record CreateCouponRequest(
             @NotBlank(message = "请输入券名称") @Size(max = 64, message = "券名称过长") String title,
@@ -74,15 +76,17 @@ public class MerchantCouponService {
             tpl.setStartAt(req.startAt());
             tpl.setEndAt(req.endAt());
         }
-        templateMapper.insert(tpl);
-
         if (Integer.valueOf(2).equals(tpl.getSaleMode())) {
+            detailIndex.insertFlash(tpl);
+            detailService.afterCreate(tpl.getId());
             try {
                 seckillService.prepare(tpl, false);
             } catch (RuntimeException e) {
                 // 建券不能因为 Redis 挂了失败：首次抢券会按 DB 懒加载
                 log.warn("[商家券] 秒杀缓存预热失败 templateId={}", tpl.getId(), e);
             }
+        } else {
+            templateMapper.insert(tpl);
         }
         return tpl;
     }
@@ -114,9 +118,17 @@ public class MerchantCouponService {
             throw new BizException(ResultCode.BIZ_ERROR, "活动已结束，不能重新上架");
         }
 
+        if (Integer.valueOf(2).equals(tpl.getSaleMode())) {
+            return detailService.updateAvailability(id, () -> persistStatus(tpl, status));
+        }
+        return persistStatus(tpl, status);
+    }
+
+    private CouponTemplate persistStatus(CouponTemplate tpl, int status) {
+        Long id = tpl.getId();
         int affected = templateMapper.update(null, new LambdaUpdateWrapper<CouponTemplate>()
                 .eq(CouponTemplate::getId, id)
-                .eq(CouponTemplate::getMerchantId, merchantId)
+                .eq(CouponTemplate::getMerchantId, tpl.getMerchantId())
                 .set(CouponTemplate::getStatus, status));
         if (affected == 0) {
             throw new BizException(ResultCode.NOT_FOUND, "优惠券不存在");
