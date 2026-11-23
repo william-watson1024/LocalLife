@@ -87,6 +87,7 @@ public class UserRefundService {
         }
 
         PaymentRefund existing = refundMapper.selectOne(new LambdaQueryWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, orderNo)
                 .eq(PaymentRefund::getPaymentId, payment.getId()));
         if (existing != null) {
             // 订单还在 20，却已经有退款单：不能回放成成功，否则订单仍可核销

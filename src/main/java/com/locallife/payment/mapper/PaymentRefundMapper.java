@@ -43,6 +43,9 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
     @Select("SELECT * FROM payment_refund WHERE order_no = #{orderNo} AND id = #{id} FOR UPDATE")
     PaymentRefund selectByIdForUpdate(@Param("id") Long id, @Param("orderNo") String orderNo);
 
+    @Select("SELECT * FROM payment_refund WHERE order_no = #{orderNo} AND id = #{id}")
+    PaymentRefund selectByOrderNoAndId(@Param("orderNo") String orderNo, @Param("id") Long id);
+
     /** 发起路径的候选：待退款 / 失败重试，且已经安静了 before 以上 */
     @Select("SELECT * FROM payment_refund " +
             "WHERE status IN (0, 2) AND retry_count < #{maxRetry} AND updated_at < #{before} " +

@@ -68,7 +68,7 @@ public class RefundService {
             return Outcome.SKIPPED;
         }
 
-        PaymentRefund current = refundMapper.selectById(refund.getId());
+        PaymentRefund current = refundMapper.selectByOrderNoAndId(refund.getOrderNo(), refund.getId());
         if (current == null) {
             return Outcome.SKIPPED;
         }
@@ -91,7 +91,7 @@ public class RefundService {
 
     /** 查询「退款中」记录的真实结果 */
     public Outcome queryPending(PaymentRefund refund) {
-        PaymentRefund current = refundMapper.selectById(refund.getId());
+        PaymentRefund current = refundMapper.selectByOrderNoAndId(refund.getOrderNo(), refund.getId());
         if (current == null || current.getStatus() == null
                 || current.getStatus() != PaymentRefund.PROCESSING) {
             return Outcome.SKIPPED;
@@ -160,7 +160,7 @@ public class RefundService {
         String message = error.getClass().getSimpleName()
                 + (error.getMessage() == null ? "" : ": " + error.getMessage());
 
-        PaymentRefund current = refundMapper.selectById(refund.getId());
+        PaymentRefund current = refundMapper.selectByOrderNoAndId(refund.getOrderNo(), refund.getId());
         if (current == null || current.getStatus() == null
                 || current.getStatus() != PaymentRefund.PROCESSING) {
             log.info("[退款] 结算失败但退款单已不在退款中，跳过退避 refundId={} status={}",
@@ -173,6 +173,7 @@ public class RefundService {
 
         if (failures >= maxSettlementFailures) {
             int rows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                    .eq(PaymentRefund::getOrderNo, refund.getOrderNo())
                     .eq(PaymentRefund::getId, refund.getId())
                     .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                     .set(PaymentRefund::getStatus, PaymentRefund.MANUAL)
@@ -186,6 +187,7 @@ public class RefundService {
 
         long delay = backoffSeconds(failures);
         int rows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, refund.getOrderNo())
                 .eq(PaymentRefund::getId, refund.getId())
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getSettleFailCount, failures)
@@ -200,6 +202,7 @@ public class RefundService {
         long delay = backoffSeconds(nextQueryCount);
 
         refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, refund.getOrderNo())
                 .eq(PaymentRefund::getId, refund.getId())
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getQueryCount, nextQueryCount)
@@ -216,6 +219,7 @@ public class RefundService {
 
     private void markFailed(PaymentRefund refund, String error) {
         refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, refund.getOrderNo())
                 .eq(PaymentRefund::getId, refund.getId())
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getStatus, PaymentRefund.FAILED)
@@ -227,6 +231,7 @@ public class RefundService {
     /** 渠道长期给不出结论：退出自动流程，别再无限轮询下去 */
     private void markManual(PaymentRefund refund, String reason) {
         refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, refund.getOrderNo())
                 .eq(PaymentRefund::getId, refund.getId())
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getStatus, PaymentRefund.MANUAL)

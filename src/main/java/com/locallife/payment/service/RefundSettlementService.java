@@ -61,6 +61,7 @@ public class RefundSettlementService {
         }
 
         int refundRows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getOrderNo, orderNo)
                 .eq(PaymentRefund::getId, refundId)
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getStatus, PaymentRefund.DONE)
