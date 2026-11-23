@@ -13,6 +13,11 @@ make stop                     # 停三个服务，容器保留（make down 连�
 三个长驻服务各开一个窗口，`make` 自己只负责拉起和等健康检查。
 全部目标见 `make help`，编排脚本是 `scripts/dev.ps1`。
 
+3306 上只能有一个 MySQL。`make` 启动前会检查端口：已被外部 MySQL（Windows 服务或另一套容器）
+占用时跳过容器里的 `ll-mysql`，后端直接连那个实例；容器 MySQL 用空数据卷首次初始化时，
+分片库和 384 张分片表随 `db/sharding/schema-shards.sql` 一起创建，已有数据卷缺分片表时跑
+`make db-shards`。健康检查会确认 `/api/health` 的 `db` 是 `UP`，不是只看进程在不在。
+
 不想用 make 就照旧手动开：
 
 ```powershell
@@ -21,6 +26,10 @@ docker compose up -d          # MySQL / Redis / RocketMQ
 .\agent\run.cmd               # Python Agent :8000（首次自动建 .venv）
 cd web; npm install; npm run dev   # 前端 :5173
 ```
+
+本机若已有外部 MySQL 占着 3306，`docker compose up -d` 里的 `ll-mysql` 会因端口冲突起不来，
+这是预期行为：把外部 MySQL 当开发库，用 `make infra` 起 Redis / RocketMQ，再手工导入
+`db/sharding/schema-shards.sql` 补齐分片库和分片表。
 
 - Swagger: http://127.0.0.1:8080/swagger-ui.html
 - Agent 健康检查: http://127.0.0.1:8000/api/agent/health

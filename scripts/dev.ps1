@@ -108,6 +108,23 @@ function Wait-Http([string]$Url, [int]$TimeoutSec) {
     return $false
 }
 
+# /api/health 不只看进程：db 不是 UP 时后端所有接口都会 500，这里要等到 UP 才算起来。
+# 分片库缺失时 db 就是 DOWN，早点失败比让前端报一屏 500 强。
+function Wait-BackendDb([int]$TimeoutSec) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:8080/api/health' -UseBasicParsing -TimeoutSec 5
+            $health = $resp.Content | ConvertFrom-Json
+            if ($health.data.db -eq 'UP') { return $true }
+        } catch {
+            # 还在初始化连接池，继续等
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
 function Wait-ContainerHealthy([string]$Name, [int]$TimeoutSec) {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
@@ -209,22 +226,71 @@ function Invoke-Build {
 
 # ---------------- 基础设施 ----------------
 
+# 分片表 = 6 张逻辑表 × 32 张 × 2 个库 = 384 张。少一张，订单/券的查询就会 500，
+# 但后端进程本身照样能起、/api/health 也照样 200，所以必须显式检查。
+function Get-ShardTableCount {
+    $out = & docker exec ll-mysql mysql -uroot -proot123 -N -s -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema IN ('locallife_0','locallife_1')" 2>$null
+    if ($LASTEXITCODE -ne 0) { return -1 }
+    $line = @($out | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1)
+    if ($line.Count -eq 0) { return -1 }
+    return [int]$line[0]
+}
+
+# schema-shards.sql 自带 CREATE DATABASE 和授权，整份重跑是幂等的（CREATE TABLE IF NOT EXISTS）。
+function Ensure-Shards {
+    $sql = Join-Path $RepoRoot 'db\sharding\schema-shards.sql'
+    if (-not (Test-Path $sql)) { Fail "找不到 $sql：先跑 powershell -File scripts\gen-shard-ddl.ps1" }
+
+    Write-Host '  检查分片表 ... ' -NoNewline
+    $count = Get-ShardTableCount
+    if ($count -eq 384) {
+        Write-Host 'ok（384）' -ForegroundColor Green
+        return
+    }
+    Write-Host ("缺（{0}/384），初始化 ..." -f $count) -ForegroundColor Yellow
+
+    & docker cp $sql ll-mysql:/tmp/schema-shards.sql | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail '把 schema-shards.sql 复制进容器失败' }
+    & docker exec ll-mysql sh -c 'mysql --default-character-set=utf8mb4 -uroot -proot123 < /tmp/schema-shards.sql'
+    if ($LASTEXITCODE -ne 0) { Fail '分片表初始化失败，看上面 mysql 的报错' }
+
+    $count = Get-ShardTableCount
+    if ($count -ne 384) { Fail ("初始化后分片表仍不完整：{0}/384" -f $count) }
+    Write-Ok '分片表已初始化（384）'
+}
+
 function Start-Infra {
     Write-Step '启动基础设施（MySQL / Redis / RocketMQ）'
     if (-not (Test-Docker)) { Fail 'Docker 不可用：先启动 Docker Desktop 再重试' }
 
+    # 3306 一次只能有一个 MySQL。本机已有外部 MySQL（Windows 服务或另一套容器）时，
+    # 再起 compose 里的 ll-mysql 只会端口冲突，所以只起 Redis / RocketMQ，后端连现成实例。
+    $externalMysql = $false
+    $mysqlOwner = Get-PortOwner 3306
+    if ($mysqlOwner -and $mysqlOwner.Name -notmatch 'docker') {
+        $externalMysql = $true
+        Write-Warn ("3306 已被 {0} (pid {1}) 占用，跳过容器 MySQL，后端连这个实例" -f $mysqlOwner.Name, $mysqlOwner.Pid)
+    }
+
     Push-Location $RepoRoot
-    & docker compose up -d
+    if ($externalMysql) {
+        & docker compose up -d redis rmqnamesrv rmqinit rmqbroker rmqdashboard
+    } else {
+        & docker compose up -d
+    }
     $code = $LASTEXITCODE
     Pop-Location
     if ($code -ne 0) { Fail 'docker compose up 失败' }
 
     # 不用 --wait：rmqinit 是一次性容器，退出码 0 也会被当成失败。
     $waitList = @(
-        [pscustomobject]@{ Name = 'll-mysql'; Timeout = 180 }
         [pscustomobject]@{ Name = 'll-redis'; Timeout = 60 }
         [pscustomobject]@{ Name = 'll-rmq-broker'; Timeout = 240 }
     )
+    if (-not $externalMysql) {
+        $waitList = @([pscustomobject]@{ Name = 'll-mysql'; Timeout = 180 }) + $waitList
+    }
+
     foreach ($item in $waitList) {
         Write-Host ("  等 {0} healthy ... " -f $item.Name) -NoNewline
         if (Wait-ContainerHealthy $item.Name $item.Timeout) {
@@ -233,6 +299,13 @@ function Start-Infra {
             Write-Host '超时' -ForegroundColor Red
             Fail ("{0} 没在 {1}s 内变 healthy，看 docker compose logs {0}" -f $item.Name, $item.Timeout)
         }
+    }
+
+    if ($externalMysql) {
+        # 外部实例不归脚本管：容器里没有它的 mysql 客户端，只能提示人工确认。
+        Write-Warn '外部 MySQL 的分片表不由脚本检查；缺失时手工导入 db\sharding\schema-shards.sql（已自带建库和授权）'
+    } else {
+        Ensure-Shards
     }
 }
 
@@ -306,7 +379,12 @@ function Start-WindowsAndWait($Pending) {
     $failed = @()
     foreach ($svc in $started) {
         Write-Host ("  {0} :{1} ... " -f $svc.Label, $svc.Port) -NoNewline
-        if (Wait-Http $svc.Url $svc.Timeout) {
+        $healthy = Wait-Http $svc.Url $svc.Timeout
+        # 后端进程起来≠能干活：再确认一次 db 是 UP。外部 MySQL 缺分片库时会卡在这里。
+        if ($healthy -and $svc.Name -eq 'backend') {
+            $healthy = Wait-BackendDb 60
+        }
+        if ($healthy) {
             Write-Host 'ok' -ForegroundColor Green
         } else {
             Write-Host '超时' -ForegroundColor Red
@@ -316,6 +394,10 @@ function Start-WindowsAndWait($Pending) {
 
     if ($failed.Count -gt 0) {
         $names = ($failed | ForEach-Object { $_.Label }) -join '、'
+        if (@($failed | Where-Object { $_.Name -eq 'backend' }).Count -gt 0) {
+            Write-Warn '后端进程在但 db 不是 UP：确认 3306 上就是开发库，且 locallife_0 / locallife_1 有 384 张分片表'
+            Write-Warn '分片表缺失时：make db-shards（容器 MySQL）或手工导入 db\sharding\schema-shards.sql（外部 MySQL）'
+        }
         Fail ("没起来：{0}。看对应的窗口，或跑 make status" -f $names)
     }
 
@@ -536,6 +618,7 @@ function Show-Help {
     Write-Host '  make clean        down -v，清空全部数据（要输 yes）'
     Write-Host '  make db-schema    重建缺失的表（幂等）'
     Write-Host '  make db-seed      重新灌种子数据（非幂等）'
+    Write-Host '  make db-shards    补分片库/384 张分片表（幂等，只对容器 MySQL）'
     Write-Host '  make help         本页'
     Write-Host ''
     Write-Host '  也可以直接调脚本：.\scripts\dev.ps1 <目标>'
@@ -561,6 +644,11 @@ switch ($Command.ToLower()) {
     'clean' { Invoke-CleanData }
     'db-schema' { Invoke-Sql 'schema.sql' }
     'db-seed' { Invoke-Sql 'seed.sql' }
+    'db-shards' {
+        if (-not (Test-Docker)) { Fail 'Docker 不可用：先启动 Docker Desktop 再重试' }
+        if (-not (Wait-ContainerHealthy 'll-mysql' 15)) { Fail 'll-mysql 没在跑：先 make infra（3306 被外部 MySQL 占用时，脚本不会起容器 MySQL，请手工导入 schema-shards.sql）' }
+        Ensure-Shards
+    }
     '_backend' { Run-Backend }
     '_agent' { Run-Agent }
     '_web' { Run-Web }
