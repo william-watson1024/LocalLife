@@ -114,6 +114,20 @@ function buttonDisabled(t) {
   return reached(t) || remain(t) <= 0 || receiving.value === t.id
 }
 
+/* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
+function titleOf(c) {
+  if (c.title) return c.title
+  return `满 ${Number(c.thresholdAmount)} 减 ${Number(c.discountAmount)} 券`
+}
+
+function scopeText(c) {
+  return c.merchantName ? `仅限「${c.merchantName}」使用` : '平台通用'
+}
+
+function expireText(c) {
+  return String(c.expireAt).replace('T', ' ').slice(0, 16)
+}
+
 onMounted(async () => {
   clock = setInterval(() => { now.value = Date.now() }, 1000)
   await firstLoad()
@@ -225,9 +239,12 @@ onUnmounted(() => {
               <span class="ticket-notch b"></span>
               <div class="ticket-right">
                 <div>
-                  <div class="ticket-title">{{ statusText[c.status] }}</div>
+                  <div class="ticket-title">
+                    {{ titleOf(c) }}
+                    <span class="coupon-status" :class="{ muted: c.status !== 0 }">{{ statusText[c.status] }}</span>
+                  </div>
                   <div class="ticket-meta">
-                    有效期至 {{ String(c.expireAt).replace('T', ' ').slice(0, 16) }}
+                    {{ scopeText(c) }} · 有效期至 {{ expireText(c) }}
                   </div>
                 </div>
               </div>
@@ -269,5 +286,22 @@ onUnmounted(() => {
   font-size: 11.5px;
   letter-spacing: .04em;
   color: var(--gold-3);
+}
+.coupon-status {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid rgba(217, 182, 78, .45);
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: .1em;
+  color: var(--gold-4);
+  vertical-align: 2px;
+}
+.coupon-status.muted {
+  border-color: var(--line-2);
+  color: var(--text-3);
 }
 </style>

@@ -54,11 +54,21 @@ function unusableReason(c) {
   if (c.status !== 0) return '已使用'
   if (!c.expireAt || new Date(String(c.expireAt)) <= new Date()) return '已过期'
   if (c.merchantId != null && String(c.merchantId) !== String(product.value?.merchantId)) {
-    return '不适用此商家'
+    return c.merchantName ? `仅限「${c.merchantName}」使用` : '不适用此商家'
   }
   const gap = Number(c.thresholdAmount) - originalAmount.value
   if (gap > 0) return '差 ¥' + gap.toFixed(2) + ' 可用'
   return null
+}
+
+/* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
+function couponName(c) {
+  if (c.title) return c.title
+  return `满 ${Number(c.thresholdAmount)} 减 ${Number(c.discountAmount)} 券`
+}
+
+function couponScope(c) {
+  return c.merchantName ? `仅限「${c.merchantName}」` : '平台通用'
 }
 
 function pickCoupon(id) {
@@ -174,9 +184,14 @@ onMounted(load)
                 <span class="ck-radio" :class="{ on: selectedCouponId === v.coupon.id }"></span>
                 <span class="ck-coupon-main">
                   <b>¥{{ Number(v.coupon.discountAmount).toFixed(0) }}</b>
-                  <span>满 {{ Number(v.coupon.thresholdAmount).toFixed(0) }} 可用</span>
+                  <span class="ck-coupon-text">
+                    <span class="ck-coupon-name">{{ couponName(v.coupon) }}</span>
+                    <span class="ck-coupon-sub">
+                      满 {{ Number(v.coupon.thresholdAmount).toFixed(0) }} 可用 · {{ couponScope(v.coupon) }}
+                    </span>
+                  </span>
                 </span>
-                <span class="dim">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
+                <span class="dim ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
               </button>
 
               <p v-if="!couponViews.length" class="dim" style="margin:16px 0 0">
@@ -272,8 +287,15 @@ onMounted(load)
   background: radial-gradient(circle, var(--gold-3) 0 40%, transparent 46%);
 }
 
-.ck-coupon-main { display: flex; align-items: baseline; gap: 10px; flex: 1; }
-.ck-coupon-main b { font-family: var(--font-serif); font-size: 18px; color: var(--gold-4); }
+.ck-coupon-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+.ck-coupon-main b { font-family: var(--font-serif); font-size: 18px; color: var(--gold-4); flex: 0 0 auto; }
+.ck-coupon-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ck-coupon-name {
+  color: var(--text-1); font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ck-coupon-sub { color: var(--text-3); font-size: 12px; }
+.ck-coupon-note { flex: 0 0 auto; text-align: right; }
 
 .ck-line {
   display: flex; align-items: baseline; justify-content: space-between;
