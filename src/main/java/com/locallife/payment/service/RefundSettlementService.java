@@ -7,6 +7,7 @@ import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import com.locallife.order.service.InventoryService;
+import com.locallife.order.service.OrderUserIndex;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -41,11 +42,12 @@ public class RefundSettlementService {
     private final OrderMapper orderMapper;
     private final UserCouponMapper userCouponMapper;
     private final InventoryService inventoryService;
+    private final OrderUserIndex orderUserIndex;
 
     @Transactional
-    public Result settle(Long refundId) {
+    public Result settle(Long refundId, String orderNo) {
         // 先锁退款单：发起路径和查询路径可能同时成功，锁住后只有一个人能往下走
-        PaymentRefund refund = refundMapper.selectByIdForUpdate(refundId);
+        PaymentRefund refund = refundMapper.selectByIdForUpdate(refundId, orderNo);
         if (refund == null) {
             throw new IllegalStateException("退款单不存在 refundId=" + refundId);
         }
@@ -82,7 +84,11 @@ public class RefundSettlementService {
     }
 
     private void settleUserCancel(PaymentRefund refund) {
-        Order order = orderMapper.selectByOrderNoForUpdate(refund.getOrderNo());
+        Long userId = orderUserIndex.userIdOf(refund.getOrderNo());
+        if (userId == null) {
+            throw new IllegalStateException("退款订单不存在 orderNo=" + refund.getOrderNo());
+        }
+        Order order = orderMapper.selectByOrderNoForUpdate(userId, refund.getOrderNo());
         if (order == null) {
             throw new IllegalStateException("退款订单不存在 orderNo=" + refund.getOrderNo());
         }
@@ -92,6 +98,7 @@ public class RefundSettlementService {
         }
 
         int orderRows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getUserId, order.getUserId())
                 .eq(Order::getId, order.getId())
                 .eq(Order::getStatus, Order.REFUNDING)
                 .set(Order::getStatus, Order.REFUNDED));

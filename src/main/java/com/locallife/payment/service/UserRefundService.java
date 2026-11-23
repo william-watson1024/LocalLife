@@ -49,7 +49,7 @@ public class UserRefundService {
 
     @Transactional
     public RefundState apply(Long userId, String orderNo) {
-        Order order = orderMapper.selectByOrderNoForUpdate(orderNo);
+        Order order = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
         if (order == null || order.getUserId() == null || !order.getUserId().equals(userId)) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
@@ -96,6 +96,7 @@ public class UserRefundService {
         }
 
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getUserId, order.getUserId())
                 .eq(Order::getId, order.getId())
                 .eq(Order::getStatus, Order.PAID)
                 .set(Order::getStatus, Order.REFUNDING));

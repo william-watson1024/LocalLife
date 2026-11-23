@@ -1,0 +1,144 @@
+# 分库分表配置（ShardingSphere-JDBC 5.5，通过 ShardingSphereDriver 的 JDBC URL 加载）。
+# 契约见 com.locallife.common.shard.ShardRule：
+#   逻辑片 L = user_id % 1024，物理片 P = L % 64，库 = ds{P/32}，表 = <逻辑表>_{P%32}
+# 订单号尾部 4 位就是 L（见 OrderNoGenerator），所以「只有单号」的入口也能路由。
+
+dataSources:
+  ds0:
+    dataSourceClassName: com.zaxxer.hikari.HikariDataSource
+    driverClassName: com.mysql.cj.jdbc.Driver
+    jdbcUrl: jdbc:mysql://127.0.0.1:3306/locallife_0?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ll
+    password: ll123456
+    maximumPoolSize: 10
+    minimumIdle: 2
+  ds1:
+    dataSourceClassName: com.zaxxer.hikari.HikariDataSource
+    driverClassName: com.mysql.cj.jdbc.Driver
+    jdbcUrl: jdbc:mysql://127.0.0.1:3306/locallife_1?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ll
+    password: ll123456
+    maximumPoolSize: 10
+    minimumIdle: 2
+  # 不参与分片的表留在这里：product / merchant / coupon_template / agent_* / recon_*
+  ds_default:
+    dataSourceClassName: com.zaxxer.hikari.HikariDataSource
+    driverClassName: com.mysql.cj.jdbc.Driver
+    jdbcUrl: jdbc:mysql://127.0.0.1:3306/locallife?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ll
+    password: ll123456
+    maximumPoolSize: 10
+    minimumIdle: 2
+
+rules:
+  - !SHARDING
+    tables:
+      # 订单主表：C 端全部按 user_id。
+      # 「只有单号」的入口（支付回调/退款/关单）先从 OrderUserIndex 拿到 user_id，再用
+      # (user_id, order_no) 条件路由，不广播、也不跨分片加锁。
+      orders:
+        actualDataNodes: ds${0..1}.orders_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: db_by_user
+        tableStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: tbl_by_user
+
+      user_coupon:
+        actualDataNodes: ds${0..1}.user_coupon_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: db_by_user
+        tableStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: tbl_by_user
+
+      coupon_claim:
+        actualDataNodes: ds${0..1}.coupon_claim_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: db_by_user
+        tableStrategy:
+          standard:
+            shardingColumn: user_id
+            shardingAlgorithmName: tbl_by_user
+
+      # 支付流水、退款单、核销记录：在支付/退款/核销的事务里和订单一起写，必须同片
+      payment_record:
+        actualDataNodes: ds${0..1}.payment_record_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: db_by_order_no
+        tableStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: tbl_by_order_no
+      payment_refund:
+        actualDataNodes: ds${0..1}.payment_refund_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: db_by_order_no
+        tableStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: tbl_by_order_no
+      order_verification:
+        actualDataNodes: ds${0..1}.order_verification_${0..31}
+        databaseStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: db_by_order_no
+        tableStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: tbl_by_order_no
+
+    shardingAlgorithms:
+      db_by_user:
+        type: CLASS_BASED
+        props:
+          strategy: STANDARD
+          algorithmClassName: com.locallife.common.shard.UserDatabaseAlgorithm
+      tbl_by_user:
+        type: CLASS_BASED
+        props:
+          strategy: STANDARD
+          algorithmClassName: com.locallife.common.shard.UserTableAlgorithm
+      db_by_order_no:
+        type: CLASS_BASED
+        props:
+          strategy: STANDARD
+          algorithmClassName: com.locallife.common.shard.OrderNoDatabaseAlgorithm
+      tbl_by_order_no:
+        type: CLASS_BASED
+        props:
+          strategy: STANDARD
+          algorithmClassName: com.locallife.common.shard.OrderNoTableAlgorithm
+
+  # 不分片的表：显式列出，避免把默认库里遗留的旧 orders/user_coupon 当成单表加载
+  - !SINGLE
+    tables:
+      - ds_default.product
+      - ds_default.merchant
+      - ds_default.merchant_staff
+      - ds_default.user
+      - ds_default.coupon_template
+      - ds_default.agent_conversation
+      - ds_default.agent_message
+      - ds_default.agent_message_ui
+      - ds_default.agent_conversation_lock
+      - ds_default.agent_pending_action
+      - ds_default.recon_diff
+      - ds_default.recon_task
+
+props:
+  # 验收要看 Actual SQL 路由，默认打开；压测/上线改成 false
+  sql-show: true

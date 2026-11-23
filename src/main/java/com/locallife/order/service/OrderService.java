@@ -48,6 +48,7 @@ public class OrderService {
     private final MerchantMapper merchantMapper;
     private final PaymentRefundMapper refundMapper;
     private final InventoryService inventoryService;
+    private final OrderUserIndex orderUserIndex;
 
     @Value("${order.pay-timeout-seconds:900}")
     private long payTimeoutSeconds;
@@ -69,7 +70,9 @@ public class OrderService {
     }
 
     public Order detail(Long userId, String orderNo) {
-        Order o = orderMapper.selectOne(new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+        Order o = orderMapper.selectOne(new LambdaQueryWrapper<Order>()
+                .eq(Order::getUserId, userId)
+                .eq(Order::getOrderNo, orderNo));
         if (o == null || !o.getUserId().equals(userId)) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
@@ -105,7 +108,7 @@ public class OrderService {
         if (mn != null) {
             filterMerchantIds = merchantIdsMatching(mn);
             if (filterMerchantIds.isEmpty()) {
-                return new PageResult<>(List.of(), 0, query.getPage(), query.getSize(), false);
+                return new PageResult<>(List.of(), 0, query.pageNo(), query.sizeNo(), false);
             }
         }
 
@@ -489,8 +492,10 @@ public class OrderService {
         return close(order, Order.TIMEOUT_CLOSED, true);
     }
 
+    /** 只有单号的入口（超时关单消息）：先经索引拿到 user_id，再按分片键路由。 */
     public Order findByOrderNo(String orderNo) {
-        return orderMapper.selectOne(new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+        Long userId = orderUserIndex.userIdOf(orderNo);
+        return userId == null ? null : orderMapper.selectByOrderNo(userId, orderNo);
     }
 
     /** 兜底扫描用：截止时间早于 before 的待支付订单。 */
@@ -512,6 +517,7 @@ public class OrderService {
      */
     private boolean close(Order o, int targetStatus, boolean requireDeadlinePassed) {
         LambdaUpdateWrapper<Order> guard = new LambdaUpdateWrapper<Order>()
+                .eq(Order::getUserId, o.getUserId())
                 .eq(Order::getOrderNo, o.getOrderNo())
                 .eq(Order::getStatus, Order.WAIT_PAY)
                 .set(Order::getStatus, targetStatus)

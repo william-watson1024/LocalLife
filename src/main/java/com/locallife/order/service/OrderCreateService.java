@@ -47,6 +47,7 @@ public class OrderCreateService {
     private final RedissonClient redisson;
     private final InventoryService inventoryService;
     private final OrderNoGenerator orderNoGenerator;
+    private final OrderUserIndex orderUserIndex;
 
     /** 落单结果：{@code fresh=false} 表示这单本来就存在，本次扣的库存要退回去。 */
     private record Created(Order order, boolean fresh) {}
@@ -113,6 +114,8 @@ public class OrderCreateService {
                     releaseStockQuietly(orderNo, productId, qty, "DUPLICATE_REQUEST");
                 }
                 order = created.order();
+                // 订单号 -> user_id 索引：支付回调、退款、关单只有单号，靠它找回分片键
+                orderUserIndex.remember(order.getOrderNo(), order.getUserId());
                 if (key != null) markDone(order);
             } finally {
                 unlockPendingOrderLock(lock);

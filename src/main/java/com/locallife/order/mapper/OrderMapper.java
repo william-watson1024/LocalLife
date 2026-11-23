@@ -24,32 +24,38 @@ public interface OrderMapper extends BaseMapper<Order> {
     List<Order> findExpired(@Param("before") LocalDateTime before, @Param("limit") int limit);
 
     /**
-     * 按订单号查并**锁住这一行**（{@code SELECT ... FOR UPDATE}）。
+     * 按 (user_id, order_no) 查并锁行。
      * <p>
-     * 支付回调必须用它来读订单。原因在 MySQL 默认的 RR 隔离级别：
-     * 普通 SELECT 读的是事务第一次读时建立的快照，而 UPDATE 判断条件用的是最新已提交的数据。
-     * 两者可能不一致，于是出现这种鬼故事：
-     * <pre>
-     *   ① 普通 SELECT            → 读到 10（待支付，快照）
-     *   ② 另一个事务把它关掉并提交
-     *   ③ UPDATE ... WHERE status = 10 → 看到 40，返回 0 行
-     *   ④ 再次普通 SELECT        → 仍然读到 10（还是那个快照）
-     * </pre>
-     * 结果就是「订单已关闭 + 钱已收 + 没有退款单」。
-     * 加锁读拿到的是最新已提交值，并且让关单任务在这一行上排队，两条路径被串行化。
+     * {@code user_id} 是分片键，必须带——只有 order_no 的入口先用 {@code OrderUserIndex}
+     * 把它换出来（Redis 缓存 + 广播只读探测兜底），再用这个条件加锁。
+     * <p>
+     * 加锁读而不是普通 SELECT 的原因在 MySQL 默认 RR：普通 SELECT 读快照，会和后面
+     * UPDATE 看到的最新状态不一致，出现「订单已关闭 + 钱已收 + 没有退款单」。
      */
-    @Select("SELECT * FROM orders WHERE order_no = #{orderNo} FOR UPDATE")
-    Order selectByOrderNoForUpdate(@Param("orderNo") String orderNo);
+    @Select("SELECT * FROM orders WHERE user_id = #{userId} AND order_no = #{orderNo} FOR UPDATE")
+    Order selectByOrderNoForUpdate(@Param("userId") Long userId, @Param("orderNo") String orderNo);
+
+    /** 按 (user_id, order_no) 只读查询。 */
+    @Select("SELECT * FROM orders WHERE user_id = #{userId} AND order_no = #{orderNo}")
+    Order selectByOrderNo(@Param("userId") Long userId, @Param("orderNo") String orderNo);
 
     /**
-     * 按券码查并**锁住这一行**，核销专用。
+     * 只按订单号的全分片探测，**只用于建立 user_id 索引**，不进业务主路径。
      * <p>
-     * 两个店员同时刷同一张券时，后到的如果不加锁，RR 快照可能还读到 20，
-     * 于是两个人各插一条核销记录、各改一次状态。加锁后第二个请求排队，
-     * 等第一个提交后读到 60，走幂等分支返回「已核销」。
+     * 分片键是 user_id，这条没有分片键，会被广播到 64 张表；只读、有唯一键、命中即返回，
+     * 代价是一次性 64 次点查，比「跨分片 FOR UPDATE」安全得多。
      */
-    @Select("SELECT * FROM orders WHERE voucher_code = #{code} FOR UPDATE")
-    Order selectByVoucherCodeForUpdate(@Param("code") String code);
+    @Select("SELECT * FROM orders WHERE order_no = #{orderNo} LIMIT 1")
+    Order selectByOrderNoGlobal(@Param("orderNo") String orderNo);
+
+    /**
+     * 按券码只读查询。
+     * <p>
+     * 券码是 8 位随机数，不含分片基因，只能广播到全部分片。所以它**不能**加 {@code FOR UPDATE}：
+     * 广播加锁会在 64 个连接上各持一把锁。核销先用它拿到订单号，再按单号加锁。
+     */
+    @Select("SELECT * FROM orders WHERE voucher_code = #{code}")
+    Order selectByVoucherCode(@Param("code") String code);
 
     /**
      * 今日核销记录：以核销记录表为准 join 回订单，按核销时间倒序。

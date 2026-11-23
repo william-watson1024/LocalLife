@@ -5,14 +5,19 @@ spring:
   application:
     name: locallife-server
   datasource:
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://127.0.0.1:3306/locallife?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    username: ll
-    password: ll123456
+    # 分库分表：数据源与分片规则都在 sharding.yaml，这里只留驱动和配置入口。
+    # 回滚到单库时把这两行换成注释里的旧配置即可。
+    driver-class-name: org.apache.shardingsphere.driver.ShardingSphereDriver
+    url: jdbc:shardingsphere:classpath:sharding.yaml
+    # 旧配置（单库 locallife）：
+    # driver-class-name: com.mysql.cj.jdbc.Driver
+    # url: jdbc:mysql://127.0.0.1:3306/locallife?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    # username: ll
+    # password: ll123456
     hikari:
       pool-name: LocalLifePool
       maximum-pool-size: 10
-      minimum-idle: 10
+      minimum-idle: 2
       connection-timeout: 3000
 
   data:

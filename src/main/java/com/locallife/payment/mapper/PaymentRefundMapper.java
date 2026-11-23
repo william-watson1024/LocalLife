@@ -27,17 +27,21 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
      */
     @Update("UPDATE payment_refund SET status = 3, retry_count = retry_count + 1, " +
             "next_check_at = DATE_ADD(NOW(), INTERVAL #{firstDelaySeconds} SECOND), updated_at = NOW() " +
-            "WHERE id = #{id} AND status IN (0, 2) AND retry_count < #{maxRetry}")
+            "WHERE order_no = #{orderNo} AND id = #{id} AND status IN (0, 2) AND retry_count < #{maxRetry}")
     int claim(@Param("id") Long id,
+              @Param("orderNo") String orderNo,
               @Param("maxRetry") int maxRetry,
               @Param("firstDelaySeconds") int firstDelaySeconds);
 
     /**
      * 结算前锁住退款单：渠道成功后，发起路径和查询路径可能同时走到结算，
      * 先锁行再判断状态，保证同一条退款只结算一次。
+     * <p>
+     * {@code order_no} 是分片键：{@code payment_refund} 跟着订单按订单号分片，
+     * 只按 id 查会广播到 64 张表，而这里还要 {@code FOR UPDATE}。
      */
-    @Select("SELECT * FROM payment_refund WHERE id = #{id} FOR UPDATE")
-    PaymentRefund selectByIdForUpdate(@Param("id") Long id);
+    @Select("SELECT * FROM payment_refund WHERE order_no = #{orderNo} AND id = #{id} FOR UPDATE")
+    PaymentRefund selectByIdForUpdate(@Param("id") Long id, @Param("orderNo") String orderNo);
 
     /** 发起路径的候选：待退款 / 失败重试，且已经安静了 before 以上 */
     @Select("SELECT * FROM payment_refund " +

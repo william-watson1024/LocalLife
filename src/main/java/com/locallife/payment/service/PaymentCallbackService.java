@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderUserIndex;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.CallbackMessage;
@@ -51,6 +52,7 @@ public class PaymentCallbackService {
     private final PaymentRefundMapper refundMapper;
     private final UserCouponMapper userCouponMapper;
     private final StringRedisTemplate redis;
+    private final OrderUserIndex orderUserIndex;
 
     /**
      * @return true 表示可以让渠道停止重试；false 表示让它稍后再发（验签失败、系统异常）
@@ -77,9 +79,16 @@ public class PaymentCallbackService {
 
         // 加锁读：不能普通 SELECT。RR 隔离级别下普通 SELECT 读快照，
         // 会和后面 UPDATE 看到的最新状态不一致，退款分支会被漏掉（见 OrderMapper 注释）。
-        Order order = orderMapper.selectByOrderNoForUpdate(msg.orderNo());
-        if (order == null) {
+        // 回调只有单号，先用订单索引换出分片键 user_id，再按 (user_id, order_no) 锁行。
+        Long userId = orderUserIndex.userIdOf(msg.orderNo());
+        if (userId == null) {
             // 再重试一万次也不会变出这张单，回成功 + 报警
+            log.error("[支付回调] 订单不存在 orderNo={} channel={} tradeNo={}",
+                    msg.orderNo(), channel, msg.channelTradeNo());
+            return true;
+        }
+        Order order = orderMapper.selectByOrderNoForUpdate(userId, msg.orderNo());
+        if (order == null) {
             log.error("[支付回调] 订单不存在 orderNo={} channel={} tradeNo={}",
                     msg.orderNo(), channel, msg.channelTradeNo());
             return true;
@@ -114,6 +123,7 @@ public class PaymentCallbackService {
         String voucherCode = nextVoucherCode();
 
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
+                .eq(Order::getUserId, order.getUserId())
                 .eq(Order::getOrderNo, order.getOrderNo())
                 .eq(Order::getStatus, Order.WAIT_PAY)
                 .set(Order::getStatus, Order.PAID)
@@ -170,7 +180,11 @@ public class PaymentCallbackService {
     private void handleNotPayable(String orderNo, PaymentRecord record) {
         // 同样必须加锁读：这里是要「根据当前状态决定退款原因」，
         // 读到旧快照就会走进 else 分支，退款单直接漏建。
-        Order current = orderMapper.selectByOrderNoForUpdate(orderNo);
+        Long userId = orderUserIndex.userIdOf(orderNo);
+        if (userId == null) {
+            return;
+        }
+        Order current = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
         if (current == null || current.getStatus() == null) {
             return;
         }

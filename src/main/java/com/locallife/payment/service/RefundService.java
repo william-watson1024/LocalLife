@@ -64,7 +64,7 @@ public class RefundService {
      * 只是响应没回来。这种情况必须停在「退款中」，交给查询路径确认。
      */
     public Outcome tryRefund(PaymentRefund refund) {
-        if (refundMapper.claim(refund.getId(), maxRetry, firstQueryDelaySeconds) == 0) {
+        if (refundMapper.claim(refund.getId(), refund.getOrderNo(), maxRetry, firstQueryDelaySeconds) == 0) {
             return Outcome.SKIPPED;
         }
 
@@ -122,7 +122,7 @@ public class RefundService {
                 // 先把异常落到 last_error，方便后台看到「卡在 3」的具体原因。
                 RefundSettlementService.Result settled;
                 try {
-                    settled = settlementService.settle(refund.getId());
+                    settled = settlementService.settle(refund.getId(), refund.getOrderNo());
                 } catch (RuntimeException e) {
                     handleSettlementFailure(refund, e);
                     throw e;

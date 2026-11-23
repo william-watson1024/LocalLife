@@ -87,7 +87,9 @@ public class PaymentService {
 
     private Order requireOwnOrder(Long userId, String orderNo) {
         Order order = orderMapper.selectOne(
-                new LambdaQueryWrapper<Order>().eq(Order::getOrderNo, orderNo));
+                new LambdaQueryWrapper<Order>()
+                        .eq(Order::getUserId, userId)
+                        .eq(Order::getOrderNo, orderNo));
         if (order == null || !order.getUserId().equals(userId)) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
