@@ -17,7 +17,8 @@ public class UserCoupon {
     /** 到期没用掉 */
     public static final int EXPIRED = 3;
 
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private Long userId;
     private Long templateId;

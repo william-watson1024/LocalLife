@@ -6,7 +6,7 @@ import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
-import com.locallife.product.mapper.ProductMapper;
+import com.locallife.order.service.InventoryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -39,8 +39,8 @@ public class RefundSettlementService {
 
     private final PaymentRefundMapper refundMapper;
     private final OrderMapper orderMapper;
-    private final ProductMapper productMapper;
     private final UserCouponMapper userCouponMapper;
+    private final InventoryService inventoryService;
 
     @Transactional
     public Result settle(Long refundId) {
@@ -101,14 +101,12 @@ public class RefundSettlementService {
         }
 
         int qty = order.getQuantity() == null ? 1 : order.getQuantity();
-        int stockRows = productMapper.restoreStock(order.getProductId(), qty);
-        if (stockRows != 1) {
-            throw new IllegalStateException("库存回补失败 orderNo=" + refund.getOrderNo()
-                    + " productId=" + order.getProductId() + " rows=" + stockRows);
-        }
+        // 库存和订单不在一个库：订单这边提交之后再回补，失败只会少卖、不会超卖
+        inventoryService.releaseAfterCommit(order.getOrderNo(), order.getProductId(), qty,
+                "USER_REFUND");
 
         if (order.getUserCouponId() != null) {
-            int couponRows = userCouponMapper.releaseAfterRefund(order.getOrderNo());
+            int couponRows = userCouponMapper.releaseAfterRefund(order.getOrderNo(), order.getUserId());
             if (couponRows != 1) {
                 throw new IllegalStateException("优惠券回退失败 orderNo=" + refund.getOrderNo()
                         + " couponId=" + order.getUserCouponId() + " rows=" + couponRows);

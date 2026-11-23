@@ -9,6 +9,7 @@ import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
 import com.locallife.order.support.OrderIdempotencyCache;
+import com.locallife.order.support.OrderNoGenerator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -44,6 +45,11 @@ public class OrderCreateService {
     private final OrderIdempotencyCache idempotency;
     private final OrderTimeoutPublisher timeoutPublisher;
     private final RedissonClient redisson;
+    private final InventoryService inventoryService;
+    private final OrderNoGenerator orderNoGenerator;
+
+    /** 落单结果：{@code fresh=false} 表示这单本来就存在，本次扣的库存要退回去。 */
+    private record Created(Order order, boolean fresh) {}
 
     @Value("${abuse.pending-orders.max:3}")
     private int maxPendingOrders;
@@ -80,15 +86,33 @@ public class OrderCreateService {
         }
 
         try {
-            // 3. 按用户加锁，保护待支付检查、事务执行和失败后的结果恢复。
+            // 3. 按用户加锁，保护待支付检查、库存扣减、事务执行和失败后的结果恢复。
             // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
+            int qty = orderService.normalizeQuantity(quantity);
+            String orderNo = orderNoGenerator.next(userId);
+
             RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
             requirePendingOrderLock(lock);
             Order order;
             try {
-                // 4. 检查或建单失败后查原单；跨 Bean 的事务已结束才进入补查。
-                order = createWithFailureFallback(
-                        userId, productId, quantity, userCouponId, requestIdValue, expected);
+                // 4. 先扣库存（独立事务，立即提交），再落单（另一个独立事务）。
+                // 顺序不能反：先落单最坏是「钱收了没货」，先扣库存最坏是「少卖一份」，后者能对账修。
+                requirePendingOrdersBelow(userId);
+                inventoryService.deduct(productId, qty);
+                Created created;
+                try {
+                    created = createWithFailureFallback(userId, productId, quantity, userCouponId,
+                            requestIdValue, expected, orderNo);
+                } catch (RuntimeException e) {
+                    // 落单失败：把刚扣的库存退回去，再把原始异常抛出去
+                    releaseStockQuietly(orderNo, productId, qty, "ORDER_CREATE_FAILED");
+                    throw e;
+                }
+                if (!created.fresh()) {
+                    // 这单本该由更早的请求创建，本次扣的库存是多的，退回去
+                    releaseStockQuietly(orderNo, productId, qty, "DUPLICATE_REQUEST");
+                }
+                order = created.order();
                 if (key != null) markDone(order);
             } finally {
                 unlockPendingOrderLock(lock);
@@ -105,24 +129,37 @@ public class OrderCreateService {
         }
     }
 
+    /**
+     * 回补库存，但不让回补失败盖掉真正的业务异常。
+     * 失败时只能靠日志和 V2 的预占表对账发现——这是 V1 明确接受的窗口。
+     */
+    private void releaseStockQuietly(String orderNo, Long productId, int qty, String reason) {
+        try {
+            inventoryService.release(orderNo, productId, qty, reason);
+        } catch (RuntimeException e) {
+            log.error("[下单] 库存回补失败，需人工核对 orderNo={} productId={} qty={} reason={}",
+                    orderNo, productId, qty, reason, e);
+        }
+    }
+
     private void requireExpected(OrderService.AmountSnapshot expected, Order order) {
         OrderService.requireExpectedAmounts(expected, order.getOriginalAmount(),
                 order.getDiscountAmount(), order.getPayAmount());
     }
 
     /**
-     * 正常新单直接检查并落库；待支付检查或建单失败后，再尝试找回同一请求的原单。
+     * 正常新建订单；建单失败后再按 requestId 找回同一请求的原单。
      * <p>
+     * 待支付检查和库存扣减都在调用方做完了，这里只负责把「订单 + 券」写进分片库。
      * {@link OrderService} 的事务代理完成回滚或提交异常处理后才抛到这里，补查在事务外进行。
      * 补查也失败时保留原始异常，不能将查不到结果误当作订单不存在。
      */
-    private Order createWithFailureFallback(Long userId, Long productId, Integer quantity,
+    private Created createWithFailureFallback(Long userId, Long productId, Integer quantity,
                                               Long userCouponId, String requestId,
-                                              OrderService.AmountSnapshot expected) {
+                                              OrderService.AmountSnapshot expected, String orderNo) {
         try {
-            requirePendingOrdersBelow(userId);
-            return orderService.create(userId, productId, quantity, userCouponId,
-                    requestId, expected);
+            return new Created(orderService.create(userId, productId, quantity, userCouponId,
+                    requestId, expected, orderNo), true);
         } catch (RuntimeException e) {
             if (!StringUtils.hasText(requestId)) throw e;
             Order existing;
@@ -135,8 +172,8 @@ public class OrderCreateService {
             }
             if (existing != null) {
                 requireExpected(expected, existing);
-                log.info("[下单幂等] 检查或建单失败后找回原单 orderNo={}", existing.getOrderNo());
-                return existing;
+                log.info("[下单幂等] 建单失败后找回原单 orderNo={}", existing.getOrderNo());
+                return new Created(existing, false);
             }
             throw e;
         }

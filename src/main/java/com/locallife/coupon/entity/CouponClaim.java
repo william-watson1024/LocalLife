@@ -19,7 +19,8 @@ public class CouponClaim {
     public static final int SUCCESS = 1;
     public static final int FAILED = 2;
 
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     /** 客户端 requestId，全局唯一，是消息幂等键 */
     private String claimId;

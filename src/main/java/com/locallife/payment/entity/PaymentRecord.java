@@ -14,7 +14,8 @@ public class PaymentRecord {
     /** 金额对不上等异常：不改订单，等人工核对 */
     public static final int STATUS_ABNORMAL = 9;
 
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String orderNo;
     private String channel;

@@ -1,9 +1,7 @@
 package com.locallife.order.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.order.entity.Order;
-import com.locallife.order.service.OrderService.OrderSearchItem;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
@@ -13,35 +11,6 @@ import java.util.List;
 
 @Mapper
 public interface OrderMapper extends BaseMapper<Order> {
-
-    @Select("""
-            <script>
-            SELECT o.order_no, o.status, o.product_title, m.name AS merchant_name,
-                   o.quantity, o.pay_amount, o.created_at, o.paid_at, o.verified_at
-            FROM orders o LEFT JOIN merchant m ON m.id = o.merchant_id
-            WHERE o.user_id = #{userId}
-            <if test="status != null">AND o.status = #{status}</if>
-            <if test="keyword != null">
-              AND (o.product_title LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
-                   OR m.name LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!')
-            </if>
-            <if test="merchantName != null">
-              AND m.name LIKE CONCAT('%', #{merchantName}, '%') ESCAPE '!'
-            </if>
-            <if test="paidFrom != null">AND o.paid_at &gt;= #{paidFrom}</if>
-            <if test="paidTo != null">AND o.paid_at &lt; #{paidTo}</if>
-            <if test="paidOrder">AND o.paid_at IS NOT NULL</if>
-            ORDER BY
-            <if test="paidOrder">o.paid_at DESC,</if>
-            o.created_at DESC, o.id DESC
-            </script>
-            """)
-    Page<OrderSearchItem> searchMine(
-            Page<OrderSearchItem> page, @Param("userId") Long userId,
-            @Param("status") Integer status, @Param("keyword") String keyword,
-            @Param("merchantName") String merchantName,
-            @Param("paidFrom") LocalDateTime paidFrom, @Param("paidTo") LocalDateTime paidTo,
-            @Param("paidOrder") boolean paidOrder);
 
     /**
      * 兜底扫描：截止时间早于 before、还停在待支付的订单。

@@ -25,12 +25,15 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
      * <p>
      * 只认 {@code status = 1}。重复回调第二次进来时券已经是 2，这里返回 0 是正常结果，
      * 不需要也不应该拦错。{@code order_no} 故意不清空——留着才能回答「这张券用在哪张单上」。
+     * <p>
+     * {@code user_id} 不是业务条件，是**分片键**：{@code user_coupon} 按 user_id 分库分表，
+     * 只按 order_no 更新会广播到全部分片。
      *
      * @return 1 本次真正把券用掉；0 券不处于锁定态（或订单本来就没用券）
      */
     @Update("UPDATE user_coupon SET status = 2, used_at = NOW() " +
-            "WHERE order_no = #{orderNo} AND status = 1")
-    int markUsed(@Param("orderNo") String orderNo);
+            "WHERE user_id = #{userId} AND order_no = #{orderNo} AND status = 1")
+    int markUsed(@Param("orderNo") String orderNo, @Param("userId") Long userId);
 
     /**
      * 过期清扫：把「还没用且已经过期」的券推进到已过期。
@@ -51,12 +54,14 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
      * 认 {@code status = 1}（已锁定）和 {@code 2}（支付时已使用）。
      * 支付回调极端情况下没把 1 推成 2 时，退款仍要能把券退回；
      * 订单退款和券回退在同一个事务里，券已过期就落到 3，未过期回到 0。
+     * <p>
+     * {@code user_id} 是分片键，见 {@link #markUsed}。
      *
      * @return 1 本次真正退回；0 订单没用券，或券已不在锁定/已使用态
      */
     @Update("UPDATE user_coupon SET " +
             "status = CASE WHEN expire_at > NOW() THEN 0 ELSE 3 END, " +
             "order_no = NULL, used_at = NULL " +
-            "WHERE order_no = #{orderNo} AND status IN (1, 2)")
-    int releaseAfterRefund(@Param("orderNo") String orderNo);
+            "WHERE user_id = #{userId} AND order_no = #{orderNo} AND status IN (1, 2)")
+    int releaseAfterRefund(@Param("orderNo") String orderNo, @Param("userId") Long userId);
 }

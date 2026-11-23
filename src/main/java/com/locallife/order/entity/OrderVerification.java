@@ -14,7 +14,8 @@ import java.time.LocalDateTime;
 @Data
 @TableName("order_verification")
 public class OrderVerification {
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String orderNo;
     private Long merchantId;

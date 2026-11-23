@@ -21,7 +21,8 @@ public class Order {
     /** 已退款：渠道退款成功，库存与券已回补 */
     public static final int REFUNDED = 80;
 
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String orderNo;
     private Long userId;

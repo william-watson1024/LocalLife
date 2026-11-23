@@ -14,10 +14,12 @@ import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -37,13 +39,18 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PaymentCallbackService {
 
+    /** 券码全局占位的 key 前缀。 */
+    private static final String VOUCHER_KEY_PREFIX = "pay:voucher:";
     private static final SecureRandom VOUCHER_RANDOM = new SecureRandom();
+    /** 券码全局占位的保留时间：订单生命周期的上限，过期后重复占位无意义。 */
+    private static final Duration VOUCHER_TTL = Duration.ofDays(7);
 
     private final List<PaymentGateway> gateways;
     private final OrderMapper orderMapper;
     private final PaymentRecordMapper recordMapper;
     private final PaymentRefundMapper refundMapper;
     private final UserCouponMapper userCouponMapper;
+    private final StringRedisTemplate redis;
 
     /**
      * @return true 表示可以让渠道停止重试；false 表示让它稍后再发（验签失败、系统异常）
@@ -78,10 +85,9 @@ public class PaymentCallbackService {
             return true;
         }
 
-        if (findRecord(channel, msg.channelTradeNo()) != null) {
-            log.info("[支付回调] 重复通知，忽略 orderNo={} tradeNo={}", msg.orderNo(), msg.channelTradeNo());
-            return true;
-        }
+        // 重复通知的判定交给 uk_channel_trade：同一渠道单号只会落到同一张订单的同一个分片，
+        // 分片内的唯一键足够；先查一次反而会在分片后变成 64 次广播。
+        // （跨分片重复不可能发生：一个渠道流水号只对应一笔订单。）
 
         if (msg.amount() == null || order.getPayAmount() == null
                 || order.getPayAmount().compareTo(msg.amount()) != 0) {
@@ -117,7 +123,8 @@ public class PaymentCallbackService {
         if (rows == 0) {
             // 钱到了，订单却已经不能收货了（用户取消 / 超时关单 / 已经付过）
             handleNotPayable(order.getOrderNo(), record);
-        } else if (userCouponMapper.markUsed(order.getOrderNo()) == 0 && order.getUserCouponId() != null) {
+        } else if (userCouponMapper.markUsed(order.getOrderNo(), order.getUserId()) == 0
+                && order.getUserCouponId() != null) {
             // 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。
             // 和改订单同一个事务，不会留下「订单已支付、券还锁着」的半截状态。
             // 返回 0 又确实带了券，说明券不在锁定态（被别的东西改过），值得留一条痕迹。
@@ -128,19 +135,36 @@ public class PaymentCallbackService {
     }
 
     /**
-     * 生成 8 位券码。查重只是降低碰撞概率，真正的唯一性由 {@code uk_voucher_code} 兜底：
-     * 极端情况下撞了就让唯一键抛异常、事务回滚，渠道重试时回调本身是幂等的。
+     * 生成 8 位券码。
+     * <p>
+     * 分片后 {@code uk_voucher_code} 变成「分片内唯一」，全局唯一改由 Redis {@code SETNX} 抢：
+     * 抢到才算这个码归我，不必知道另外 63 张表里有没有同码。
+     * Redis 不可用时退回「数据库查重」——分片后会广播 64 次，但只是降级路径，
+     * 正确性不降、只是慢，比让支付回调直接失败强。
      */
     private String nextVoucherCode() {
         for (int i = 0; i < 5; i++) {
             String code = String.format("%08d", 10_000_000 + VOUCHER_RANDOM.nextInt(90_000_000));
-            Long count = orderMapper.selectCount(
-                    new LambdaQueryWrapper<Order>().eq(Order::getVoucherCode, code));
-            if (count == null || count == 0) {
-                return code;
+            try {
+                Boolean first = redis.opsForValue()
+                        .setIfAbsent(VOUCHER_KEY_PREFIX + code, "1", VOUCHER_TTL);
+                if (Boolean.TRUE.equals(first)) {
+                    return code;
+                }
+            } catch (RuntimeException e) {
+                log.warn("[支付回调] 券码全局占位不可用，退回数据库查重", e);
+                if (notInDatabase(code)) {
+                    return code;
+                }
             }
         }
         throw new IllegalStateException("生成券码失败");
+    }
+
+    private boolean notInDatabase(String code) {
+        Long count = orderMapper.selectCount(
+                new LambdaQueryWrapper<Order>().eq(Order::getVoucherCode, code));
+        return count == null || count == 0;
     }
 
     private void handleNotPayable(String orderNo, PaymentRecord record) {
@@ -188,11 +212,5 @@ public class PaymentCallbackService {
         record.setAmount(msg.amount());
         record.setStatus(status);
         return record;
-    }
-
-    private PaymentRecord findRecord(String channel, String channelTradeNo) {
-        return recordMapper.selectOne(new LambdaQueryWrapper<PaymentRecord>()
-                .eq(PaymentRecord::getChannel, channel)
-                .eq(PaymentRecord::getChannelTradeNo, channelTradeNo));
     }
 }

@@ -32,7 +32,8 @@ public class PaymentRefund {
     /** 用户主动申请退款（未核销） */
     public static final String REASON_USER_CANCEL = "USER_CANCEL";
 
-    @TableId(type = IdType.AUTO)
+    /** 分片表主键：雪花，64 张表各自自增会撞。 */
+    @TableId(type = IdType.ASSIGN_ID)
     private Long id;
     private String orderNo;
     private Long paymentId;

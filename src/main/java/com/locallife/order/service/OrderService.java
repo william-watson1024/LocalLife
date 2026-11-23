@@ -33,6 +33,7 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -46,7 +47,7 @@ public class OrderService {
     private final UserCouponMapper userCouponMapper;
     private final MerchantMapper merchantMapper;
     private final PaymentRefundMapper refundMapper;
-    private final OrderNoGenerator orderNoGenerator;
+    private final InventoryService inventoryService;
 
     @Value("${order.pay-timeout-seconds:900}")
     private long payTimeoutSeconds;
@@ -93,22 +94,79 @@ public class OrderService {
         if (paidFrom != null && paidTo != null && !paidFrom.isBefore(paidTo)) {
             throw new BizException(ResultCode.PARAM_ERROR, "支付时间范围不正确");
         }
-        String searchKeyword = searchText(keyword);
-        String searchMerchant = searchText(merchantName);
-        Page<OrderSearchItem> page = query.toPage();
-        orderMapper.searchMine(page, userId, status, searchKeyword, searchMerchant,
-                paidFrom, paidTo, "paid".equals(sort));
-        return PageResult.of(page);
+
+        String kw = plainText(keyword);
+        String mn = plainText(merchantName);
+
+        // 商家在默认库、订单在分片库，join 会跨数据源。改成两段查：
+        // 先用商家名换出 merchantId 列表（商家表很小），再在订单分片上过滤。
+        List<Long> keywordMerchantIds = kw == null ? List.of() : merchantIdsMatching(kw);
+        List<Long> filterMerchantIds = null;
+        if (mn != null) {
+            filterMerchantIds = merchantIdsMatching(mn);
+            if (filterMerchantIds.isEmpty()) {
+                return new PageResult<>(List.of(), 0, query.getPage(), query.getSize(), false);
+            }
+        }
+
+        boolean paidOrder = "paid".equals(sort);
+        LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<Order>()
+                .eq(Order::getUserId, userId)
+                .eq(status != null, Order::getStatus, status)
+                .in(filterMerchantIds != null, Order::getMerchantId, filterMerchantIds)
+                .ge(paidFrom != null, Order::getPaidAt, paidFrom)
+                .lt(paidTo != null, Order::getPaidAt, paidTo)
+                .isNotNull(paidOrder, Order::getPaidAt);
+        if (kw != null) {
+            wrapper.and(w -> {
+                w.like(Order::getProductTitle, kw);
+                if (!keywordMerchantIds.isEmpty()) {
+                    w.or().in(Order::getMerchantId, keywordMerchantIds);
+                }
+            });
+        }
+        if (paidOrder) {
+            wrapper.orderByDesc(Order::getPaidAt);
+        }
+        wrapper.orderByDesc(Order::getCreatedAt).orderByDesc(Order::getId);
+
+        Page<Order> page = orderMapper.selectPage(query.toPage(), wrapper);
+        Map<Long, String> names = merchantNames(page.getRecords());
+
+        Page<OrderSearchItem> out = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        out.setRecords(page.getRecords().stream().map(o -> toSearchItem(o, names)).toList());
+        return PageResult.of(out);
     }
 
-    private String searchText(String value) {
+    private String plainText(String value) {
         if (!StringUtils.hasText(value)) return null;
         String text = value.trim();
         if (text.length() > 100) {
             throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
         }
-        // LIKE 使用 ! 作为转义符，用户输入的 % / _ 按普通文字匹配。
-        return text.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return text;
+    }
+
+    /** 按商家名换 id。商家表在默认库，不在分片范围内；加 cap 防止一次带出过多 id。 */
+    private List<Long> merchantIdsMatching(String name) {
+        return merchantMapper.selectList(new LambdaQueryWrapper<Merchant>()
+                        .select(Merchant::getId)
+                        .like(Merchant::getName, name)
+                        .last("LIMIT 500"))
+                .stream().map(Merchant::getId).toList();
+    }
+
+    private Map<Long, String> merchantNames(List<Order> orders) {
+        if (orders == null || orders.isEmpty()) return Map.of();
+        List<Long> ids = orders.stream().map(Order::getMerchantId).distinct().toList();
+        return merchantMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(Merchant::getId, Merchant::getName));
+    }
+
+    private OrderSearchItem toSearchItem(Order o, Map<Long, String> names) {
+        return new OrderSearchItem(o.getOrderNo(), o.getStatus(), o.getProductTitle(),
+                names.get(o.getMerchantId()), o.getQuantity(), o.getPayAmount(),
+                o.getCreatedAt(), o.getPaidAt(), o.getVerifiedAt());
     }
 
     /**
@@ -265,18 +323,22 @@ public class OrderService {
     }
 
     /**
-     * 在同一事务内扣库存、锁券、校验确认金额并落单。金额变化时抛异常回滚。
+     * 落单：锁券 + 插订单。**库存不在这里扣。**
+     * <p>
+     * 分库后 {@code product} 在默认库、订单和券在分片库，两件事没法放进同一个事务。
+     * 所以顺序被拆到 {@code OrderCreateService}：先 {@link InventoryService#deduct}（独立事务提交），
+     * 再调这里落单；落单失败由调用方回补。本方法只保证订单和券在**同一个分片库**里原子。
+     * <p>
      * 同一用户的同一个 requestId 由 orders.uk_user_request 限制只能落一单。
      * <p>
-     * 锁顺序固定为「先商品、后券」：一笔订单只碰这两行，顺序一致就不可能成环；
-     * 商品是热点行，放前面能最早失败、持锁最短。
-     * <p>
-     * 库存和券的「能不能用」全部写在 UPDATE 的 WHERE 里。前面的 select 只负责给出
-     * 可读的失败原因，不负责保证正确性——select 与 update 之间的窗口由行锁兜住。
+     * 锁顺序固定为「先商品行（在 deduct 里）、后券行」：一笔订单只碰这两行，顺序一致就不可能成环。
+     * 券的「能不能用」全部写在 UPDATE 的 WHERE 里，前面的 select 只负责给出可读的失败原因。
+     *
+     * @param orderNo 由调用方提前生成（含逻辑分片号），扣库存和落单用同一个号
      */
     @Transactional
     public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId, AmountSnapshot expected) {
+                        String requestId, AmountSnapshot expected, String orderNo) {
         int qty = normalizeQuantity(quantity);
 
         Product product = productMapper.selectById(productId);
@@ -284,13 +346,8 @@ public class OrderService {
             throw new BizException(ResultCode.NOT_FOUND, "套餐不存在或已下架");
         }
 
-        if (productMapper.deductStock(productId, qty) == 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "库存不足");
-        }
-
         BigDecimal originalAmount = originalAmount(product, qty);
 
-        String orderNo = orderNoGenerator.next();
         BigDecimal discountAmount = BigDecimal.ZERO;
         Long lockedCouponId = null;
 
@@ -352,7 +409,7 @@ public class OrderService {
         }
     }
 
-    private int normalizeQuantity(Integer quantity) {
+    public int normalizeQuantity(Integer quantity) {
         int qty = quantity == null ? 1 : quantity;
         if (qty < 1 || qty > maxQuantity) {
             throw new BizException(ResultCode.PARAM_ERROR, "购买数量需在 1–" + maxQuantity + " 之间");
@@ -442,7 +499,11 @@ public class OrderService {
     }
 
     /**
-     * 关单的唯一入口：改状态、回补库存、释放券，三件事绑在一个事务里。
+     * 关单的唯一入口：改状态、释放券、回补库存。
+     * <p>
+     * 前三件事写在订单分片库的同一个事务里；库存回补在默认库，只能等提交后再做
+     * （{@link InventoryService#releaseAfterCommit}）。所以最坏情况是「单关了、库存晚几毫秒退回」，
+     * 而不是「单没关、库存先退了」。
      * <p>
      * {@code requireDeadlinePassed} 是关单任务专用的保险：即使消息被提前投递
      * （时钟偏差、或者上游把 deadline 往后调了），也不会把还没到点的订单关掉。
@@ -462,8 +523,10 @@ public class OrderService {
             return false;
         }
 
-        productMapper.restoreStock(o.getProductId(), o.getQuantity() == null ? 1 : o.getQuantity());
-        releaseCoupon(o.getOrderNo());
+        releaseCoupon(o.getOrderNo(), o.getUserId());
+        int qty = o.getQuantity() == null ? 1 : o.getQuantity();
+        inventoryService.releaseAfterCommit(o.getOrderNo(), o.getProductId(), qty,
+                targetStatus == Order.CANCELLED ? "USER_CANCEL" : "TIMEOUT_CLOSE");
         return true;
     }
 
@@ -474,8 +537,9 @@ public class OrderService {
      * 直接置回 0 会让「我的券」里出现一张「未使用但已过期」的券，要等过期任务下一轮才修；
      * 放进同一条 UPDATE 里用 CASE 分流，关单这一刻状态就是对的。
      */
-    private void releaseCoupon(String orderNo) {
+    private void releaseCoupon(String orderNo, Long userId) {
         userCouponMapper.update(null, new LambdaUpdateWrapper<UserCoupon>()
+                .eq(UserCoupon::getUserId, userId)
                 .eq(UserCoupon::getOrderNo, orderNo)
                 .eq(UserCoupon::getStatus, UserCoupon.LOCKED)
                 .set(UserCoupon::getOrderNo, null)
