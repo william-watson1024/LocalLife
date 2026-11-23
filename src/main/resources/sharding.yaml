@@ -152,5 +152,6 @@ rules:
       - ds_default.recon_task
 
 props:
-  # 验收要看 Actual SQL 路由，默认打开；压测/上线改成 false
-  sql-show: true
+  # 每条物理 SQL 打一行日志：排查路由时打开，平时关掉。
+  # 开着的时候今日核销一次请求就是 2048 行，既吵又慢（日志是同步写控制台的）。
+  sql-show: false
