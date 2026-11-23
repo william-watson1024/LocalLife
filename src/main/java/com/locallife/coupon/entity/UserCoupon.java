@@ -23,6 +23,12 @@ public class UserCoupon {
     private Long userId;
     private Long templateId;
     private Long merchantId;
+    /** 券名，来自模板；只用于展示，不落库 */
+    @TableField(exist = false)
+    private String title;
+    /** 适用商家名，来自商家表；只用于展示，空表示平台通用 */
+    @TableField(exist = false)
+    private String merchantName;
     private BigDecimal thresholdAmount;
     private BigDecimal discountAmount;
     private Integer status;

@@ -18,10 +18,13 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -49,10 +52,7 @@ public class CouponService {
         List<Long> merchantIds = flashCoupons.stream().map(CouponTemplate::getMerchantId)
                 .filter(Objects::nonNull).distinct().toList();
         if (!merchantIds.isEmpty()) {
-            Map<Long, String> names = new HashMap<>();
-            for (Merchant merchant : merchantMapper.selectByIds(merchantIds)) {
-                names.put(merchant.getId(), merchant.getName());
-            }
+            Map<Long, String> names = merchantNames(merchantIds);
             flashCoupons.forEach(tpl -> tpl.setMerchantName(names.get(tpl.getMerchantId())));
         }
         return page;
@@ -61,15 +61,47 @@ public class CouponService {
     /**
      * 我的券。status 可选、可多值（{@code status=2,3}），方便页面按「可用 / 已用+过期 / 全部」切 tab；
      * 切 tab 必须走服务端过滤，否则只能过滤当前页，翻页之后结果就错。
+     * <p>
+     * 券名和适用商家不在 {@code user_coupon} 里：模板和商家都在默认库，而券在分片库，跨库 join 不可用，
+     * 所以先分页取券，再按 id 批量回填。每页固定多两次查询，不随券数量增长。
      */
     public PageResult<UserCoupon> myCoupons(Long userId, List<Integer> statuses, PageQuery query) {
         boolean filterStatus = statuses != null && !statuses.isEmpty();
-        return PageResult.of(userCouponMapper.selectPage(query.toPage(),
+        PageResult<UserCoupon> result = PageResult.of(userCouponMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<UserCoupon>()
                         .eq(UserCoupon::getUserId, userId)
                         .in(filterStatus, UserCoupon::getStatus, statuses)
                         .orderByDesc(UserCoupon::getCreatedAt)
                         .orderByDesc(UserCoupon::getId)));
+        fillDisplayInfo(result.records());
+        return result;
+    }
+
+    private void fillDisplayInfo(List<UserCoupon> coupons) {
+        if (coupons.isEmpty()) return;
+        List<Long> templateIds = coupons.stream().map(UserCoupon::getTemplateId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, CouponTemplate> templates = templateIds.isEmpty() ? Map.of()
+                : templateMapper.selectByIds(templateIds).stream()
+                .collect(Collectors.toMap(CouponTemplate::getId, Function.identity()));
+        List<Long> merchantIds = coupons.stream().map(UserCoupon::getMerchantId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> names = merchantIds.isEmpty() ? Map.of() : merchantNames(merchantIds);
+        for (UserCoupon coupon : coupons) {
+            CouponTemplate tpl = templates.get(coupon.getTemplateId());
+            if (tpl != null) coupon.setTitle(tpl.getTitle());
+            if (coupon.getMerchantId() != null) {
+                coupon.setMerchantName(names.get(coupon.getMerchantId()));
+            }
+        }
+    }
+
+    private Map<Long, String> merchantNames(Collection<Long> merchantIds) {
+        Map<Long, String> names = new HashMap<>();
+        for (Merchant merchant : merchantMapper.selectByIds(merchantIds)) {
+            names.put(merchant.getId(), merchant.getName());
+        }
+        return names;
     }
 
     /**
