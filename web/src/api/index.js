@@ -95,6 +95,7 @@ export const api = {
   product: (id) => request('/products/' + id),
 
   couponTemplates: (params) => request('/coupons/templates?' + qs(params)),
+  couponDetail: (id) => request('/coupons/templates/' + encodeURIComponent(id), { silent: true }),
   myCoupons: (params) => request('/coupons/mine?' + qs(params)),
   receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
   seckillCoupon: (id, requestId) => request('/coupons/' + id + '/seckill', {

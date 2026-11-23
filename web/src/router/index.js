@@ -9,6 +9,7 @@ const routes = [
   { path: '/products', component: () => import('../views/Products.vue'), meta: { title: '套餐' } },
   { path: '/checkout/:productId', component: () => import('../views/Checkout.vue'), meta: { title: '确认订单' } },
   { path: '/coupons', component: () => import('../views/Coupons.vue'), meta: { title: '优惠券' } },
+  { path: '/coupons/:id', name: 'coupon-detail', component: () => import('../views/CouponDetail.vue'), meta: { title: '秒杀券活动' } },
   { path: '/orders', component: () => import('../views/Orders.vue'), meta: { title: '我的订单' } },
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
