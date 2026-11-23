@@ -15,10 +15,10 @@ services:
   mysql:
     image: mysql:8.0
     container_name: ll-mysql
-    # 不随 Docker Desktop 自启：3306 一次只能有一个 MySQL。本机若用外部 MySQL（Windows 服务
-    # 或另一个容器），自启的 ll-mysql 会把它顶掉，后端就连到没有分片库的旧数据卷上。
-    # 需要容器 MySQL 时由 `make` / `docker compose up -d mysql` 显式拉起。
-    restart: "no"
+    # 开发库就是这一个容器，Docker Desktop 启动时随之拉起。
+    # 3306 一次只能有一个 MySQL：本机若另装了原生 MySQL 服务，请让它保持停止，
+    # 否则两边会抢 3306，后端可能连到没有分片库的那一边。
+    restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: root123
       MYSQL_DATABASE: locallife
@@ -36,7 +36,10 @@ services:
       - "3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./db/init:/docker-entrypoint-initdb.d:ro
+      # 初始化脚本按文件挂：Docker 不能在只读目录挂载里再建文件挂载点，
+      # 所以 db/init 不能「整目录 + 额外文件」同时挂。新增 init 脚本时这里同步加一行。
+      - ./db/init/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./db/init/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro
       # 分片库和 384 张分片表随空数据卷一起初始化；00 前缀保证排在 schema.sql 之前。
       - ./db/sharding/schema-shards.sql:/docker-entrypoint-initdb.d/00-shard-tables.sql:ro
     healthcheck:

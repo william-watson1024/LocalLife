@@ -263,13 +263,14 @@ function Start-Infra {
     Write-Step '启动基础设施（MySQL / Redis / RocketMQ）'
     if (-not (Test-Docker)) { Fail 'Docker 不可用：先启动 Docker Desktop 再重试' }
 
-    # 3306 一次只能有一个 MySQL。本机已有外部 MySQL（Windows 服务或另一套容器）时，
-    # 再起 compose 里的 ll-mysql 只会端口冲突，所以只起 Redis / RocketMQ，后端连现成实例。
+    # 开发库固定是容器里的 ll-mysql。3306 被外部 MySQL（例如本机原生服务被误启动）占用时，
+    # 容器起不来，只能先用现成实例，但要明确提示，免得后端连到没有分片库的那一边。
     $externalMysql = $false
     $mysqlOwner = Get-PortOwner 3306
     if ($mysqlOwner -and $mysqlOwner.Name -notmatch 'docker') {
         $externalMysql = $true
-        Write-Warn ("3306 已被 {0} (pid {1}) 占用，跳过容器 MySQL，后端连这个实例" -f $mysqlOwner.Name, $mysqlOwner.Pid)
+        Write-Warn ("3306 被外部 MySQL {0} (pid {1}) 占用：开发库应为 ll-mysql，本次跳过容器 MySQL，后端连这个实例" -f $mysqlOwner.Name, $mysqlOwner.Pid)
+        Write-Warn '不是故意的话，先停掉外部 MySQL 再重跑，让 ll-mysql 接管 3306'
     }
 
     Push-Location $RepoRoot
@@ -303,7 +304,7 @@ function Start-Infra {
 
     if ($externalMysql) {
         # 外部实例不归脚本管：容器里没有它的 mysql 客户端，只能提示人工确认。
-        Write-Warn '外部 MySQL 的分片表不由脚本检查；缺失时手工导入 db\sharding\schema-shards.sql（已自带建库和授权）'
+        Write-Warn '外部 MySQL 的分片表不由脚本检查；确认有 locallife_0/locallife_1，缺失时手工导入 db\sharding\schema-shards.sql'
     } else {
         Ensure-Shards
     }
