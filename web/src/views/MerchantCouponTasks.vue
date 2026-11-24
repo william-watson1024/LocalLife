@@ -31,7 +31,8 @@ const statusMap = {
   3: '成功',
   4: '部分成功',
   5: '失败',
-  6: '已取消'
+  6: '已取消',
+  7: '解析中'
 }
 
 function statusText(status) {
@@ -39,7 +40,7 @@ function statusText(status) {
 }
 
 function active(task) {
-  return task.status === 0 || task.status === 1
+  return task.status === 0 || task.status === 1 || task.status === 7
 }
 
 function progress(task) {
@@ -112,7 +113,7 @@ async function submit() {
   submitting.value = true
   try {
     await merchantApi.createCouponTask(fd)
-    ElMessage.success('任务已创建，正在分发')
+    ElMessage.success('任务已创建，正在解析名单')
     dialog.value = false
     await refreshTasks()
     startPolling()
@@ -269,7 +270,7 @@ onUnmounted(stopPolling)
                           @click="continueTask(task)">继续发放</button>
                   <button v-if="task.failedCount > 0 && (task.status === 2 || task.status === 4 || task.status === 5)"
                           class="btn-ghost btn-sm" @click="retryTask(task)">失败重试</button>
-                  <button v-if="task.status === 0 || task.status === 1" class="btn-ghost btn-sm"
+                  <button v-if="task.status === 0 || task.status === 1 || task.status === 7" class="btn-ghost btn-sm"
                           @click="cancelTask(task)">取消</button>
                 </td>
               </tr>
@@ -317,7 +318,7 @@ onUnmounted(stopPolling)
           <div class="ct-detail-grid">
             <div><span>任务号</span>{{ detail.taskNo }}</div>
             <div><span>状态</span>{{ statusText(detail.status) }}</div>
-            <div><span>名单</span>{{ detail.totalCount }} 人</div>
+            <div><span>名单</span>{{ detail.status === 7 ? '解析中' : detail.totalCount + ' 人' }}</div>
             <div><span>成功 / 失败</span>{{ detail.successCount || 0 }} / {{ detail.failedCount || 0 }}</div>
             <div><span>读取到</span>第 {{ detail.readRow || 0 }} 行</div>
             <div><span>创建时间</span>{{ fmt(detail.createdAt) }}</div>
@@ -370,6 +371,7 @@ onUnmounted(stopPolling)
 .status-s3 { color: #7fc99a; }
 .status-s4 { color: #d9b64e; }
 .status-s6 { color: var(--text-3); }
+.status-s7 { color: #9db7d9; }
 .ct-sep { margin: 0 5px; color: var(--text-3); }
 .ct-progress-cell { min-width: 150px; }
 .ct-more { text-align: center; margin-top: 24px; }

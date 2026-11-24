@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS `coupon_task` (
   `retry_mode`         VARCHAR(16)   NULL COMMENT 'FAILED_ONLY / CONTINUE / RESUME',
   `resume_from_row`    INT           NULL,
   `resume_from_batch`  INT           NULL,
-  `status`             TINYINT       NOT NULL DEFAULT 0 COMMENT '0待执行 1执行中 2已中断 3成功 4部分成功 5失败 6已取消',
+  `status`             TINYINT       NOT NULL DEFAULT 0 COMMENT '0待执行 1执行中 2已中断 3成功 4部分成功 5失败 6已取消 7解析中',
   `total_count`        INT           NOT NULL DEFAULT 0 COMMENT '本任务范围去重后有效用户数',
   `template_issued_before` INT       NOT NULL DEFAULT 0 COMMENT '创建任务前模板已发数；0 表示本券首次发放',
   `success_count`      INT           NOT NULL DEFAULT 0,

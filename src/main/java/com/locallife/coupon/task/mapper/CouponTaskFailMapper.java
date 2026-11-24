@@ -49,4 +49,8 @@ public interface CouponTaskFailMapper extends BaseMapper<CouponTaskFail> {
             "input_value = VALUES(input_value), updated_at = NOW()" +
             "</script>")
     int insertBatch(@Param("list") List<CouponTaskFail> list);
+
+    /** 重新解析时先清掉上一轮的非法行，避免重复。 */
+    @Update("DELETE FROM coupon_task_fail WHERE task_id = #{taskId} AND user_id IS NULL")
+    int deleteInvalid(@Param("taskId") Long taskId);
 }

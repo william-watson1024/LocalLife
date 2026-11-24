@@ -26,6 +26,8 @@ public class CouponTask {
     public static final int PARTIAL_SUCCESS = 4;
     public static final int FAILED = 5;
     public static final int CANCELLED = 6;
+    /** 上传后正在异步解析 Excel，尚未进入执行队列 */
+    public static final int PARSING = 7;
 
     public static final String RETRY_FAILED = "FAILED_ONLY";
     public static final String RETRY_CONTINUE = "CONTINUE";
@@ -77,6 +79,7 @@ public class CouponTask {
     }
 
     public boolean canCancel() {
-        return status != null && (status == PENDING || status == RUNNING);
+        return status != null
+                && (status == PENDING || status == RUNNING || status == PARSING);
     }
 }

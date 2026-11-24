@@ -21,6 +21,7 @@ public class CouponTaskRecoveryJob {
 
     private final CouponTaskMapper taskMapper;
     private final CouponTaskPublisher publisher;
+    private final CouponTaskParseService parseService;
 
     @Scheduled(fixedDelayString = "${coupon.task.recovery-interval-ms:30000}",
             initialDelayString = "${coupon.task.recovery-initial-delay-ms:30000}")
@@ -37,6 +38,17 @@ public class CouponTaskRecoveryJob {
             }
         } catch (RuntimeException e) {
             log.error("[定向发券] 恢复扫描异常", e);
+        }
+
+        try {
+            // 解析线程随进程退出：超过 5 分钟还停在 PARSING 的任务重新解析
+            for (CouponTask task : taskMapper.findStaleParsing(5, 20)) {
+                if (parseService.submit(task.getId())) {
+                    log.info("[定向发券] 重新提交 Excel 解析 taskId={}", task.getId());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.error("[定向发券] 解析恢复扫描异常", e);
         }
     }
 }

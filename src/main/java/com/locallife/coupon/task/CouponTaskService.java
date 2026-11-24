@@ -33,8 +33,7 @@ public class CouponTaskService {
     private final CouponTaskMapper taskMapper;
     private final CouponTaskFailMapper failMapper;
     private final CouponTemplateMapper templateMapper;
-    private final CouponTaskExcelService excelService;
-    private final CouponTaskPublisher publisher;
+    private final CouponTaskParseService parseService;
     private final CouponTaskProperties properties;
     private final CouponTaskProgressService progressService;
     private final CouponTaskCancelService cancelService;
@@ -69,25 +68,6 @@ public class CouponTaskService {
             throw new BizException(ResultCode.SYSTEM_ERROR, "文件保存失败");
         }
 
-        int maxRows = isV1() ? properties.getV1MaxUsers() : properties.getMaxUsers();
-        CouponTaskExcelService.ScanResult scan;
-        try {
-            scan = excelService.scan(target, maxRows);
-        } catch (RuntimeException e) {
-            deleteQuietly(target);
-            throw e;
-        }
-        if (scan.validUsers() == 0) {
-            deleteQuietly(target);
-            throw new BizException(ResultCode.PARAM_ERROR, "请至少提交一个有效用户 ID");
-        }
-        Integer remaining = templateMapper.remainingCount(templateId);
-        if (remaining == null || remaining < scan.validUsers()) {
-            deleteQuietly(target);
-            throw new BizException(ResultCode.BIZ_ERROR,
-                    "库存不足，当前剩余 " + (remaining == null ? 0 : remaining) + " 张");
-        }
-
         CouponTask task = new CouponTask();
         task.setId(taskId);
         task.setTaskNo("CT" + taskId);
@@ -101,15 +81,15 @@ public class CouponTaskService {
         }
         task.setSourceType("EXCEL");
         task.setSourceFile(taskId + ".xlsx");
-        task.setSourceTotalRows(scan.totalRows());
+        task.setSourceTotalRows(0);
         task.setStartRow(1);
-        task.setStatus(CouponTask.PENDING);
-        task.setTotalCount(scan.validUsers());
+        task.setStatus(CouponTask.PARSING);
+        task.setTotalCount(0);
         task.setTemplateIssuedBefore(tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount());
         task.setSuccessCount(0);
         task.setFailedCount(0);
-        task.setDuplicateRows(scan.duplicateRows());
-        task.setInvalidRows(scan.invalidRows());
+        task.setDuplicateRows(0);
+        task.setInvalidRows(0);
         task.setReadRow(0);
         task.setScheduledAt(scheduledAt != null && scheduledAt.isAfter(LocalDateTime.now())
                 ? scheduledAt : null);
@@ -121,9 +101,21 @@ public class CouponTaskService {
             deleteQuietly(target);
             throw e;
         }
-        publisher.publishExecute(task);
-        log.info("[定向发券] 创建任务 taskId={} merchantId={} templateId={} users={}",
-                taskId, merchantId, templateId, scan.validUsers());
+
+        boolean submitted;
+        try {
+            submitted = parseService.submit(taskId);
+        } catch (RuntimeException e) {
+            log.warn("[定向发券] 提交解析失败 taskId={}", taskId, e);
+            submitted = false;
+        }
+        if (!submitted) {
+            taskMapper.failParsing(taskId, "解析任务繁忙，请稍后重试");
+            deleteQuietly(target);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "系统繁忙，请稍后重试");
+        }
+        log.info("[定向发券] 创建任务并提交解析 taskId={} merchantId={} templateId={}",
+                taskId, merchantId, templateId);
         return task;
     }
 
@@ -172,7 +164,7 @@ public class CouponTaskService {
         int affected = taskMapper.update(null, new LambdaUpdateWrapper<CouponTask>()
                 .eq(CouponTask::getId, taskId)
                 .eq(CouponTask::getMerchantId, merchantId)
-                .in(CouponTask::getStatus, CouponTask.PENDING, CouponTask.RUNNING)
+                .in(CouponTask::getStatus, CouponTask.PENDING, CouponTask.RUNNING, CouponTask.PARSING)
                 .set(CouponTask::getStatus, CouponTask.CANCELLED)
                 .set(CouponTask::getFinishedAt, LocalDateTime.now()));
         if (affected == 0) {
