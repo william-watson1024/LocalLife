@@ -80,11 +80,6 @@ public class CouponTaskV2ReaderService {
                     return;
                 }
                 if (!seen.add(row.userId())) return;
-                // 不要每行查一次 Redis：5000 行就是 5000 次网络往返。
-                // 每 500 行探一次取消标记，批次 flush 前还有一次状态检查。
-                if (row.rowNo() % 500 == 0 && progress.cancelled(taskId)) {
-                    throw new ReaderCancelled();
-                }
 
                 buffer.add(row);
                 lastRow[0] = row.rowNo();
@@ -142,6 +137,8 @@ public class CouponTaskV2ReaderService {
                        List<CouponTaskExcelService.Row> rows, int lastRow) {
         if (rows.isEmpty()) return;
         long t0 = System.nanoTime();
+        // 取消检查收敛到批次边界：一个 batch（默认 5,000 行）只查一次 Redis，
+        // 不再在读取循环里逐行查；读到一半被取消时，这个 buffer 不会暂存/发消息。
         CouponTask latest = taskMapper.selectById(task.getId());
         if (latest == null || latest.getStatus() == null
                 || latest.getStatus() != CouponTask.RUNNING) {
