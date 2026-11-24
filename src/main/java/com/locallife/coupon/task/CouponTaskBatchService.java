@@ -1,0 +1,53 @@
+package com.locallife.coupon.task;
+
+import com.locallife.coupon.mapper.CouponTemplateMapper;
+import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 批次库存预扣/回补与台账更新在同一个默认库事务里，崩溃后不会只落一半。 */
+@Service
+@RequiredArgsConstructor
+public class CouponTaskBatchService {
+
+    private final CouponTemplateMapper templateMapper;
+    private final CouponTaskBatchMapper batchMapper;
+
+    /** @return 实际预扣数量 */
+    @Transactional
+    public int reserve(CouponTaskBatch batch, Long templateId, int want) {
+        CouponTaskBatch current = batchMapper.selectById(batch.getId());
+        if (current != null && current.getReservedCount() != null && current.getReservedCount() > 0) {
+            return current.getReservedCount();
+        }
+        int reserved = 0;
+        if (want > 0) {
+            if (templateMapper.reserveIssuedCount(templateId, want) == 0) {
+                Integer remaining = templateMapper.remainingCount(templateId);
+                int partial = remaining == null ? 0 : Math.max(0, Math.min(remaining, want));
+                if (partial > 0 && templateMapper.reserveIssuedCount(templateId, partial) > 0) {
+                    reserved = partial;
+                }
+            } else {
+                reserved = want;
+            }
+        }
+        batch.setReservedCount(reserved);
+        batch.setStatus(CouponTaskBatch.PROCESSING);
+        batchMapper.updateById(batch);
+        return reserved;
+    }
+
+    @Transactional
+    public void done(CouponTaskBatch batch, Long templateId, int success, int released) {
+        if (released > 0) {
+            // 预扣多少就退多少；模板侧有 issued_count >= count 的保护
+            templateMapper.releaseIssuedCount(templateId, released);
+        }
+        batch.setSuccessCount(success);
+        batch.setReleasedCount(released);
+        batch.setStatus(CouponTaskBatch.DONE);
+        batchMapper.updateById(batch);
+    }
+}

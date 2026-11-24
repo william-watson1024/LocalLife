@@ -1,5 +1,7 @@
 package com.locallife.coupon.task;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendResult;
@@ -19,7 +21,11 @@ import java.time.ZoneId;
 @RequiredArgsConstructor
 public class CouponTaskPublisher {
 
+    public record BatchMessage(Long taskId, int batchNo, int count, int fromRow, int toRow) {}
+    public record EndMessage(Long taskId) {}
+
     private final RocketMQTemplate rocketMQTemplate;
+    private final ObjectMapper objectMapper;
     private final CouponTaskProperties properties;
 
     @Value("${rocketmq.publish-enabled:true}")
@@ -47,6 +53,35 @@ public class CouponTaskPublisher {
             // 任务已经是 PENDING，恢复任务会再投；这里不把创建请求打失败
             log.error("[定向发券] 投递执行消息失败 taskId={}", task.getId(), e);
         }
+    }
+
+    public void publishBatch(CouponTask task, int batchNo, int count, int fromRow, int toRow) {
+        if (!publishEnabled) throw new IllegalStateException("rocketmq.publish-enabled=false");
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(
+                    new BatchMessage(task.getId(), batchNo, count, fromRow, toRow));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("批次消息序列化失败", e);
+        }
+        Message<String> message = MessageBuilder.withPayload(payload)
+                .setHeader(RocketMQHeaders.KEYS, "coupon-task-" + task.getId() + "-" + batchNo)
+                .build();
+        send(properties.getDispatchTopic() + ":" + properties.getDispatchBatchTag(), message);
+    }
+
+    public void publishEnd(CouponTask task) {
+        if (!publishEnabled) throw new IllegalStateException("rocketmq.publish-enabled=false");
+        String payload;
+        try {
+            payload = objectMapper.writeValueAsString(new EndMessage(task.getId()));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("结束消息序列化失败", e);
+        }
+        Message<String> message = MessageBuilder.withPayload(payload)
+                .setHeader(RocketMQHeaders.KEYS, "coupon-task-end-" + task.getId())
+                .build();
+        send(properties.getDispatchTopic() + ":" + properties.getDispatchEndTag(), message);
     }
 
     public void publishExecuteById(Long taskId) {

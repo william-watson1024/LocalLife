@@ -3,12 +3,14 @@ package com.locallife.coupon.mapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.locallife.coupon.entity.UserCoupon;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
+import java.util.Map;
 
 @Mapper
 public interface UserCouponMapper extends BaseMapper<UserCoupon> {
@@ -17,6 +19,30 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
     @Select("SELECT COUNT(*) FROM user_coupon WHERE root_task_id = #{rootTaskId} " +
             "AND user_id = #{userId}")
     int countByRootUser(@Param("rootTaskId") Long rootTaskId, @Param("userId") Long userId);
+
+    @Select("<script>SELECT user_id FROM user_coupon WHERE root_task_id = #{rootTaskId} " +
+            "AND user_id IN <foreach collection='userIds' item='id' open='(' separator=',' close=')'>" +
+            "#{id}</foreach></script>")
+    List<Long> selectExistingRootUsers(@Param("rootTaskId") Long rootTaskId,
+                                       @Param("userIds") List<Long> userIds);
+
+    @Select("<script>SELECT user_id AS userId, COUNT(*) AS cnt FROM user_coupon " +
+            "WHERE template_id = #{templateId} AND user_id IN " +
+            "<foreach collection='userIds' item='id' open='(' separator=',' close=')'>" +
+            "#{id}</foreach> GROUP BY user_id</script>")
+    List<Map<String, Object>> selectTemplateCounts(@Param("templateId") Long templateId,
+                                                   @Param("userIds") List<Long> userIds);
+
+    /** 按分片分组后调用；组内 user_id 同片，避免一条 SQL 跨 64 张表。 */
+    @Insert("<script>INSERT INTO user_coupon " +
+            "(id, user_id, template_id, merchant_id, threshold_amount, discount_amount, " +
+            "status, order_no, task_id, root_task_id, batch_no, expire_at, created_at, used_at) VALUES " +
+            "<foreach collection='list' item='c' separator=','>" +
+            "(#{c.id}, #{c.userId}, #{c.templateId}, #{c.merchantId}, #{c.thresholdAmount}, " +
+            "#{c.discountAmount}, #{c.status}, NULL, #{c.taskId}, #{c.rootTaskId}, #{c.batchNo}, " +
+            "#{c.expireAt}, NOW(), NULL)</foreach></script>")
+    int insertBatch(@Param("list") List<UserCoupon> list);
+
 
     default UserCoupon selectOwned(Long userId, Long couponId) {
         return selectOne(new LambdaQueryWrapper<UserCoupon>()

@@ -1,9 +1,11 @@
 package com.locallife.coupon.task;
 
+import com.alibaba.excel.EasyExcel;
 import com.locallife.auth.MerchantContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
@@ -16,7 +18,12 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 商家定向发券：上传 Excel、创建任务、看进度、取消。 */
 @RestController
@@ -25,6 +32,7 @@ import java.time.LocalDateTime;
 public class MerchantCouponTaskController {
 
     private final CouponTaskService taskService;
+    private final CouponTaskFollowUpService followUpService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public R<CouponTask> create(
@@ -52,5 +60,48 @@ public class MerchantCouponTaskController {
     @PostMapping("/{id}/cancel")
     public R<CouponTask> cancel(@PathVariable Long id) {
         return R.ok(taskService.cancel(MerchantContext.merchantId(), id));
+    }
+
+    @PostMapping("/{id}/continue")
+    public R<CouponTask> continueTask(@PathVariable Long id) {
+        return R.ok(followUpService.continueTask(MerchantContext.merchantId(),
+                MerchantContext.staffId(), id));
+    }
+
+    @PostMapping("/{id}/retry-failed")
+    public R<CouponTask> retryFailed(@PathVariable Long id) {
+        return R.ok(followUpService.retryFailed(MerchantContext.merchantId(),
+                MerchantContext.staffId(), id));
+    }
+
+    @GetMapping("/{id}/failures")
+    public R<PageResult<CouponTaskFail>> failures(@PathVariable Long id, PageQuery page) {
+        return R.ok(taskService.failures(MerchantContext.merchantId(), id, page));
+    }
+
+    @GetMapping("/{id}/failures/export")
+    public void exportFailures(@PathVariable Long id, HttpServletResponse response) throws IOException {
+        CouponTask task = taskService.detail(MerchantContext.merchantId(), id);
+        List<CouponTaskFail> fails = taskService.allOpenFailures(MerchantContext.merchantId(), id);
+
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        String filename = URLEncoder.encode("定向发券失败-" + task.getTaskNo() + ".xlsx",
+                StandardCharsets.UTF_8).replace("+", "%20");
+        response.setHeader("Content-Disposition", "attachment;filename*=UTF-8''" + filename);
+
+        List<List<String>> head = List.of(
+                List.of("行号"), List.of("用户ID"), List.of("失败原因"),
+                List.of("重试次数"), List.of("失败时间"));
+        List<List<Object>> rows = new ArrayList<>(fails.size());
+        for (CouponTaskFail fail : fails) {
+            rows.add(List.of(
+                    fail.getRowNo() == null ? "" : fail.getRowNo(),
+                    fail.getUserId() == null ? "" : fail.getUserId(),
+                    fail.getReason() == null ? "" : fail.getReason(),
+                    fail.getAttemptCount() == null ? 0 : fail.getAttemptCount(),
+                    fail.getCreatedAt() == null ? "" : fail.getCreatedAt().toString().replace('T', ' ')));
+        }
+        EasyExcel.write(response.getOutputStream()).head(head).sheet("failures").doWrite(rows);
     }
 }

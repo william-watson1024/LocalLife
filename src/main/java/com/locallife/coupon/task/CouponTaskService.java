@@ -9,6 +9,7 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
+import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,18 +22,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
+import java.util.List;
 
-/** 定向发券任务的创建、查询、取消；执行逻辑在消费者里。 */
+/** 定向发券任务的创建、查询、取消；执行逻辑在 V1/V2 消费者里。 */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class CouponTaskService {
 
     private final CouponTaskMapper taskMapper;
+    private final CouponTaskFailMapper failMapper;
     private final CouponTemplateMapper templateMapper;
     private final CouponTaskExcelService excelService;
     private final CouponTaskPublisher publisher;
     private final CouponTaskProperties properties;
+    private final CouponTaskProgressService progressService;
+    private final CouponTaskCancelService cancelService;
 
     public CouponTask create(Long merchantId, Long staffId, Long templateId, String title,
                              LocalDateTime scheduledAt, MultipartFile file) {
@@ -138,6 +143,25 @@ public class CouponTaskService {
         return task;
     }
 
+    public PageResult<CouponTaskFail> failures(Long merchantId, Long taskId, PageQuery query) {
+        detail(merchantId, taskId);
+        return PageResult.of(failMapper.selectPage(query.toPage(),
+                new LambdaQueryWrapper<CouponTaskFail>()
+                        .eq(CouponTaskFail::getTaskId, taskId)
+                        .eq(CouponTaskFail::getStatus, CouponTaskFail.OPEN)
+                        .orderByAsc(CouponTaskFail::getRowNo)
+                        .orderByAsc(CouponTaskFail::getId)));
+    }
+
+    public List<CouponTaskFail> allOpenFailures(Long merchantId, Long taskId) {
+        detail(merchantId, taskId);
+        return failMapper.selectList(new LambdaQueryWrapper<CouponTaskFail>()
+                .eq(CouponTaskFail::getTaskId, taskId)
+                .eq(CouponTaskFail::getStatus, CouponTaskFail.OPEN)
+                .orderByAsc(CouponTaskFail::getRowNo)
+                .orderByAsc(CouponTaskFail::getId));
+    }
+
     public CouponTask cancel(Long merchantId, Long taskId) {
         CouponTask task = detail(merchantId, taskId);
         if (task.getStatus() != null && task.getStatus() == CouponTask.CANCELLED) return task;
@@ -153,6 +177,8 @@ public class CouponTaskService {
         if (affected == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "任务状态已变化，请刷新");
         }
+        progressService.markCancelled(taskId);
+        cancelService.releaseOpenBatches(taskId);
         return taskMapper.selectById(taskId);
     }
 

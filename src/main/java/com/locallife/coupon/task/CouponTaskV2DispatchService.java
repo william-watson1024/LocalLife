@@ -1,0 +1,322 @@
+package com.locallife.coupon.task;
+
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.locallife.coupon.entity.CouponTemplate;
+import com.locallife.coupon.entity.UserCoupon;
+import com.locallife.coupon.mapper.CouponTemplateMapper;
+import com.locallife.coupon.mapper.UserCouponMapper;
+import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
+import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
+import com.locallife.coupon.task.mapper.CouponTaskMapper;
+import com.locallife.user.entity.User;
+import com.locallife.user.mapper.UserMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * V2 分发阶段：取一批用户，批量扣 DB 库存、按分片批量插 user_coupon、
+ * 失败写失败表、回补库存，最后做收尾屏障。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class CouponTaskV2DispatchService {
+
+    private final CouponTaskMapper taskMapper;
+    private final CouponTaskBatchMapper batchMapper;
+    private final CouponTaskFailMapper failMapper;
+    private final CouponTemplateMapper templateMapper;
+    private final UserCouponMapper userCouponMapper;
+    private final UserMapper userMapper;
+    private final CouponTaskProgressService progress;
+    private final CouponTaskStockService stockService;
+    private final CouponTaskBatchService batchService;
+    private final CouponTaskService taskService;
+
+    private record StageUser(int rowNo, long userId) {}
+
+    public void handle(CouponTaskDispatchMessage message) {
+        if (message.end()) {
+            finalizeTask(message.taskId());
+            return;
+        }
+        handleBatch(message);
+    }
+
+    private void handleBatch(CouponTaskDispatchMessage msg) {
+        CouponTask task = taskMapper.selectById(msg.taskId());
+        if (task == null) return;
+        CouponTaskBatch batch = batchMapper.selectByTaskBatch(task.getId(), msg.batchNo());
+        if (batch == null) {
+            log.warn("[定向发券V2] 批次台账不存在 taskId={} batch={}", task.getId(), msg.batchNo());
+            return;
+        }
+        if (batch.getStatus() != null && batch.getStatus() == CouponTaskBatch.DONE) return;
+
+        CouponTemplate tpl = templateMapper.selectById(task.getTemplateId());
+        if (tpl == null) {
+            finishBatchWithoutStock(batch, 0);
+            finalizeTask(task.getId());
+            return;
+        }
+
+        if (task.getStatus() == null || task.getStatus() != CouponTask.RUNNING) {
+            finishBatchWithoutStock(batch, batch.getReservedCount() == null ? 0 : batch.getReservedCount());
+            progress.deleteBatch(task.getId(), batch.getBatchNo());
+            finalizeTask(task.getId());
+            return;
+        }
+
+        List<StageUser> staged = parse(progress.batchMembers(task.getId(), batch.getBatchNo()));
+        if (staged.isEmpty()) {
+            batchService.done(batch, tpl.getId(), 0, batch.getReservedCount() == null ? 0 : batch.getReservedCount());
+            finalizeTask(task.getId());
+            return;
+        }
+
+        List<Long> userIds = staged.stream().map(StageUser::userId).distinct().toList();
+        Set<Long> existing = new HashSet<>(userCouponMapper.selectExistingRootUsers(task.getRootTaskId(), userIds));
+        // reserved_count 还是 0 说明这是第一次处理；先把“处理前已发人数”记下来。
+        // 重试时 reserved_count 已经大于 0，不能覆盖，否则区分不出这次新发了多少。
+        if (batch.getReservedCount() == null || batch.getReservedCount() == 0) {
+            batch.setExistingCount(existing.size());
+            batchMapper.updateById(batch);
+        }
+        int initialExisting = batch.getExistingCount() == null ? 0 : batch.getExistingCount();
+
+        Map<Long, User> users = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (User user : userMapper.selectByIds(userIds)) users.put(user.getId(), user);
+        }
+        Map<Long, Integer> owned = templateCounts(tpl.getId(), userIds);
+        int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1 ? 1 : tpl.getPerUserLimit();
+
+        List<CouponTaskFail> fails = new ArrayList<>();
+        List<StageUser> eligible = new ArrayList<>();
+        for (StageUser user : staged) {
+            if (existing.contains(user.userId())) {
+                // 重试/续传时发现父任务其实已经发过：把父失败记录标记为已解决
+                if (task.getParentTaskId() != null) {
+                    failMapper.resolve(task.getParentTaskId(), user.userId(), task.getId());
+                }
+                continue;
+            }
+            User u = users.get(user.userId());
+            if (u == null) {
+                fails.add(fail(task, batch.getBatchNo(), user,
+                        CouponTaskFail.USER_NOT_FOUND, "用户不存在"));
+                continue;
+            }
+            if (u.getStatus() == null || u.getStatus() != 0) {
+                fails.add(fail(task, batch.getBatchNo(), user,
+                        CouponTaskFail.USER_DISABLED, "账号不可用"));
+                continue;
+            }
+            if (owned.getOrDefault(user.userId(), 0) >= limit) {
+                fails.add(fail(task, batch.getBatchNo(), user,
+                        CouponTaskFail.LIMIT_REACHED, "已达领取上限"));
+                continue;
+            }
+            eligible.add(user);
+        }
+
+        int reserved = batchService.reserve(batch, tpl.getId(), eligible.size());
+        List<StageUser> toIssue = new ArrayList<>(eligible.subList(0, Math.min(reserved, eligible.size())));
+        for (int i = reserved; i < eligible.size(); i++) {
+            fails.add(fail(task, batch.getBatchNo(), eligible.get(i),
+                    CouponTaskFail.SOLD_OUT, "优惠券已发完"));
+        }
+
+        InsertResult inserted = insertCoupons(task, tpl, batch.getBatchNo(), toIssue);
+        fails.addAll(inserted.fails());
+
+        if (task.getParentTaskId() != null && (!existing.isEmpty() || !toIssue.isEmpty())) {
+            List<Long> resolved = new ArrayList<>(existing);
+            toIssue.forEach(u -> resolved.add(u.userId()));
+            failMapper.resolveBatch(task.getParentTaskId(), resolved, task.getId());
+        }
+
+        int existingAtStart = existing.size();
+        int success = existingAtStart + inserted.issued();
+        int newTotal = Math.max(0, success - initialExisting);
+        int released = Math.max(0, reserved - newTotal);
+
+        if (!fails.isEmpty()) failMapper.insertBatch(fails);
+        batchService.done(batch, tpl.getId(), success, released);
+        progress.deleteBatch(task.getId(), batch.getBatchNo());
+
+        int restoreRedis = Math.max(0, staged.size() - newTotal);
+        stockService.restore(tpl.getId(), restoreRedis);
+        log.info("[定向发券V2] 批次完成 taskId={} batch={} staged={} success={} failed={} reserved={} released={}",
+                task.getId(), batch.getBatchNo(), staged.size(), success, fails.size(), reserved, released);
+
+        finalizeTask(task.getId());
+    }
+
+    private InsertResult insertCoupons(CouponTask task, CouponTemplate tpl, int batchNo,
+                                       List<StageUser> users) {
+        List<CouponTaskFail> fails = new ArrayList<>();
+        if (users.isEmpty()) return new InsertResult(0, fails);
+        Map<Integer, List<UserCoupon>> groups = new LinkedHashMap<>();
+        Map<Long, StageUser> byUser = new HashMap<>();
+        for (StageUser user : users) {
+            byUser.put(user.userId(), user);
+            int shard = (int) (user.userId() % 64);
+            groups.computeIfAbsent(shard, k -> new ArrayList<>()).add(build(task, tpl, user.userId(), batchNo));
+        }
+
+        int issued = 0;
+        for (List<UserCoupon> group : groups.values()) {
+            try {
+                issued += userCouponMapper.insertBatch(group);
+            } catch (RuntimeException e) {
+                // 整批失败时回退单条，定位到具体用户；重复键说明已经发过，按成功处理
+                for (UserCoupon coupon : group) {
+                    try {
+                        userCouponMapper.insert(coupon);
+                        issued++;
+                    } catch (DuplicateKeyException dup) {
+                        issued++;
+                    } catch (RuntimeException one) {
+                        StageUser user = byUser.get(coupon.getUserId());
+                        fails.add(fail(task, batchNo, user,
+                                CouponTaskFail.SYSTEM_ERROR, "入库失败"));
+                        log.warn("[定向发券V2] 单条插入失败 taskId={} userId={}",
+                                task.getId(), coupon.getUserId(), one);
+                    }
+                }
+            }
+        }
+        return new InsertResult(issued, fails);
+    }
+
+    private Map<Long, Integer> templateCounts(Long templateId, List<Long> userIds) {
+        Map<Long, Integer> result = new HashMap<>();
+        if (userIds.isEmpty()) return result;
+        for (Map<String, Object> row : userCouponMapper.selectTemplateCounts(templateId, userIds)) {
+            Object id = row.containsKey("userId") ? row.get("userId") : row.get("user_id");
+            Object cnt = row.containsKey("cnt") ? row.get("cnt") : row.get("CNT");
+            if (id != null && cnt != null) {
+                result.put(((Number) id).longValue(), ((Number) cnt).intValue());
+            }
+        }
+        return result;
+    }
+
+    private void finishBatchWithoutStock(CouponTaskBatch batch, int release) {
+        CouponTask task = taskMapper.selectById(batch.getTaskId());
+        CouponTemplate tpl = task == null ? null : templateMapper.selectById(task.getTemplateId());
+        if (tpl != null && release > 0) {
+            batchService.done(batch, tpl.getId(), 0, release);
+        } else {
+            batch.setStatus(CouponTaskBatch.DONE);
+            batchMapper.updateById(batch);
+        }
+        progress.deleteBatch(batch.getTaskId(), batch.getBatchNo());
+    }
+
+    /** 看门狗：长时间没有进展的任务置为已中断，并释放未完成批次的预扣。 */
+    public void interrupt(Long taskId, String reason) {
+        for (CouponTaskBatch batch : batchMapper.selectPendingList(taskId)) {
+            int release = batch.getReservedCount() == null ? 0 : batch.getReservedCount();
+            finishBatchWithoutStock(batch, release);
+        }
+        taskMapper.markInterrupted(taskId, reason);
+        CouponTask task = taskMapper.selectById(taskId);
+        if (task != null) stockService.clear(task.getTemplateId());
+        progress.clear(taskId);
+        log.warn("[定向发券V2] 任务中断 taskId={} reason={}", taskId, reason);
+    }
+
+    /** 收尾屏障：读取完成 + 所有批次完成，才允许改终态。 */
+    public void finalizeTask(Long taskId) {
+        CouponTask task = taskMapper.selectById(taskId);
+        if (task == null || task.getStatus() == null || task.getStatus() != CouponTask.RUNNING) return;
+        if (!progress.readerDone(taskId)) return;
+        if (batchMapper.countUnfinished(taskId) > 0) return;
+
+        int success = batchMapper.sumSuccess(taskId);
+        int failed = failMapper.countOpenUsers(taskId);
+        int total = task.getTotalCount() == null ? 0 : task.getTotalCount();
+        int status;
+        if (success + failed != total) {
+            taskMapper.fail(taskId, CouponTask.FAILED, "发券结果与名单不一致");
+            log.error("[定向发券V2] 结果不一致 taskId={} success={} failed={} total={}",
+                    taskId, success, failed, total);
+            return;
+        }
+        if (failed == 0 && success == total) status = CouponTask.SUCCESS;
+        else if (success > 0) status = CouponTask.PARTIAL_SUCCESS;
+        else status = CouponTask.FAILED;
+
+        taskMapper.finish(taskId, status, success, failed,
+                task.getReadRow() == null ? 0 : task.getReadRow());
+        stockService.clear(task.getTemplateId());
+        progress.clear(taskId);
+        log.info("[定向发券V2] 收尾 taskId={} status={} success={} failed={}",
+                taskId, status, success, failed);
+    }
+
+    private List<StageUser> parse(Set<String> members) {
+        List<StageUser> result = new ArrayList<>(members.size());
+        for (String member : members) {
+            int idx = member.indexOf(':');
+            if (idx <= 0) continue;
+            try {
+                result.add(new StageUser(Integer.parseInt(member.substring(0, idx)),
+                        Long.parseLong(member.substring(idx + 1))));
+            } catch (NumberFormatException ignored) {
+                // 脏 member 跳过，不影响其他用户
+            }
+        }
+        return result;
+    }
+
+    private UserCoupon build(CouponTask task, CouponTemplate tpl, long userId, int batchNo) {
+        UserCoupon coupon = new UserCoupon();
+        coupon.setId(IdWorker.getId());
+        coupon.setUserId(userId);
+        coupon.setTemplateId(tpl.getId());
+        coupon.setMerchantId(tpl.getMerchantId());
+        coupon.setThresholdAmount(tpl.getThresholdAmount());
+        coupon.setDiscountAmount(tpl.getDiscountAmount());
+        coupon.setStatus(0);
+        coupon.setTaskId(task.getId());
+        coupon.setRootTaskId(task.getRootTaskId());
+        coupon.setBatchNo(batchNo);
+        coupon.setExpireAt(LocalDateTime.now().plusDays(
+                tpl.getValidDays() == null || tpl.getValidDays() < 1 ? 1 : tpl.getValidDays()));
+        return coupon;
+    }
+
+    private CouponTaskFail fail(CouponTask task, int batchNo, StageUser user,
+                                String code, String reason) {
+        CouponTaskFail f = new CouponTaskFail();
+        f.setId(IdWorker.getId());
+        f.setTaskId(task.getId());
+        f.setRootTaskId(task.getRootTaskId());
+        f.setMerchantId(task.getMerchantId());
+        f.setBatchNo(batchNo);
+        f.setUserId(user.userId());
+        f.setRowNo(user.rowNo());
+        f.setInputValue(String.valueOf(user.userId()));
+        f.setReasonCode(code);
+        f.setReason(reason);
+        f.setAttemptCount(1);
+        f.setStatus(CouponTaskFail.OPEN);
+        return f;
+    }
+
+    private record InsertResult(int issued, List<CouponTaskFail> fails) {}
+}

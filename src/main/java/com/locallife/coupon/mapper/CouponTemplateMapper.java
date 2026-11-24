@@ -55,6 +55,12 @@ public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
             "AND issued_count < total_count")
     int deductIssuedCountForTask(@Param("templateId") Long templateId);
 
+    /** V2 批量预扣：整批一次成功；不足时由调用方按剩余量拆小批。 */
+    @Update("UPDATE coupon_template SET issued_count = issued_count + #{count} " +
+            "WHERE id = #{templateId} AND status = 1 AND sale_mode = 3 " +
+            "AND issued_count + #{count} <= total_count")
+    int reserveIssuedCount(@Param("templateId") Long templateId, @Param("count") int count);
+
     /** 回补：失败、取消、批次重试时把多预扣的库存退回去。 */
     @Update("UPDATE coupon_template SET issued_count = issued_count - #{count} " +
             "WHERE id = #{templateId} AND issued_count >= #{count}")

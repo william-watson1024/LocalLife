@@ -38,9 +38,27 @@ public interface CouponTaskMapper extends BaseMapper<CouponTask> {
     int updateProgress(@Param("id") Long id, @Param("success") int success,
                        @Param("failed") int failed, @Param("readRow") int readRow);
 
+    @Update("UPDATE coupon_task SET read_row = GREATEST(read_row, #{readRow}) WHERE id = #{id}")
+    int updateReadRow(@Param("id") Long id, @Param("readRow") int readRow);
+
+    @Select("SELECT * FROM coupon_task WHERE status = 1 " +
+            "AND updated_at < DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE) " +
+            "ORDER BY id LIMIT #{limit}")
+    List<CouponTask> findStaleRunning(@Param("minutes") int minutes, @Param("limit") int limit);
+
+    @Update("UPDATE coupon_task SET status = 2, error_message = #{message}, finished_at = NOW() " +
+            "WHERE id = #{id} AND status = 1")
+    int markInterrupted(@Param("id") Long id, @Param("message") String message);
+
+    @Select("SELECT * FROM coupon_task WHERE id = #{id} FOR UPDATE")
+    CouponTask selectForUpdate(@Param("id") Long id);
+
     @Select("SELECT * FROM coupon_task WHERE status = 0 " +
             "AND (scheduled_at IS NULL OR scheduled_at <= NOW()) " +
             "AND updated_at < DATE_SUB(NOW(), INTERVAL 60 SECOND) " +
             "ORDER BY id LIMIT #{limit}")
     List<CouponTask> findPendingToDispatch(@Param("limit") int limit);
+
+    @Select("SELECT * FROM coupon_task WHERE root_task_id = #{rootTaskId} ORDER BY id")
+    List<CouponTask> selectByRoot(@Param("rootTaskId") Long rootTaskId);
 }
