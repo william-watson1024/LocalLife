@@ -65,6 +65,9 @@ public class CouponTaskV2ReaderService {
             List<CouponTaskExcelService.Row> buffer = new ArrayList<>(properties.getBatchSize());
             Set<Long> seen = new HashSet<>();
             int[] lastRow = new int[]{checkpoint};
+            long tRead = System.nanoTime();
+            log.info("[定向发券V2][profile] reader start taskId={} checkpoint={} startRow={}",
+                    taskId, checkpoint, startRow);
 
             final CouponTask current = task;
             excelService.read(taskService.pathOf(task), row -> {
@@ -77,7 +80,11 @@ public class CouponTaskV2ReaderService {
                     return;
                 }
                 if (!seen.add(row.userId())) return;
-                if (progress.cancelled(taskId)) throw new ReaderCancelled();
+                // 不要每行查一次 Redis：5000 行就是 5000 次网络往返。
+                // 每 500 行探一次取消标记，批次 flush 前还有一次状态检查。
+                if (row.rowNo() % 500 == 0 && progress.cancelled(taskId)) {
+                    throw new ReaderCancelled();
+                }
 
                 buffer.add(row);
                 lastRow[0] = row.rowNo();
@@ -90,6 +97,8 @@ public class CouponTaskV2ReaderService {
             if (!buffer.isEmpty()) {
                 flush(task, tpl, buffer, lastRow[0]);
             }
+            log.info("[定向发券V2][profile] reader read-done taskId={} lastRow={} read={}ms",
+                    taskId, lastRow[0], ms(tRead, System.nanoTime()));
             progress.markReaderDone(taskId);
             taskMapper.updateReadRow(taskId, lastRow[0]);
             publisher.publishEnd(task);
@@ -132,12 +141,14 @@ public class CouponTaskV2ReaderService {
     private void flush(CouponTask task, CouponTemplate tpl,
                        List<CouponTaskExcelService.Row> rows, int lastRow) {
         if (rows.isEmpty()) return;
+        long t0 = System.nanoTime();
         CouponTask latest = taskMapper.selectById(task.getId());
         if (latest == null || latest.getStatus() == null
                 || latest.getStatus() != CouponTask.RUNNING) {
             throw new ReaderStopped();
         }
         if (progress.cancelled(task.getId())) throw new ReaderCancelled();
+        long tCheck = System.nanoTime();
         int batchNo = batchMapper.maxBatchNo(task.getId()) + 1;
         int fromRow = rows.getFirst().rowNo();
         int toRow = rows.getLast().rowNo();
@@ -174,6 +185,7 @@ public class CouponTaskV2ReaderService {
             progress.markReadRow(task.getId(), lastRow);
             return;
         }
+        long tStock = System.nanoTime();
 
         CouponTaskBatch batch = new CouponTaskBatch();
         batch.setId(IdWorker.getId());
@@ -187,6 +199,7 @@ public class CouponTaskV2ReaderService {
         batch.setReleasedCount(0);
         batch.setStatus(CouponTaskBatch.PENDING);
         batchMapper.insert(batch);
+        long tLedger = System.nanoTime();
         try {
             progress.stage(task.getId(), batchNo, staged);
         } catch (RuntimeException e) {
@@ -194,6 +207,7 @@ public class CouponTaskV2ReaderService {
             batchMapper.updateById(batch);
             throw e;
         }
+        long tStage = System.nanoTime();
 
         try {
             publisher.publishBatch(task, batchNo, staged.size(), fromRow, toRow);
@@ -204,12 +218,15 @@ public class CouponTaskV2ReaderService {
             stockService.restore(tpl.getId(), staged.size());
             throw e;
         }
+        long tPublish = System.nanoTime();
 
         taskMapper.updateReadRow(task.getId(), lastRow);
         progress.markReadRow(task.getId(), lastRow);
         progress.refreshReaderLock(task.getId());
-        log.info("[定向发券V2] 批次就绪 taskId={} batch={} users={} rows={}-{}",
-                task.getId(), batchNo, staged.size(), fromRow, toRow);
+        long tRow = System.nanoTime();
+        log.info("[定向发券V2][profile] reader batch={} users={} check={}ms stock={}ms ledger={}ms stage={}ms publish={}ms row={}ms total={}ms",
+                batchNo, staged.size(), ms(t0, tCheck), ms(tCheck, tStock), ms(tStock, tLedger),
+                ms(tLedger, tStage), ms(tStage, tPublish), ms(tPublish, tRow), ms(t0, tRow));
     }
 
     private CouponTaskFail fail(CouponTask task, int batchNo, CouponTaskExcelService.Row row,
@@ -228,6 +245,10 @@ public class CouponTaskV2ReaderService {
         f.setAttemptCount(1);
         f.setStatus(CouponTaskFail.OPEN);
         return f;
+    }
+
+    private static long ms(long from, long to) {
+        return (to - from) / 1_000_000;
     }
 
     private static int nvl(Integer value) {

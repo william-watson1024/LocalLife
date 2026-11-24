@@ -153,6 +153,8 @@ public class CouponTaskFollowUpService {
         child.setReadRow(Math.max(0, startRow - 1));
         child.setStatus(CouponTask.PENDING);
         child.setTotalCount(total);
+        child.setTemplateIssuedBefore(parent.getTemplateIssuedBefore() == null
+                ? 0 : parent.getTemplateIssuedBefore());
         child.setSuccessCount(0);
         child.setFailedCount(0);
         child.setDuplicateRows(0);

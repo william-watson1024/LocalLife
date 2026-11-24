@@ -105,6 +105,7 @@ public class CouponTaskService {
         task.setStartRow(1);
         task.setStatus(CouponTask.PENDING);
         task.setTotalCount(scan.validUsers());
+        task.setTemplateIssuedBefore(tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount());
         task.setSuccessCount(0);
         task.setFailedCount(0);
         task.setDuplicateRows(scan.duplicateRows());

@@ -52,6 +52,8 @@ public class CouponTask {
     /** 0待执行 1执行中 2已中断 3成功 4部分成功 5失败 6已取消 */
     private Integer status;
     private Integer totalCount;
+    /** 创建任务前模板已发数；0 表示本券首次发放 */
+    private Integer templateIssuedBefore;
     private Integer successCount;
     private Integer failedCount;
     private Integer duplicateRows;

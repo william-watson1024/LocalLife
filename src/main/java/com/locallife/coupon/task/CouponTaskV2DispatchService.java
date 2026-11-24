@@ -19,7 +19,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,6 +41,7 @@ public class CouponTaskV2DispatchService {
     private final CouponTaskProgressService progress;
     private final CouponTaskStockService stockService;
     private final CouponTaskBatchService batchService;
+    private final CouponTaskCouponWriter couponWriter;
     private final CouponTaskService taskService;
 
     private record StageUser(int rowNo, long userId) {}
@@ -55,6 +55,7 @@ public class CouponTaskV2DispatchService {
     }
 
     private void handleBatch(CouponTaskDispatchMessage msg) {
+        long t0 = System.nanoTime();
         CouponTask task = taskMapper.selectById(msg.taskId());
         if (task == null) return;
         CouponTaskBatch batch = batchMapper.selectByTaskBatch(task.getId(), msg.batchNo());
@@ -77,6 +78,7 @@ public class CouponTaskV2DispatchService {
             finalizeTask(task.getId());
             return;
         }
+        long tSetup = System.nanoTime();
 
         List<StageUser> staged = parse(progress.batchMembers(task.getId(), batch.getBatchNo()));
         if (staged.isEmpty()) {
@@ -85,8 +87,17 @@ public class CouponTaskV2DispatchService {
             return;
         }
 
+        long tMembers = System.nanoTime();
         List<Long> userIds = staged.stream().map(StageUser::userId).distinct().toList();
-        Set<Long> existing = new HashSet<>(userCouponMapper.selectExistingRootUsers(task.getRootTaskId(), userIds));
+        // 新 root 任务的第一次处理不可能有同 root 券，跳过 64 分片 UNION 查询；
+        // 重试/续传/批次重投才需要查，避免重复扣库存和重复计数。
+        boolean firstPass = task.getParentTaskId() == null
+                && (batch.getReservedCount() == null || batch.getReservedCount() == 0)
+                && (batch.getStatus() == null || batch.getStatus() == CouponTaskBatch.PENDING);
+        Set<Long> existing = firstPass
+                ? new HashSet<>()
+                : new HashSet<>(userCouponMapper.selectExistingRootUsers(task.getRootTaskId(), userIds));
+        long tExisting = System.nanoTime();
         // reserved_count 还是 0 说明这是第一次处理；先把“处理前已发人数”记下来。
         // 重试时 reserved_count 已经大于 0，不能覆盖，否则区分不出这次新发了多少。
         if (batch.getReservedCount() == null || batch.getReservedCount() == 0) {
@@ -99,7 +110,13 @@ public class CouponTaskV2DispatchService {
         if (!userIds.isEmpty()) {
             for (User user : userMapper.selectByIds(userIds)) users.put(user.getId(), user);
         }
-        Map<Long, Integer> owned = templateCounts(tpl.getId(), userIds);
+        long tUsers = System.nanoTime();
+        // 本券首次发放时，模板在任务创建前没有任何券，逐用户已领数必然为 0；
+        // 只有历史上发过（或重试/续传继承到 >0）才需要跨分片 COUNT。
+        boolean firstCampaign = task.getTemplateIssuedBefore() != null
+                && task.getTemplateIssuedBefore() == 0;
+        Map<Long, Integer> owned = firstCampaign ? Map.of() : templateCounts(tpl.getId(), userIds);
+        long tCounts = System.nanoTime();
         int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1 ? 1 : tpl.getPerUserLimit();
 
         List<CouponTaskFail> fails = new ArrayList<>();
@@ -132,6 +149,7 @@ public class CouponTaskV2DispatchService {
         }
 
         int reserved = batchService.reserve(batch, tpl.getId(), eligible.size());
+        long tReserve = System.nanoTime();
         List<StageUser> toIssue = new ArrayList<>(eligible.subList(0, Math.min(reserved, eligible.size())));
         for (int i = reserved; i < eligible.size(); i++) {
             fails.add(fail(task, batch.getBatchNo(), eligible.get(i),
@@ -139,6 +157,7 @@ public class CouponTaskV2DispatchService {
         }
 
         InsertResult inserted = insertCoupons(task, tpl, batch.getBatchNo(), toIssue);
+        long tInsert = System.nanoTime();
         fails.addAll(inserted.fails());
 
         if (task.getParentTaskId() != null && (!existing.isEmpty() || !toIssue.isEmpty())) {
@@ -155,11 +174,17 @@ public class CouponTaskV2DispatchService {
         if (!fails.isEmpty()) failMapper.insertBatch(fails);
         batchService.done(batch, tpl.getId(), success, released);
         progress.deleteBatch(task.getId(), batch.getBatchNo());
+        long tDone = System.nanoTime();
 
         int restoreRedis = Math.max(0, staged.size() - newTotal);
         stockService.restore(tpl.getId(), restoreRedis);
         log.info("[定向发券V2] 批次完成 taskId={} batch={} staged={} success={} failed={} reserved={} released={}",
                 task.getId(), batch.getBatchNo(), staged.size(), success, fails.size(), reserved, released);
+        log.info("[定向发券V2][profile] dispatch batch={} users={} setup={}ms members={}ms existing={}ms users={}ms counts={}ms reserve={}ms insert={}ms done={}ms total={}ms",
+                batch.getBatchNo(), staged.size(), ms(t0, tSetup), ms(tSetup, tMembers),
+                ms(tMembers, tExisting), ms(tExisting, tUsers), ms(tUsers, tCounts),
+                ms(tCounts, tReserve), ms(tReserve, tInsert), ms(tInsert, tDone),
+                ms(t0, tDone));
 
         finalizeTask(task.getId());
     }
@@ -168,34 +193,34 @@ public class CouponTaskV2DispatchService {
                                        List<StageUser> users) {
         List<CouponTaskFail> fails = new ArrayList<>();
         if (users.isEmpty()) return new InsertResult(0, fails);
-        Map<Integer, List<UserCoupon>> groups = new LinkedHashMap<>();
         Map<Long, StageUser> byUser = new HashMap<>();
+        List<UserCoupon> coupons = new ArrayList<>(users.size());
         for (StageUser user : users) {
             byUser.put(user.userId(), user);
-            int shard = (int) (user.userId() % 64);
-            groups.computeIfAbsent(shard, k -> new ArrayList<>()).add(build(task, tpl, user.userId(), batchNo));
+            coupons.add(build(task, tpl, user.userId(), batchNo));
+        }
+
+        try {
+            // 64 个分片组放在一个事务里，只提交两次（两个库），避免 64 次 autocommit
+            return new InsertResult(couponWriter.insertAll(coupons), fails);
+        } catch (RuntimeException e) {
+            log.warn("[定向发券V2] 批量入库失败，回退单条 taskId={} batch={}",
+                    task.getId(), batchNo, e);
         }
 
         int issued = 0;
-        for (List<UserCoupon> group : groups.values()) {
+        for (UserCoupon coupon : coupons) {
             try {
-                issued += userCouponMapper.insertBatch(group);
-            } catch (RuntimeException e) {
-                // 整批失败时回退单条，定位到具体用户；重复键说明已经发过，按成功处理
-                for (UserCoupon coupon : group) {
-                    try {
-                        userCouponMapper.insert(coupon);
-                        issued++;
-                    } catch (DuplicateKeyException dup) {
-                        issued++;
-                    } catch (RuntimeException one) {
-                        StageUser user = byUser.get(coupon.getUserId());
-                        fails.add(fail(task, batchNo, user,
-                                CouponTaskFail.SYSTEM_ERROR, "入库失败"));
-                        log.warn("[定向发券V2] 单条插入失败 taskId={} userId={}",
-                                task.getId(), coupon.getUserId(), one);
-                    }
-                }
+                userCouponMapper.insert(coupon);
+                issued++;
+            } catch (DuplicateKeyException dup) {
+                issued++;
+            } catch (RuntimeException one) {
+                StageUser user = byUser.get(coupon.getUserId());
+                fails.add(fail(task, batchNo, user,
+                        CouponTaskFail.SYSTEM_ERROR, "入库失败"));
+                log.warn("[定向发券V2] 单条插入失败 taskId={} userId={}",
+                        task.getId(), coupon.getUserId(), one);
             }
         }
         return new InsertResult(issued, fails);
@@ -316,6 +341,10 @@ public class CouponTaskV2DispatchService {
         f.setAttemptCount(1);
         f.setStatus(CouponTaskFail.OPEN);
         return f;
+    }
+
+    private static long ms(long from, long to) {
+        return (to - from) / 1_000_000;
     }
 
     private record InsertResult(int issued, List<CouponTaskFail> fails) {}

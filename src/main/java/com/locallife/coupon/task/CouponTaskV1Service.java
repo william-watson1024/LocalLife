@@ -52,6 +52,7 @@ public class CouponTaskV1Service {
         int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1 ? 1 : tpl.getPerUserLimit();
         int[] counters = new int[]{0, 0}; // success, failed
         int[] lastRow = new int[]{task.getReadRow() == null ? 0 : task.getReadRow()};
+        long[] cost = new long[7]; // root, user, limit, redis, dbDeduct, insert, progress
         Set<Long> seen = new HashSet<>();
 
         try {
@@ -68,38 +69,50 @@ public class CouponTaskV1Service {
                 }
 
                 long userId = row.userId();
-                if (userCouponMapper.countByRootUser(task.getRootTaskId(), userId) > 0) {
+                long t = System.nanoTime();
+                boolean rootIssued = userCouponMapper.countByRootUser(task.getRootTaskId(), userId) > 0;
+                cost[0] += System.nanoTime() - t;
+                if (rootIssued) {
                     counters[0]++;
                     return;
                 }
 
+                t = System.nanoTime();
                 User user = userMapper.selectById(userId);
+                cost[1] += System.nanoTime() - t;
                 if (user == null || user.getStatus() == null || user.getStatus() != 0) {
                     counters[1]++;
                     return;
                 }
 
+                t = System.nanoTime();
                 Long owned = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
                         .eq(UserCoupon::getUserId, userId)
                         .eq(UserCoupon::getTemplateId, tpl.getId()));
+                cost[2] += System.nanoTime() - t;
                 if (owned != null && owned >= limit) {
                     counters[1]++;
                     return;
                 }
 
+                t = System.nanoTime();
                 long cache = stockService.deduct(tpl.getId(), 1);
+                cost[3] += System.nanoTime() - t;
                 if (cache == 0) {
                     counters[1]++;
                     return;
                 }
 
+                t = System.nanoTime();
                 int affected = templateMapper.deductIssuedCountForTask(tpl.getId());
+                cost[4] += System.nanoTime() - t;
                 if (affected == 0) {
                     if (cache == 1) stockService.restore(tpl.getId(), 1);
                     counters[1]++;
                     return;
                 }
 
+                t = System.nanoTime();
                 try {
                     userCouponMapper.insert(buildCoupon(task, tpl, userId));
                     counters[0]++;
@@ -114,9 +127,12 @@ public class CouponTaskV1Service {
                     counters[1]++;
                     log.warn("[定向发券V1] 单用户发券失败 taskId={} userId={}", taskId, userId, e);
                 }
+                cost[5] += System.nanoTime() - t;
 
                 if ((counters[0] + counters[1]) % 100 == 0) {
+                    t = System.nanoTime();
                     taskMapper.updateProgress(taskId, counters[0], counters[1], lastRow[0]);
+                    cost[6] += System.nanoTime() - t;
                 }
             });
         } catch (TaskCancelled e) {
@@ -139,6 +155,10 @@ public class CouponTaskV1Service {
         stockService.clear(tpl.getId());
         log.info("[定向发券V1] 完成 taskId={} status={} success={} failed={}",
                 taskId, status, counters[0], counters[1]);
+        log.info("[定向发券V1][profile] taskId={} root={}ms user={}ms limit={}ms redis={}ms dbDeduct={}ms insert={}ms progress={}ms",
+                taskId, cost[0] / 1_000_000, cost[1] / 1_000_000, cost[2] / 1_000_000,
+                cost[3] / 1_000_000, cost[4] / 1_000_000, cost[5] / 1_000_000,
+                cost[6] / 1_000_000);
     }
 
     private void finish(Long taskId, int status, int success, int failed, int readRow) {
