@@ -49,6 +49,7 @@ docker exec ll-mysql sh -c "mysql -uroot -proot123 locallife < /docker-entrypoin
 `seed.sql` 不是幂等的，只在空数据卷初始化时执行。
 
 已有数据卷升级（秒杀券 / 多张领取 / canonical ID / 预扣 attempt）需要跑 `db/migrate/003`、`004`、`005`、`006`。
+定向发券还需要跑 `db/migrate/011-coupon-task.sql`（任务表 + `user_coupon` 任务字段/唯一键），用法见该文件头。
 005 会把存量 `coupon_claim.claim_id`、`orders.request_id` 回填成小写，并把第三方
 `channel_trade_no` 改成二进制 collation；执行前先看脚本里的冲突预检查询。
 PowerShell 管道传中文注释可能乱码，推荐先 `docker cp` 进容器再重定向：
@@ -107,7 +108,7 @@ Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、**商家建券**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**对账**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、**商家建券**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**对账**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
