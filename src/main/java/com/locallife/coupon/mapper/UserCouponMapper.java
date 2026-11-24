@@ -13,6 +13,11 @@ import java.util.List;
 @Mapper
 public interface UserCouponMapper extends BaseMapper<UserCoupon> {
 
+    /** 同一根任务只发一张：重试/续传/消息重投都靠它兜底。 */
+    @Select("SELECT COUNT(*) FROM user_coupon WHERE root_task_id = #{rootTaskId} " +
+            "AND user_id = #{userId}")
+    int countByRootUser(@Param("rootTaskId") Long rootTaskId, @Param("userId") Long userId);
+
     default UserCoupon selectOwned(Long userId, Long couponId) {
         return selectOne(new LambdaQueryWrapper<UserCoupon>()
                 .eq(UserCoupon::getUserId, userId)

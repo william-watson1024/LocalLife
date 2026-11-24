@@ -142,6 +142,9 @@ rules:
       - ds_default.user
       - ds_default.coupon_template
       - ds_default.coupon_detail_index
+      - ds_default.coupon_task
+      - ds_default.coupon_task_fail
+      - ds_default.coupon_task_batch
       - ds_default.order_voucher_route
       - ds_default.merchant_verification
       - ds_default.agent_conversation

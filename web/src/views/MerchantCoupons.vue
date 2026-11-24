@@ -64,9 +64,9 @@ function openCreate() {
   dialog.value = true
 }
 
-// 切回普通券时清掉活动时间，避免把旧值提交上去被后端拒绝
+// 切回普通券/定向券时清掉活动时间，避免把旧值提交上去被后端拒绝
 watch(() => form.value.saleMode, (mode) => {
-  if (mode === 1) {
+  if (mode !== 2) {
     form.value.startAt = ''
     form.value.endAt = ''
   } else if (!form.value.startAt || !form.value.endAt) {
@@ -124,8 +124,11 @@ async function toggleStatus(row) {
   const next = row.status === 1 ? 0 : 1
   const action = next === 1 ? '上架' : '下架'
   try {
+    const tip = row.saleMode === 3
+      ? (next === 1 ? '上架后可以创建定向发券任务；定向券不会出现在券中心。' : '下架后不能再创建新的定向发券任务，已发券不受影响。')
+      : (next === 1 ? '上架后用户可以在券页看到并领取，确认上架？' : '下架后用户将不能继续领取，确认下架？')
     await ElMessageBox.confirm(
-      next === 1 ? '上架后用户可以在券页看到并领取，确认上架？' : '下架后用户将不能继续领取，确认下架？',
+      tip,
       `${action}「${row.title}」`,
       { confirmButtonText: action, cancelButtonText: '取消', type: 'warning' }
     )
@@ -149,6 +152,7 @@ function statusText(row) {
 }
 
 function typeText(row) {
+  if (row.saleMode === 3) return '定向券'
   return isFlash(row) ? '秒杀券' : '普通券'
 }
 
@@ -160,6 +164,7 @@ function progress(row) {
 }
 
 function timeText(row) {
+  if (row.saleMode === 3) return `名单发放；领取后 ${row.validDays} 天有效`
   if (!isFlash(row)) return `领取后 ${row.validDays} 天有效`
   return `${fmt(row.startAt)} 至 ${fmt(row.endAt)}`
 }
@@ -257,6 +262,7 @@ onMounted(() => {
             <el-radio-group v-model="form.saleMode">
               <el-radio :value="1">普通券</el-radio>
               <el-radio :value="2">限时秒杀</el-radio>
+              <el-radio :value="3">定向券（上传名单发放）</el-radio>
             </el-radio-group>
           </el-form-item>
 

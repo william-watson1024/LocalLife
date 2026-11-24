@@ -21,7 +21,7 @@ public class CouponTemplate {
     private Integer perUserLimit;
     private Integer validDays;
     private Integer status;
-    /** 1 普通券，2 秒杀券 */
+    /** 1 普通券，2 秒杀券，3 定向券（只能由发券任务发放） */
     private Integer saleMode;
     /** 秒杀开始时间；普通券为空 */
     private LocalDateTime startAt;

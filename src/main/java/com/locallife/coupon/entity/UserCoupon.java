@@ -33,6 +33,12 @@ public class UserCoupon {
     private BigDecimal discountAmount;
     private Integer status;
     private String orderNo;
+    /** 实际执行发券的任务；普通领取/秒杀为空 */
+    private Long taskId;
+    /** 幂等根任务；重试/续传共享，同一 root + user 只发一张 */
+    private Long rootTaskId;
+    /** 批次号；V2 批量发券使用 */
+    private Integer batchNo;
     private LocalDateTime expireAt;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;

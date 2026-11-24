@@ -1,0 +1,46 @@
+package com.locallife.coupon.task.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.locallife.coupon.task.CouponTask;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
+
+import java.util.List;
+
+@Mapper
+public interface CouponTaskMapper extends BaseMapper<CouponTask> {
+
+    /** 同一模板只允许一个待执行/执行中的任务，避免库存和限领竞争。 */
+    @Select("SELECT COUNT(*) FROM coupon_task WHERE template_id = #{templateId} " +
+            "AND status IN (0, 1)")
+    int countActiveByTemplate(@Param("templateId") Long templateId);
+
+    /** CAS 抢占执行权：重复消息只有一个消费者能把 PENDING 改成 RUNNING。 */
+    @Update("UPDATE coupon_task SET status = 1, started_at = NOW(), error_message = NULL " +
+            "WHERE id = #{id} AND status = 0")
+    int markRunning(@Param("id") Long id);
+
+    @Update("UPDATE coupon_task SET status = #{status}, finished_at = NOW(), " +
+            "success_count = #{success}, failed_count = #{failed}, read_row = #{readRow} " +
+            "WHERE id = #{id}")
+    int finish(@Param("id") Long id, @Param("status") int status,
+               @Param("success") int success, @Param("failed") int failed,
+               @Param("readRow") int readRow);
+
+    @Update("UPDATE coupon_task SET status = #{status}, error_message = #{message}, " +
+            "finished_at = NOW() WHERE id = #{id}")
+    int fail(@Param("id") Long id, @Param("status") int status, @Param("message") String message);
+
+    @Update("UPDATE coupon_task SET success_count = #{success}, failed_count = #{failed}, " +
+            "read_row = #{readRow} WHERE id = #{id}")
+    int updateProgress(@Param("id") Long id, @Param("success") int success,
+                       @Param("failed") int failed, @Param("readRow") int readRow);
+
+    @Select("SELECT * FROM coupon_task WHERE status = 0 " +
+            "AND (scheduled_at IS NULL OR scheduled_at <= NOW()) " +
+            "AND updated_at < DATE_SUB(NOW(), INTERVAL 60 SECOND) " +
+            "ORDER BY id LIMIT #{limit}")
+    List<CouponTask> findPendingToDispatch(@Param("limit") int limit);
+}

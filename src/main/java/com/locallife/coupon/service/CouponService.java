@@ -40,6 +40,8 @@ public class CouponService {
         PageResult<CouponTemplate> page = PageResult.of(templateMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<CouponTemplate>()
                         .eq(CouponTemplate::getStatus, 1)
+                        // 定向券只由任务发放，不进入券中心
+                        .ne(CouponTemplate::getSaleMode, 3)
                         // 秒杀券还没开始也要展示（前端倒计时），但已结束的不再出现
                         .and(w -> w.eq(CouponTemplate::getSaleMode, 1)
                                 .or()
@@ -125,6 +127,9 @@ public class CouponService {
         }
         if (Integer.valueOf(2).equals(tpl.getSaleMode())) {
             throw new BizException(ResultCode.BIZ_ERROR, "该券为秒杀券，请到券页抢购");
+        }
+        if (Integer.valueOf(3).equals(tpl.getSaleMode())) {
+            throw new BizException(ResultCode.BIZ_ERROR, "该券为定向券，仅由商家发放");
         }
 
         int affected = templateMapper.deductIssuedCount(templateId);

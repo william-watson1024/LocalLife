@@ -76,6 +76,12 @@ public class RedisScripts {
         return script("lua/seckill_reconcile.lua", Long.class);
     }
 
+    /** 定向发券库存预扣：GET + 比较 + DECRBY 原子化 */
+    @Bean
+    public RedisScript<Long> couponTaskStock() {
+        return script("lua/coupon_task_stock.lua", Long.class);
+    }
+
     private <T> DefaultRedisScript<T> script(String location, Class<T> type) {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));

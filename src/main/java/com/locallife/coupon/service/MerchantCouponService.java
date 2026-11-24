@@ -51,7 +51,7 @@ public class MerchantCouponService {
             @NotNull(message = "请输入发行量") @Min(1) @Max(100000) Integer totalCount,
             @NotNull(message = "请输入每人限领") @Min(1) @Max(10) Integer perUserLimit,
             @NotNull(message = "请输入有效天数") @Min(1) @Max(365) Integer validDays,
-            @NotNull(message = "请选择券类型") @Min(1) @Max(2) Integer saleMode,
+            @NotNull(message = "请选择券类型") @Min(1) @Max(3) Integer saleMode,
             LocalDateTime startAt,
             LocalDateTime endAt) {}
 
@@ -96,7 +96,7 @@ public class MerchantCouponService {
         if (status != null && (status < 0 || status > 1)) {
             throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
         }
-        if (saleMode != null && (saleMode < 1 || saleMode > 2)) {
+        if (saleMode != null && (saleMode < 1 || saleMode > 3)) {
             throw new BizException(ResultCode.PARAM_ERROR, "券类型不正确");
         }
         return PageResult.of(templateMapper.selectPage(query.toPage(),
