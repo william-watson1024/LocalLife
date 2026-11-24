@@ -190,7 +190,10 @@ onMounted(() => {
             <span class="chip" :class="{ 'chip-plain': tab !== '1' }" @click="pickTab('1')">上架中</span>
             <span class="chip" :class="{ 'chip-plain': tab !== '0' }" @click="pickTab('0')">已下架</span>
           </div>
-          <button class="btn-gold mc-create" @click="openCreate">新建优惠券</button>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <router-link class="btn-ghost mc-create" to="/merchant/coupon-tasks">定向发券</router-link>
+            <button class="btn-gold mc-create" @click="openCreate">新建优惠券</button>
+          </div>
         </div>
       </section>
 

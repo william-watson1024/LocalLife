@@ -17,6 +17,7 @@ const routes = [
   // merchant: true 让 App.vue 隐藏 C 端导航；新增商户页时记得带上这个标记。
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },
   { path: '/merchant/coupons', component: () => import('../views/MerchantCoupons.vue'), meta: { public: true, merchant: true, title: '商户券管理' } },
+  { path: '/merchant/coupon-tasks', component: () => import('../views/MerchantCouponTasks.vue'), meta: { public: true, merchant: true, title: '定向发券' } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 

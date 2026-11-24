@@ -24,13 +24,18 @@ function abortError() {
  */
 async function request(path, { method = 'GET', body, silent = false, token, onUnauthorized } = {}) {
   const headers = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   const usedToken = token !== undefined ? token : auth.token
   if (usedToken) headers.Authorization = 'Bearer ' + usedToken
 
   let res
   try {
-    res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    res = await fetch(BASE + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : (isForm ? body : JSON.stringify(body))
+    })
   } catch (e) {
     if (!silent) ElMessage.error('网络异常')
     throw makeError('network error', 0, { kind: 'network' })
@@ -162,7 +167,34 @@ export const merchantApi = {
   updateCouponStatus: (id, status) => merchantRequest(
     '/merchant/coupons/' + id + '/status',
     { method: 'PATCH', body: { status } }
-  )
+  ),
+
+  // 定向发券：Excel 上传用 FormData，request 不会强行加 JSON 头
+  couponTasks: (params) => merchantRequest('/merchant/coupon-tasks?' + qs(params)),
+  couponTask: (id) => merchantRequest('/merchant/coupon-tasks/' + id),
+  createCouponTask: (formData) => merchantRequest('/merchant/coupon-tasks', {
+    method: 'POST',
+    body: formData
+  }),
+  cancelCouponTask: (id) => merchantRequest('/merchant/coupon-tasks/' + id + '/cancel', {
+    method: 'POST'
+  }),
+  continueCouponTask: (id) => merchantRequest('/merchant/coupon-tasks/' + id + '/continue', {
+    method: 'POST'
+  }),
+  retryCouponTask: (id) => merchantRequest('/merchant/coupon-tasks/' + id + '/retry-failed', {
+    method: 'POST'
+  }),
+  couponTaskFailures: (id, params) => merchantRequest(
+    '/merchant/coupon-tasks/' + id + '/failures?' + qs(params)
+  ),
+  downloadCouponTaskFailures: async (id) => {
+    const res = await fetch(BASE + '/merchant/coupon-tasks/' + id + '/failures/export', {
+      headers: { Authorization: 'Bearer ' + merchantAuth.token }
+    })
+    if (!res.ok) throw makeError('导出失败', res.status)
+    return res.blob()
+  }
 }
 
 /**
