@@ -38,8 +38,15 @@ public interface CouponTaskMapper extends BaseMapper<CouponTask> {
     int updateProgress(@Param("id") Long id, @Param("success") int success,
                        @Param("failed") int failed, @Param("readRow") int readRow);
 
-    @Update("UPDATE coupon_task SET read_row = GREATEST(read_row, #{readRow}) WHERE id = #{id}")
+    /** 运行中只增不减；INTERRUPTED 后 reader 不能再把断点推回去。 */
+    @Update("UPDATE coupon_task SET read_row = GREATEST(read_row, #{readRow}) " +
+            "WHERE id = #{id} AND status = 1")
     int updateReadRow(@Param("id") Long id, @Param("readRow") int readRow);
+
+    /** 中断时回退断点；只允许 RUNNING/INTERRUPTED，防止终态被改。 */
+    @Update("UPDATE coupon_task SET read_row = #{readRow} " +
+            "WHERE id = #{id} AND status IN (1, 2)")
+    int setReadRow(@Param("id") Long id, @Param("readRow") int readRow);
 
     @Select("SELECT * FROM coupon_task WHERE status = 1 " +
             "AND updated_at < DATE_SUB(NOW(), INTERVAL #{minutes} MINUTE) " +

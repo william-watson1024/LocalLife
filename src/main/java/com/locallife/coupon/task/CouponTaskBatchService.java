@@ -1,5 +1,6 @@
 package com.locallife.coupon.task;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,10 @@ public class CouponTaskBatchService {
     @Transactional
     public int reserve(CouponTaskBatch batch, Long templateId, int want) {
         CouponTaskBatch current = batchMapper.selectById(batch.getId());
+        if (current != null && current.getStatus() != null
+                && current.getStatus() == CouponTaskBatch.ABANDONED) {
+            return 0;
+        }
         if (current != null && current.getReservedCount() != null && current.getReservedCount() > 0) {
             return current.getReservedCount();
         }
@@ -39,8 +44,18 @@ public class CouponTaskBatchService {
         return reserved;
     }
 
+    /** @return true 本次真正置 DONE；false 批次已被中断结算为 ABANDONED */
     @Transactional
-    public void done(CouponTaskBatch batch, Long templateId, int success, int released) {
+    public boolean done(CouponTaskBatch batch, Long templateId, int success, int released) {
+        int updated = batchMapper.update(null, new LambdaUpdateWrapper<CouponTaskBatch>()
+                .eq(CouponTaskBatch::getId, batch.getId())
+                .in(CouponTaskBatch::getStatus, CouponTaskBatch.PENDING, CouponTaskBatch.PROCESSING)
+                .set(CouponTaskBatch::getStatus, CouponTaskBatch.DONE)
+                .set(CouponTaskBatch::getSuccessCount, success)
+                .set(CouponTaskBatch::getReleasedCount, released));
+        if (updated == 0) {
+            return false;
+        }
         if (released > 0) {
             // 预扣多少就退多少；模板侧有 issued_count >= count 的保护
             templateMapper.releaseIssuedCount(templateId, released);
@@ -48,6 +63,6 @@ public class CouponTaskBatchService {
         batch.setSuccessCount(success);
         batch.setReleasedCount(released);
         batch.setStatus(CouponTaskBatch.DONE);
-        batchMapper.updateById(batch);
+        return true;
     }
 }

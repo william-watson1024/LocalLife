@@ -40,8 +40,14 @@ public class CouponTaskFollowUpService {
         if (parent.getStatus() == null || parent.getStatus() != CouponTask.INTERRUPTED) {
             throw new BizException(ResultCode.BIZ_ERROR, "只有已中断的任务可以继续发放");
         }
+        int startRow = parent.getStartRow() == null ? 1 : parent.getStartRow();
         int nextRow = Math.max(parent.getReadRow() == null ? 0 : parent.getReadRow(),
-                (parent.getStartRow() == null ? 1 : parent.getStartRow()) - 1) + 1;
+                startRow - 1) + 1;
+        // 兜底：即使 read_row 因异常没回退，也从最早未完成批次重读。
+        Integer earliest = batchMapper.minUnfinishedFromRow(parentId);
+        if (earliest != null) {
+            nextRow = Math.max(startRow, Math.min(nextRow, earliest));
+        }
         return createFromRow(merchantId, staffId, parent, nextRow, CouponTask.RETRY_CONTINUE,
                 "继续发放", false);
     }

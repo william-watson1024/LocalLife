@@ -17,7 +17,7 @@ public class CouponTaskCancelService {
     private final CouponTaskMapper taskMapper;
     private final CouponTaskBatchMapper batchMapper;
     private final CouponTemplateMapper templateMapper;
-    private final CouponTaskBatchService batchService;
+    private final CouponTaskBatchSettlementService settlementService;
     private final CouponTaskProgressService progress;
     private final CouponTaskStockService stockService;
 
@@ -26,11 +26,10 @@ public class CouponTaskCancelService {
         if (task == null) return;
         CouponTemplate tpl = templateMapper.selectById(task.getTemplateId());
         for (CouponTaskBatch batch : batchMapper.selectPendingList(taskId)) {
-            int reserved = batch.getReservedCount() == null ? 0 : batch.getReservedCount();
             if (tpl != null) {
-                batchService.done(batch, tpl.getId(), 0, reserved);
+                settlementService.abandon(task, batch, tpl.getId());
             } else {
-                batch.setStatus(CouponTaskBatch.DONE);
+                batch.setStatus(CouponTaskBatch.ABANDONED);
                 batchMapper.updateById(batch);
             }
             progress.deleteBatch(taskId, batch.getBatchNo());

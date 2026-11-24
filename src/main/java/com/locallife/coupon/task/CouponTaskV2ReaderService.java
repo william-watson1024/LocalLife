@@ -32,6 +32,7 @@ public class CouponTaskV2ReaderService {
     private final CouponTaskStockService stockService;
     private final CouponTaskProgressService progress;
     private final CouponTaskPublisher publisher;
+    private final CouponTaskBatchSettlementService settlementService;
     private final CouponTaskService taskService;
     private final CouponTaskProperties properties;
 
@@ -55,10 +56,16 @@ public class CouponTaskV2ReaderService {
                 taskMapper.fail(taskId, CouponTask.FAILED, "券模板不可用");
                 return;
             }
-            stockService.ensure(tpl.getId(),
-                    Math.max(0, nvl(tpl.getTotalCount()) - nvl(tpl.getIssuedCount())));
+            int remaining = Math.max(0, nvl(tpl.getTotalCount()) - nvl(tpl.getIssuedCount()));
+            // 有在途批次时保留缓存里的预扣；没有在途批次时按 DB 余量重建，
+            // 修正“stage 后、台账前”崩溃留下的重复扣减。
+            if (batchMapper.selectPendingList(taskId).isEmpty()) {
+                stockService.reset(tpl.getId(), remaining);
+            } else {
+                stockService.ensure(tpl.getId(), remaining);
+            }
 
-            recoverPending(task);
+            recoverPending(task, tpl);
             task = taskMapper.selectById(taskId);
             int checkpoint = task.getReadRow() == null ? 0 : task.getReadRow();
             int startRow = task.getStartRow() == null ? 1 : task.getStartRow();
@@ -115,21 +122,56 @@ public class CouponTaskV2ReaderService {
         }
     }
 
-    /** 崩溃在“批次已暂存/消息未确认”窗口时，先把未完成批次补发，再继续读。 */
-    private void recoverPending(CouponTask task) {
+    /**
+     * 崩溃在“批次已暂存/消息未确认”窗口时，先处理未完成批次：
+     * - 暂存完整：补发消息，断点推进到该批 to_row；
+     * - 暂存丢失/不完整：不能重发空批次，结算库存后把断点回退到该批 from_row 前，重读。
+     */
+    private void recoverPending(CouponTask task, CouponTemplate tpl) {
         int maxRow = task.getReadRow() == null ? 0 : task.getReadRow();
+        int rewindRow = 0;
+        boolean abandoned = false;
         for (CouponTaskBatch pending : batchMapper.selectPendingList(task.getId())) {
-            if (pending.getUserCount() != null && pending.getUserCount() > 0) {
-                publisher.publishBatch(task, pending.getBatchNo(), pending.getUserCount(),
+            Set<String> members = progress.batchMembers(task.getId(), pending.getBatchNo());
+            int expected = pending.getUserCount() == null ? 0 : pending.getUserCount();
+            if (members.size() < expected) {
+                if (settlementService.abandon(task, pending, tpl.getId())) {
+                    abandoned = true;
+                    rewindRow = rewindRow == 0
+                            ? pending.getFromRow()
+                            : Math.min(rewindRow, pending.getFromRow());
+                }
+                progress.deleteBatch(task.getId(), pending.getBatchNo());
+                log.warn("[定向发券V2] 批次暂存缺失，回退重读 taskId={} batch={} expected={} actual={}",
+                        task.getId(), pending.getBatchNo(), expected, members.size());
+                continue;
+            }
+            if (expected > 0) {
+                publisher.publishBatch(task, pending.getBatchNo(), expected,
                         pending.getFromRow(), pending.getToRow());
             }
             maxRow = Math.max(maxRow, pending.getToRow() == null ? 0 : pending.getToRow());
             log.info("[定向发券V2] 补发未完成批次 taskId={} batch={}",
                     task.getId(), pending.getBatchNo());
         }
-        if (maxRow > 0) {
+        if (rewindRow > 0) {
+            int target = Math.max((task.getStartRow() == null ? 1 : task.getStartRow()) - 1,
+                    rewindRow - 1);
+            taskMapper.setReadRow(task.getId(), target);
+            progress.markReadRow(task.getId(), target);
+        } else if (maxRow > 0) {
             taskMapper.updateReadRow(task.getId(), maxRow);
             progress.markReadRow(task.getId(), maxRow);
+        }
+        if (abandoned) {
+            // 已放弃批次的预扣已经结算，按最新的 DB 余量重建缓存
+            CouponTemplate latest = templateMapper.selectById(tpl.getId());
+            if (latest == null) {
+                stockService.clear(tpl.getId());
+            } else {
+                stockService.reset(latest.getId(),
+                        Math.max(0, nvl(latest.getTotalCount()) - nvl(latest.getIssuedCount())));
+            }
         }
     }
 
@@ -195,16 +237,25 @@ public class CouponTaskV2ReaderService {
         batch.setSuccessCount(0);
         batch.setReleasedCount(0);
         batch.setStatus(CouponTaskBatch.PENDING);
-        batchMapper.insert(batch);
-        long tLedger = System.nanoTime();
+
+        // 先 stage 再写台账：避免“台账已写、暂存没写”时重启重发空批次。
         try {
             progress.stage(task.getId(), batchNo, staged);
         } catch (RuntimeException e) {
-            batch.setStatus(CouponTaskBatch.FAILED);
-            batchMapper.updateById(batch);
+            progress.deleteBatch(task.getId(), batchNo);
+            stockService.restore(tpl.getId(), staged.size());
             throw e;
         }
         long tStage = System.nanoTime();
+
+        try {
+            batchMapper.insert(batch);
+        } catch (RuntimeException e) {
+            progress.deleteBatch(task.getId(), batchNo);
+            stockService.restore(tpl.getId(), staged.size());
+            throw e;
+        }
+        long tLedger = System.nanoTime();
 
         try {
             publisher.publishBatch(task, batchNo, staged.size(), fromRow, toRow);
@@ -221,9 +272,9 @@ public class CouponTaskV2ReaderService {
         progress.markReadRow(task.getId(), lastRow);
         progress.refreshReaderLock(task.getId());
         long tRow = System.nanoTime();
-        log.info("[定向发券V2][profile] reader batch={} users={} check={}ms stock={}ms ledger={}ms stage={}ms publish={}ms row={}ms total={}ms",
-                batchNo, staged.size(), ms(t0, tCheck), ms(tCheck, tStock), ms(tStock, tLedger),
-                ms(tLedger, tStage), ms(tStage, tPublish), ms(tPublish, tRow), ms(t0, tRow));
+        log.info("[定向发券V2][profile] reader batch={} users={} check={}ms stock={}ms stage={}ms ledger={}ms publish={}ms row={}ms total={}ms",
+                batchNo, staged.size(), ms(t0, tCheck), ms(tCheck, tStock), ms(tStock, tStage),
+                ms(tStage, tLedger), ms(tLedger, tPublish), ms(tPublish, tRow), ms(t0, tRow));
     }
 
     private CouponTaskFail fail(CouponTask task, int batchNo, CouponTaskExcelService.Row row,

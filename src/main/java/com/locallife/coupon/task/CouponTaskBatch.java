@@ -18,6 +18,8 @@ public class CouponTaskBatch {
     public static final int PROCESSING = 1;
     public static final int DONE = 2;
     public static final int FAILED = 3;
+    /** 任务中断时放弃：库存已结算，读取断点会回退重读 */
+    public static final int ABANDONED = 4;
 
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;

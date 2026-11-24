@@ -33,6 +33,10 @@ public interface UserCouponMapper extends BaseMapper<UserCoupon> {
     List<Map<String, Object>> selectTemplateCounts(@Param("templateId") Long templateId,
                                                    @Param("userIds") List<Long> userIds);
 
+    /** 批次已落库数；stage 丢失时用于结算库存（会广播 64 片，只在中断路径调用）。 */
+    @Select("SELECT COUNT(*) FROM user_coupon WHERE task_id = #{taskId} AND batch_no = #{batchNo}")
+    int countByTaskBatch(@Param("taskId") Long taskId, @Param("batchNo") int batchNo);
+
     /** 按分片分组后调用；组内 user_id 同片，避免一条 SQL 跨 64 张表。 */
     @Insert("<script>INSERT INTO user_coupon " +
             "(id, user_id, template_id, merchant_id, threshold_amount, discount_amount, " +

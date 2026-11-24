@@ -41,6 +41,7 @@ public class CouponTaskV2DispatchService {
     private final CouponTaskProgressService progress;
     private final CouponTaskStockService stockService;
     private final CouponTaskBatchService batchService;
+    private final CouponTaskBatchSettlementService settlementService;
     private final CouponTaskCouponWriter couponWriter;
     private final CouponTaskService taskService;
 
@@ -63,18 +64,21 @@ public class CouponTaskV2DispatchService {
             log.warn("[定向发券V2] 批次台账不存在 taskId={} batch={}", task.getId(), msg.batchNo());
             return;
         }
-        if (batch.getStatus() != null && batch.getStatus() == CouponTaskBatch.DONE) return;
+        if (batch.getStatus() != null
+                && (batch.getStatus() == CouponTaskBatch.DONE
+                || batch.getStatus() == CouponTaskBatch.ABANDONED)) {
+            return;
+        }
 
         CouponTemplate tpl = templateMapper.selectById(task.getTemplateId());
         if (tpl == null) {
-            finishBatchWithoutStock(batch, 0);
+            settleAbandoned(task, batch, null);
             finalizeTask(task.getId());
             return;
         }
 
         if (task.getStatus() == null || task.getStatus() != CouponTask.RUNNING) {
-            finishBatchWithoutStock(batch, batch.getReservedCount() == null ? 0 : batch.getReservedCount());
-            progress.deleteBatch(task.getId(), batch.getBatchNo());
+            settleAbandoned(task, batch, tpl);
             finalizeTask(task.getId());
             return;
         }
@@ -82,7 +86,8 @@ public class CouponTaskV2DispatchService {
 
         List<StageUser> staged = parse(progress.batchMembers(task.getId(), batch.getBatchNo()));
         if (staged.isEmpty()) {
-            batchService.done(batch, tpl.getId(), 0, batch.getReservedCount() == null ? 0 : batch.getReservedCount());
+            // 暂存丢失：不能按“空批次成功”处理，否则这批用户会被跳过。
+            settleAbandoned(task, batch, tpl);
             finalizeTask(task.getId());
             return;
         }
@@ -150,6 +155,13 @@ public class CouponTaskV2DispatchService {
 
         int reserved = batchService.reserve(batch, tpl.getId(), eligible.size());
         long tReserve = System.nanoTime();
+        CouponTaskBatch latestBatch = batchMapper.selectById(batch.getId());
+        if (latestBatch != null && latestBatch.getStatus() != null
+                && latestBatch.getStatus() == CouponTaskBatch.ABANDONED) {
+            // 看门狗已经把这批结算掉了，迟到消息不能再插券
+            progress.deleteBatch(task.getId(), batch.getBatchNo());
+            return;
+        }
         List<StageUser> toIssue = new ArrayList<>(eligible.subList(0, Math.min(reserved, eligible.size())));
         for (int i = reserved; i < eligible.size(); i++) {
             fails.add(fail(task, batch.getBatchNo(), eligible.get(i),
@@ -239,29 +251,46 @@ public class CouponTaskV2DispatchService {
         return result;
     }
 
-    private void finishBatchWithoutStock(CouponTaskBatch batch, int release) {
-        CouponTask task = taskMapper.selectById(batch.getTaskId());
-        CouponTemplate tpl = task == null ? null : templateMapper.selectById(task.getTemplateId());
-        if (tpl != null && release > 0) {
-            batchService.done(batch, tpl.getId(), 0, release);
-        } else {
-            batch.setStatus(CouponTaskBatch.DONE);
+    /** 任务已中断/取消时，把未完成批次按“实际已发数”结算，而不是无脑退全部预扣。 */
+    private void settleAbandoned(CouponTask task, CouponTaskBatch batch, CouponTemplate tpl) {
+        if (tpl == null) {
+            batch.setStatus(CouponTaskBatch.ABANDONED);
             batchMapper.updateById(batch);
+        } else {
+            settlementService.abandon(task, batch, tpl.getId());
         }
-        progress.deleteBatch(batch.getTaskId(), batch.getBatchNo());
+        progress.deleteBatch(task.getId(), batch.getBatchNo());
     }
 
-    /** 看门狗：长时间没有进展的任务置为已中断，并释放未完成批次的预扣。 */
+    /**
+     * 看门狗：长时间没有进展的任务置为已中断。
+     * 未完成批次先按实际已发数结算，再把 read_row 回退到最早未完成批次前一行，
+     * 让“继续发放”能重新读到这批用户。
+     */
     public void interrupt(Long taskId, String reason) {
-        for (CouponTaskBatch batch : batchMapper.selectPendingList(taskId)) {
-            int release = batch.getReservedCount() == null ? 0 : batch.getReservedCount();
-            finishBatchWithoutStock(batch, release);
-        }
-        taskMapper.markInterrupted(taskId, reason);
         CouponTask task = taskMapper.selectById(taskId);
-        if (task != null) stockService.clear(task.getTemplateId());
+        if (task == null) return;
+        CouponTemplate tpl = templateMapper.selectById(task.getTemplateId());
+        List<CouponTaskBatch> pending = batchMapper.selectPendingList(taskId);
+        int minFromRow = pending.stream()
+                .map(CouponTaskBatch::getFromRow)
+                .filter(java.util.Objects::nonNull)
+                .min(Integer::compareTo)
+                .orElse(0);
+
+        // 先置 INTERRUPTED，reader 之后的 updateReadRow 会因为 status != RUNNING 而失效
+        taskMapper.markInterrupted(taskId, reason);
+        for (CouponTaskBatch batch : pending) {
+            settleAbandoned(task, batch, tpl);
+        }
+        if (minFromRow > 0) {
+            int startRow = task.getStartRow() == null ? 1 : task.getStartRow();
+            taskMapper.setReadRow(taskId, Math.max(startRow - 1, minFromRow - 1));
+        }
+        stockService.clear(task.getTemplateId());
         progress.clear(taskId);
-        log.warn("[定向发券V2] 任务中断 taskId={} reason={}", taskId, reason);
+        log.warn("[定向发券V2] 任务中断 taskId={} reason={} pending={} rewindRow={}",
+                taskId, reason, pending.size(), minFromRow);
     }
 
     /** 收尾屏障：读取完成 + 所有批次完成，才允许改终态。 */

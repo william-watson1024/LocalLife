@@ -38,6 +38,16 @@ public class CouponTaskStockService {
         }
     }
 
+    /** 没有在途批次时按 DB 余量覆盖：修正“stage 后崩在台账前”留下的重复扣减。 */
+    public void reset(Long templateId, int remaining) {
+        try {
+            redis.opsForValue().set(key(templateId), String.valueOf(Math.max(remaining, 0)),
+                    Duration.ofHours(properties.getStockTtlHours()));
+        } catch (RuntimeException e) {
+            log.warn("[定向发券] 重置库存缓存失败 templateId={}", templateId, e);
+        }
+    }
+
     /** @return 1 成功；0 不足；-1 Redis 不可用/未初始化，调用方回落 DB */
     public long deduct(Long templateId, int count) {
         try {

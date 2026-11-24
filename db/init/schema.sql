@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS `coupon_task_batch` (
   `reserved_count` INT         NOT NULL DEFAULT 0,
   `success_count`  INT         NOT NULL DEFAULT 0,
   `released_count` INT         NOT NULL DEFAULT 0,
-  `status`         TINYINT     NOT NULL DEFAULT 0 COMMENT '0待处理 1处理中 2完成 3失败',
+  `status`         TINYINT     NOT NULL DEFAULT 0 COMMENT '0待处理 1处理中 2完成 3失败 4已放弃',
   `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
