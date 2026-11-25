@@ -180,35 +180,39 @@ onMounted(() => {
 
     <div class="filters panel">
       <el-select v-model="filter.merchantId" filterable remote clearable
-                 placeholder="全部商家" :remote-method="searchMerchants"
-                 :loading="merchantLoading" style="width:200px">
+                 class="f-merchant" placeholder="全部商家"
+                 :remote-method="searchMerchants" :loading="merchantLoading">
         <el-option v-for="m in merchants" :key="m.id" :label="m.name" :value="m.id" />
       </el-select>
 
-      <el-select v-model="filter.status" placeholder="全部失败" style="width:140px">
+      <el-select v-model="filter.status" class="f-status" placeholder="全部失败">
         <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)" :label="s.label" :value="s.value" />
       </el-select>
 
-      <el-date-picker v-model="filter.range" type="daterange" unlink-panels
-                      value-format="YYYY-MM-DD HH:mm:ss" :default-time="defaultTime"
-                      range-separator="至" start-placeholder="失败开始"
-                      end-placeholder="失败结束" style="width:300px" />
+      <div class="f-date">
+        <el-date-picker v-model="filter.range" type="daterange" unlink-panels
+                        value-format="YYYY-MM-DD HH:mm:ss" :default-time="defaultTime"
+                        range-separator="至" start-placeholder="失败开始"
+                        end-placeholder="失败结束" />
+      </div>
 
-      <el-input v-model="filter.keyword" placeholder="任务号 / 任务名" clearable
-                style="width:200px" @keyup.enter="search" />
+      <el-input v-model="filter.keyword" class="f-keyword" placeholder="任务号 / 任务名"
+                clearable @keyup.enter="search" />
 
-      <button class="btn-gold" @click="search">查询</button>
-      <button class="btn-ghost" @click="reset">重置</button>
-      <button class="btn-ghost" style="margin-left:auto" @click="refresh">刷新</button>
+      <div class="filter-actions">
+        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-ghost" @click="reset">重置</button>
+        <button class="btn-ghost" @click="refresh">刷新</button>
+      </div>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的失败任务">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="任务 / 券" min-width="260">
+          <el-table-column label="任务 / 券" min-width="230">
             <template #default="{ row }">
               <div class="task-name">{{ row.task.title }}</div>
-              <div class="dim">{{ row.task.taskNo }} · {{ row.templateTitle }}</div>
+              <div class="dim task-meta">{{ row.task.taskNo }} · {{ row.templateTitle }}</div>
             </template>
           </el-table-column>
 
@@ -216,7 +220,7 @@ onMounted(() => {
             <template #default="{ row }"><span class="dim">{{ row.merchantName }}</span></template>
           </el-table-column>
 
-          <el-table-column label="人数" min-width="230">
+          <el-table-column label="人数" min-width="240">
             <template #default="{ row }">
               <div>名单 {{ row.task.totalCount }} · 成功 {{ row.task.successCount }} · 失败 {{ row.task.failedCount }}</div>
               <div class="dim">待处理 {{ row.openFailCount }} · 格式错 {{ row.task.invalidRows }}</div>
@@ -229,19 +233,19 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="失败原因" min-width="200">
+          <el-table-column label="失败原因" min-width="170">
             <template #default="{ row }">
               <span class="dim reason">{{ reasonText(row.task) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="失败时间" width="160">
+          <el-table-column label="失败时间" width="150">
             <template #default="{ row }">
               <span class="dim">{{ fmt(row.task.finishedAt || row.task.updatedAt) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="90" fixed="right">
+          <el-table-column label="操作" width="100" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="goDetail(row.taskId)">详情</button>
             </template>
@@ -296,9 +300,24 @@ onMounted(() => {
   padding: 14px 16px;
   margin-bottom: 18px;
 }
+.f-merchant { flex: 0 0 180px; width: 180px; }
+.f-status { flex: 0 0 130px; width: 130px; }
+.f-date { flex: 0 0 290px; width: 290px; min-width: 0; }
+.f-date :deep(.el-date-editor) { width: 100%; }
+.f-keyword { flex: 0 0 170px; width: 170px; }
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
 .table-wrap { overflow: hidden; }
+.table-wrap .btn-ghost { white-space: nowrap; }
 .task-name { margin-bottom: 5px; font-size: 14px; line-height: 1.5; }
-.reason { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reason { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill {
   display: inline-flex;
   align-items: center;
@@ -312,6 +331,11 @@ onMounted(() => {
 .pill-4 { color: #d9b64e; background: rgba(217, 182, 78, .08); }
 .pill-5 { color: #d98a8a; background: rgba(217, 83, 79, .12); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 900px) {
+  .f-merchant, .f-status, .f-date, .f-keyword { flex: 1 1 100%; width: 100%; }
+  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
+  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+}
 @media (max-width: 760px) {
   .kpi-row { grid-template-columns: 1fr; }
 }
