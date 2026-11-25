@@ -212,11 +212,19 @@ export const merchantApi = {
   couponTaskFailures: (id, params) => merchantRequest(
     '/merchant/coupon-tasks/' + id + '/failures?' + qs(params)
   ),
-  downloadCouponTaskFailures: async (id) => {
-    const res = await fetch(BASE + '/merchant/coupon-tasks/' + id + '/failures/export', {
+  downloadCouponTaskFailures: async (id, status) => {
+    const query = status === undefined || status === null || status === ''
+      ? ''
+      : '?status=' + encodeURIComponent(status)
+    const res = await fetch(BASE + '/merchant/coupon-tasks/' + id + '/failures/export' + query, {
       headers: { Authorization: 'Bearer ' + merchantAuth.token }
     })
-    if (!res.ok) throw makeError('导出失败', res.status)
+    const contentType = res.headers.get('content-type') || ''
+    if (!res.ok || contentType.includes('application/json')) {
+      let payload = null
+      try { payload = await res.json() } catch { /* ignore */ }
+      throw makeError(payload?.message || '导出失败', res.status)
+    }
     return res.blob()
   }
 }

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { merchantApi } from '../api'
 import { merchantAuth } from '../store/merchantAuth'
@@ -8,13 +9,10 @@ import PageState from '../components/PageState.vue'
 import MerchantShell from '../components/MerchantShell.vue'
 import MerchantLogin from '../components/MerchantLogin.vue'
 
+const router = useRouter()
 const loggedIn = computed(() => !!merchantAuth.token && !!merchantAuth.staff)
 const coupons = ref([])
 const dialog = ref(false)
-const detail = ref(null)
-const detailOpen = ref(false)
-const failures = ref([])
-const failureTotal = ref(0)
 const submitting = ref(false)
 const form = ref({ templateId: '', title: '', file: null })
 let timer = null
@@ -122,16 +120,8 @@ async function submit() {
   }
 }
 
-async function openDetail(task) {
-  detail.value = task
-  detailOpen.value = true
-  failures.value = []
-  failureTotal.value = 0
-  try {
-    const res = await merchantApi.couponTaskFailures(task.id, { page: 1, size: 100 })
-    failures.value = res.records
-    failureTotal.value = res.total
-  } catch { /* 已提示 */ }
+function goDetail(taskId) {
+  router.push('/merchant/coupon-tasks/' + taskId)
 }
 
 async function cancelTask(task) {
@@ -162,7 +152,6 @@ async function continueTask(task) {
   try {
     await merchantApi.continueCouponTask(task.id)
     ElMessage.success('已创建继续发放任务')
-    detailOpen.value = false
     await refreshTasks()
   } catch { /* 已提示 */ }
 }
@@ -178,23 +167,8 @@ async function retryTask(task) {
   try {
     await merchantApi.retryCouponTask(task.id)
     ElMessage.success('已创建失败重试任务')
-    detailOpen.value = false
     await refreshTasks()
   } catch { /* 已提示 */ }
-}
-
-async function exportFailures(task) {
-  try {
-    const blob = await merchantApi.downloadCouponTaskFailures(task.id)
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `定向发券失败-${task.taskNo}.xlsx`
-    a.click()
-    URL.revokeObjectURL(url)
-  } catch {
-    ElMessage.warning('导出失败')
-  }
 }
 
 onMounted(async () => {
@@ -265,7 +239,7 @@ onUnmounted(stopPolling)
                   <div v-if="task.errorMessage" class="ct-dim ct-error">{{ task.errorMessage }}</div>
                 </td>
                 <td style="text-align:right" class="ct-op">
-                  <button class="btn-ghost btn-sm" @click="openDetail(task)">详情</button>
+                  <button class="btn-ghost btn-sm" @click="goDetail(task.id)">详情</button>
                   <button v-if="task.status === 2" class="btn-ghost btn-sm"
                           @click="continueTask(task)">继续发放</button>
                   <button v-if="task.failedCount > 0 && (task.status === 2 || task.status === 4 || task.status === 5)"
@@ -312,40 +286,6 @@ onUnmounted(stopPolling)
           </button>
         </template>
       </el-dialog>
-
-      <el-dialog v-model="detailOpen" :title="detail?.title || '任务详情'" width="720px">
-        <template v-if="detail">
-          <div class="ct-detail-grid">
-            <div><span>任务号</span>{{ detail.taskNo }}</div>
-            <div><span>状态</span>{{ statusText(detail.status) }}</div>
-            <div><span>名单</span>{{ detail.status === 7 ? '解析中' : detail.totalCount + ' 人' }}</div>
-            <div><span>成功 / 失败</span>{{ detail.successCount || 0 }} / {{ detail.failedCount || 0 }}</div>
-            <div><span>读取到</span>第 {{ detail.readRow || 0 }} 行</div>
-            <div><span>创建时间</span>{{ fmt(detail.createdAt) }}</div>
-          </div>
-          <div class="ct-detail-actions">
-            <button v-if="detail.status === 2" class="btn-gold btn-sm" @click="continueTask(detail)">继续发放</button>
-            <button v-if="detail.failedCount > 0" class="btn-ghost btn-sm" @click="retryTask(detail)">失败重试</button>
-            <button v-if="detail.failedCount > 0" class="btn-ghost btn-sm"
-                    @click="exportFailures(detail)">导出失败名单</button>
-          </div>
-          <h3 class="ct-detail-title">失败记录（{{ failureTotal }}）</h3>
-          <div v-if="failures.length" class="ct-fail-wrap">
-            <table class="ct-fail-table">
-              <thead><tr><th>行号</th><th>用户</th><th>原因</th><th>时间</th></tr></thead>
-              <tbody>
-                <tr v-for="f in failures" :key="f.id">
-                  <td>{{ f.rowNo }}</td>
-                  <td>{{ f.userId || f.inputValue || '—' }}</td>
-                  <td>{{ f.reason }}</td>
-                  <td>{{ fmt(f.createdAt) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p v-else class="ct-tip">暂无失败记录</p>
-        </template>
-      </el-dialog>
     </template>
   </MerchantShell>
 </template>
@@ -378,18 +318,8 @@ onUnmounted(stopPolling)
 .ct-op { white-space: nowrap; }
 .ct-op button { margin-left: 4px; }
 .ct-tip { margin: 6px 0 0; font-size: 11.5px; line-height: 1.8; color: var(--text-3); }
-.ct-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; padding: 4px 0 16px; }
-.ct-detail-grid div { font-size: 13px; }
-.ct-detail-grid span { display: block; margin-bottom: 3px; font-size: 10.5px; letter-spacing: .12em; color: var(--text-3); }
-.ct-detail-actions { display: flex; gap: 8px; padding-bottom: 18px; flex-wrap: wrap; }
-.ct-detail-title { margin: 0 0 10px; font-size: 13px; font-weight: 500; color: var(--text-2); }
-.ct-fail-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-sm); }
-.ct-fail-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.ct-fail-table th, .ct-fail-table td { padding: 9px 12px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.05); }
-.ct-fail-table th { color: var(--text-3); font-weight: 500; position: sticky; top: 0; background: var(--ink-2); }
 @media (max-width: 620px) {
   .ct-actions { align-items: stretch; }
   .ct-actions .btn-gold { width: 100%; }
-  .ct-detail-grid { grid-template-columns: 1fr; }
 }
 </style>
