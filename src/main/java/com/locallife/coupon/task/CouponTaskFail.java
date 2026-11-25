@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -27,11 +29,15 @@ public class CouponTaskFail {
     public static final String SYSTEM_ERROR = "SYSTEM_ERROR";
 
     @TableId(type = IdType.ASSIGN_ID)
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long taskId;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long rootTaskId;
     private Long merchantId;
     private Integer batchNo;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long userId;
     private Integer rowNo;
     private String inputValue;
@@ -39,6 +45,7 @@ public class CouponTaskFail {
     private String reason;
     private Integer attemptCount;
     private Integer status;
+    @JsonSerialize(using = ToStringSerializer.class)
     private Long resolvedByTaskId;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
