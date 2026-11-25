@@ -131,6 +131,30 @@ export const api = {
 
   refunds: (params) => request('/payments/refunds?' + qs(params)),
 
+  // 后台发券失败：列表、KPI、任务详情、失败明细分页与导出
+  adminCouponTasks: (params) => request('/admin/coupon-tasks?' + qs(params)),
+  adminCouponTaskStats: (params) => request('/admin/coupon-tasks/stats?' + qs(params)),
+  adminCouponTask: (id) => request('/admin/coupon-tasks/' + id),
+  adminCouponTaskFailures: (id, params) => request(
+    '/admin/coupon-tasks/' + id + '/failures?' + qs(params)
+  ),
+  adminDownloadCouponTaskFailures: async (id, status) => {
+    const query = status === undefined || status === null || status === ''
+      ? ''
+      : '?status=' + encodeURIComponent(status)
+    const res = await fetch(BASE + '/admin/coupon-tasks/' + id + '/failures/export' + query, {
+      headers: { Authorization: 'Bearer ' + auth.token }
+    })
+    const contentType = res.headers.get('content-type') || ''
+    // 业务失败也返回 HTTP 200，只是 content-type 变成 JSON，不能直接当 xlsx 下载
+    if (!res.ok || contentType.includes('application/json')) {
+      let payload = null
+      try { payload = await res.json() } catch { /* ignore */ }
+      throw makeError(payload?.message || '导出失败', res.status)
+    }
+    return res.blob()
+  },
+
   // Agent 会话与待确认动作：确认/取消是普通 JSON，不走 SSE。
   agentConversations: (opts = {}) => request('/agent/conversations', { silent: !!opts.silent }),
   agentConversation: (id) => request('/agent/conversations/' + encodeURIComponent(id)),

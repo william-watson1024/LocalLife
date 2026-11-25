@@ -1,0 +1,318 @@
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { api } from '../api'
+import PageState from '../components/PageState.vue'
+import AdminTabs from '../components/AdminTabs.vue'
+
+const router = useRouter()
+
+const STATUS_OPTIONS = [
+  { value: '', label: '全部失败' },
+  { value: 5, label: '失败' },
+  { value: 4, label: '部分成功' },
+  { value: 2, label: '已中断' }
+]
+const defaultTime = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]
+
+const filter = reactive({ merchantId: '', status: '', keyword: '', range: [] })
+const applied = ref({ merchantId: '', status: '', keyword: '', from: '', to: '' })
+const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const loading = ref(true)
+const stats = ref({ failedTasks: 0, merchants: 0, last24h: 0 })
+
+const merchants = ref([])
+const merchantLoading = ref(false)
+let merchantSeq = 0
+let loadSeq = 0
+
+function currentParams() {
+  const a = applied.value
+  return {
+    failed: 1,
+    merchantId: a.merchantId || undefined,
+    status: a.status === '' ? undefined : a.status,
+    keyword: a.keyword || undefined,
+    from: a.from || undefined,
+    to: a.to || undefined,
+    page: page.value,
+    size: size.value
+  }
+}
+
+function statsParams() {
+  const a = applied.value
+  return {
+    merchantId: a.merchantId || undefined,
+    keyword: a.keyword || undefined,
+    from: a.from || undefined,
+    to: a.to || undefined
+  }
+}
+
+async function load() {
+  const seq = ++loadSeq
+  loading.value = true
+  try {
+    const res = await api.adminCouponTasks(currentParams())
+    if (seq !== loadSeq) return
+    list.value = res.records
+    total.value = res.total
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+async function loadStats() {
+  try {
+    stats.value = await api.adminCouponTaskStats(statsParams())
+  } catch { /* 已提示 */ }
+}
+
+function search() {
+  const range = Array.isArray(filter.range) ? filter.range : []
+  applied.value = {
+    merchantId: filter.merchantId || '',
+    status: filter.status === undefined || filter.status === null ? '' : filter.status,
+    keyword: (filter.keyword || '').trim(),
+    from: range[0] || '',
+    to: range[1] || ''
+  }
+  page.value = 1
+  load()
+  loadStats()
+}
+
+function reset() {
+  filter.merchantId = ''
+  filter.status = ''
+  filter.keyword = ''
+  filter.range = []
+  search()
+}
+
+function refresh() {
+  load()
+  loadStats()
+}
+
+async function searchMerchants(query) {
+  const seq = ++merchantSeq
+  merchantLoading.value = true
+  try {
+    const res = await api.merchants({ keyword: query || '', page: 1, size: 20 })
+    if (seq !== merchantSeq) return
+    merchants.value = res.records
+  } catch { /* 已提示 */ } finally {
+    if (seq === merchantSeq) merchantLoading.value = false
+  }
+}
+
+function onPage(p) {
+  if (p === page.value) return
+  page.value = p
+  load()
+}
+
+function onSize(s) {
+  if (s === size.value) return
+  size.value = s
+  page.value = 1
+  load()
+}
+
+function goDetail(taskId) {
+  router.push('/admin/coupon-task-fails/' + taskId)
+}
+
+function statusText(status) {
+  return { 2: '已中断', 4: '部分成功', 5: '失败' }[status] || '未知'
+}
+
+function reasonText(task) {
+  if (task.errorMessage) return task.errorMessage
+  return task.status === 4 ? '部分用户失败' : '—'
+}
+
+function fmt(value) {
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
+}
+
+onMounted(() => {
+  searchMerchants('')
+  load()
+  loadStats()
+})
+</script>
+
+<template>
+  <div class="page">
+    <section class="head">
+      <p class="eyebrow">Admin</p>
+      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
+        发券<span class="gold-text">失败</span>
+      </h1>
+      <p class="hero-sub">全平台定向发券的失败任务；点进任务看失败明细。</p>
+    </section>
+
+    <AdminTabs />
+
+    <div class="kpi-row">
+      <div class="kpi panel">
+        <span class="kpi-label">失败任务</span>
+        <strong class="kpi-value">{{ stats.failedTasks }}</strong>
+        <span class="kpi-hint">含已中断、部分成功</span>
+      </div>
+      <div class="kpi panel">
+        <span class="kpi-label">涉及商家</span>
+        <strong class="kpi-value">{{ stats.merchants }}</strong>
+        <span class="kpi-hint">当前筛选范围</span>
+      </div>
+      <div class="kpi panel">
+        <span class="kpi-label">近 24 小时</span>
+        <strong class="kpi-value">{{ stats.last24h }}</strong>
+        <span class="kpi-hint">新增失败任务</span>
+      </div>
+    </div>
+
+    <div class="filters panel">
+      <el-select v-model="filter.merchantId" filterable remote clearable
+                 placeholder="全部商家" :remote-method="searchMerchants"
+                 :loading="merchantLoading" style="width:200px">
+        <el-option v-for="m in merchants" :key="m.id" :label="m.name" :value="m.id" />
+      </el-select>
+
+      <el-select v-model="filter.status" placeholder="全部失败" style="width:140px">
+        <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)" :label="s.label" :value="s.value" />
+      </el-select>
+
+      <el-date-picker v-model="filter.range" type="daterange" unlink-panels
+                      value-format="YYYY-MM-DD HH:mm:ss" :default-time="defaultTime"
+                      range-separator="至" start-placeholder="失败开始"
+                      end-placeholder="失败结束" style="width:300px" />
+
+      <el-input v-model="filter.keyword" placeholder="任务号 / 任务名" clearable
+                style="width:200px" @keyup.enter="search" />
+
+      <button class="btn-gold" @click="search">查询</button>
+      <button class="btn-ghost" @click="reset">重置</button>
+      <button class="btn-ghost" style="margin-left:auto" @click="refresh">刷新</button>
+    </div>
+
+    <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的失败任务">
+      <div class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="任务 / 券" min-width="260">
+            <template #default="{ row }">
+              <div class="task-name">{{ row.task.title }}</div>
+              <div class="dim">{{ row.task.taskNo }} · {{ row.templateTitle }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="商家" min-width="130">
+            <template #default="{ row }"><span class="dim">{{ row.merchantName }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="人数" min-width="230">
+            <template #default="{ row }">
+              <div>名单 {{ row.task.totalCount }} · 成功 {{ row.task.successCount }} · 失败 {{ row.task.failedCount }}</div>
+              <div class="dim">待处理 {{ row.openFailCount }} · 格式错 {{ row.task.invalidRows }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <span class="pill" :class="'pill-' + row.task.status">{{ statusText(row.task.status) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="失败原因" min-width="200">
+            <template #default="{ row }">
+              <span class="dim reason">{{ reasonText(row.task) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="失败时间" width="160">
+            <template #default="{ row }">
+              <span class="dim">{{ fmt(row.task.finishedAt || row.task.updatedAt) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="90" fixed="right">
+            <template #default="{ row }">
+              <button class="btn-ghost btn-sm" @click="goDetail(row.taskId)">详情</button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </PageState>
+
+    <div v-if="total > 0" class="pager">
+      <el-pagination background layout="total, sizes, prev, pager, next"
+                     :total="total" :current-page="page" :page-size="size"
+                     :page-sizes="[10, 20, 50, 100]"
+                     @current-change="onPage" @size-change="onSize" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.head { padding: 10px 0 22px; }
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.kpi { padding: 18px 20px; }
+.kpi-label {
+  display: block;
+  font-size: 10.5px;
+  letter-spacing: .16em;
+  color: var(--text-3);
+}
+.kpi-value {
+  display: block;
+  margin-top: 10px;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  line-height: 1;
+  color: var(--gold-4);
+}
+.kpi-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.table-wrap { overflow: hidden; }
+.task-name { margin-bottom: 5px; font-size: 14px; line-height: 1.5; }
+.reason { display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  border: 1px solid var(--line-2);
+}
+.pill-2 { color: #d98a8a; background: rgba(217, 83, 79, .08); }
+.pill-4 { color: #d9b64e; background: rgba(217, 182, 78, .08); }
+.pill-5 { color: #d98a8a; background: rgba(217, 83, 79, .12); }
+.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 760px) {
+  .kpi-row { grid-template-columns: 1fr; }
+}
+</style>

@@ -1,0 +1,45 @@
+<script setup>
+import { useRoute } from 'vue-router'
+
+const route = useRoute()
+const tabs = [
+  { path: '/admin/refunds', label: '退款处理' },
+  { path: '/admin/coupon-task-fails', label: '发券失败' }
+]
+
+function active(path) {
+  return route.path === path || route.path.startsWith(path + '/')
+}
+</script>
+
+<template>
+  <nav class="admin-tabs">
+    <router-link v-for="tab in tabs" :key="tab.path" :to="tab.path"
+                 class="admin-tab" :class="{ active: active(tab.path) }">
+      {{ tab.label }}
+    </router-link>
+  </nav>
+</template>
+
+<style scoped>
+.admin-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 22px;
+}
+.admin-tab {
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: .08em;
+  color: var(--text-2);
+  border: 1px solid var(--line);
+  transition: color .2s ease, border-color .2s ease, background .2s ease;
+}
+.admin-tab:hover { color: var(--gold-4); border-color: var(--line-2); }
+.admin-tab.active {
+  color: var(--gold-4);
+  border-color: var(--line-2);
+  background: rgba(201, 162, 39, .08);
+}
+</style>
