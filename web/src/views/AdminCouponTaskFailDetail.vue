@@ -16,11 +16,18 @@ const loadError = ref('')
 
 const failures = ref([])
 const failureTotal = ref(0)
-const failurePage = ref(1)
 const failureSize = ref(20)
 const failureStatus = ref(0)
 const failureLoading = ref(false)
+const failureCursors = ref([null])
+const failureIndex = ref(0)
+const failureHasMore = ref(false)
+const failureNextCursor = ref(null)
 let failureSeq = 0
+const failurePageCount = computed(() => {
+  if (!failureTotal.value) return 1
+  return Math.max(1, Math.ceil(failureTotal.value / failureSize.value))
+})
 const FAIL_STATUS_OPTIONS = [
   { value: 0, label: '待处理' },
   { value: 1, label: '已解决' },
@@ -63,41 +70,56 @@ async function loadDetail() {
   }
 }
 
-async function loadFailures() {
+async function loadFailures(cursor = null) {
   const seq = ++failureSeq
   failureLoading.value = true
   try {
-    const res = await api.adminCouponTaskFailures(taskId, {
+    const res = await api.adminCouponTaskFailuresCursor(taskId, {
       status: failureStatus.value === '' ? undefined : failureStatus.value,
-      page: failurePage.value,
-      size: failureSize.value
+      size: failureSize.value,
+      cursor: cursor || undefined
     })
     if (seq !== failureSeq) return
     failures.value = res.records
-    failureTotal.value = res.total
+    failureHasMore.value = res.hasMore
+    failureNextCursor.value = res.nextCursor
+    if (res.total !== null && res.total !== undefined) failureTotal.value = res.total
   } finally {
     if (seq === failureSeq) failureLoading.value = false
   }
 }
 
+function resetFailures() {
+  failureCursors.value = [null]
+  failureIndex.value = 0
+  failureTotal.value = 0
+  failureHasMore.value = false
+  failureNextCursor.value = null
+  loadFailures(null)
+}
+
 function pickStatus(value) {
   if (failureStatus.value === value) return
   failureStatus.value = value
-  failurePage.value = 1
-  loadFailures()
+  resetFailures()
 }
 
-function onFailurePage(page) {
-  if (page === failurePage.value) return
-  failurePage.value = page
-  loadFailures()
+function onFailureSize() {
+  resetFailures()
 }
 
-function onFailureSize(size) {
-  if (size === failureSize.value) return
-  failureSize.value = size
-  failurePage.value = 1
-  loadFailures()
+function nextFailurePage() {
+  if (!failureHasMore.value || !failureNextCursor.value) return
+  failureCursors.value = failureCursors.value.slice(0, failureIndex.value + 1)
+  failureCursors.value.push(failureNextCursor.value)
+  failureIndex.value++
+  loadFailures(failureNextCursor.value)
+}
+
+function prevFailurePage() {
+  if (failureIndex.value === 0) return
+  failureIndex.value--
+  loadFailures(failureCursors.value[failureIndex.value])
 }
 
 async function exportFailures() {
@@ -128,7 +150,7 @@ function fmt(value) {
 
 onMounted(() => {
   loadDetail()
-  loadFailures()
+  loadFailures(null)
 })
 </script>
 
@@ -233,11 +255,20 @@ onMounted(() => {
             </div>
           </PageState>
 
-          <div v-if="failureTotal > 0" class="pager">
-            <el-pagination background layout="total, sizes, prev, pager, next"
-                           :total="failureTotal" :current-page="failurePage" :page-size="failureSize"
-                           :page-sizes="[10, 20, 50, 100]"
-                           @current-change="onFailurePage" @size-change="onFailureSize" />
+          <div v-if="failureTotal > 0" class="cursor-pager">
+            <span class="dim">共 {{ failureTotal }} 条 · 第 {{ failureIndex + 1 }} / {{ failurePageCount }} 页</span>
+            <button class="btn-ghost btn-sm" :disabled="failureIndex === 0" @click="prevFailurePage">
+              上一页
+            </button>
+            <button class="btn-ghost btn-sm" :disabled="!failureHasMore" @click="nextFailurePage">
+              下一页
+            </button>
+            <el-select v-model="failureSize" size="small" style="width:112px" @change="onFailureSize">
+              <el-option :value="10" label="10 条/页" />
+              <el-option :value="20" label="20 条/页" />
+              <el-option :value="50" label="50 条/页" />
+              <el-option :value="100" label="100 条/页" />
+            </el-select>
           </div>
         </section>
       </template>
@@ -316,7 +347,14 @@ onMounted(() => {
 .pill-6, .pill-0, .pill-1, .pill-7 { color: var(--text-3); background: rgba(255, 255, 255, .03); }
 .ok { color: #7fc99a; }
 .bad { color: #d98a8a; }
-.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+.cursor-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
 @media (max-width: 760px) {
   .info-grid { grid-template-columns: 1fr 1fr; }
   .task-head { flex-direction: column; }

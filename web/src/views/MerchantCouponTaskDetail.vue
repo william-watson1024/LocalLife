@@ -21,12 +21,19 @@ const loadError = ref('')
 
 const failures = ref([])
 const failureTotal = ref(0)
-const failurePage = ref(1)
 const failureSize = ref(20)
 // 默认「全部」，先让商家看到所有问题；格式错误行也在这一档
 const failureStatus = ref('')
 const failureLoading = ref(false)
+const failureCursors = ref([null])
+const failureIndex = ref(0)
+const failureHasMore = ref(false)
+const failureNextCursor = ref(null)
 let failureSeq = 0
+const failurePageCount = computed(() => {
+  if (!failureTotal.value) return 1
+  return Math.max(1, Math.ceil(failureTotal.value / failureSize.value))
+})
 
 const TASK_STATUS = {
   0: '待执行', 1: '执行中', 2: '已中断', 3: '成功',
@@ -55,12 +62,55 @@ const emptyText = computed(() => {
   return '没有失败记录'
 })
 
-function failureParams() {
-  return {
+function loadFailures(cursor = null) {
+  const seq = ++failureSeq
+  failureLoading.value = true
+  return merchantApi.couponTaskFailuresCursor(taskId, {
     status: failureStatus.value === '' ? undefined : failureStatus.value,
-    page: failurePage.value,
-    size: failureSize.value
-  }
+    size: failureSize.value,
+    cursor: cursor || undefined
+  }).then(res => {
+    if (seq !== failureSeq) return
+    failures.value = res.records
+    failureHasMore.value = res.hasMore
+    failureNextCursor.value = res.nextCursor
+    if (res.total !== null && res.total !== undefined) failureTotal.value = res.total
+  }).finally(() => {
+    if (seq === failureSeq) failureLoading.value = false
+  })
+}
+
+function resetFailures() {
+  failureCursors.value = [null]
+  failureIndex.value = 0
+  failureTotal.value = 0
+  failureHasMore.value = false
+  failureNextCursor.value = null
+  loadFailures(null)
+}
+
+function pickStatus(value) {
+  if (failureStatus.value === value) return
+  failureStatus.value = value
+  resetFailures()
+}
+
+function onFailureSize() {
+  resetFailures()
+}
+
+function nextFailurePage() {
+  if (!failureHasMore.value || !failureNextCursor.value) return
+  failureCursors.value = failureCursors.value.slice(0, failureIndex.value + 1)
+  failureCursors.value.push(failureNextCursor.value)
+  failureIndex.value++
+  loadFailures(failureNextCursor.value)
+}
+
+function prevFailurePage() {
+  if (failureIndex.value === 0) return
+  failureIndex.value--
+  loadFailures(failureCursors.value[failureIndex.value])
 }
 
 async function loadTask() {
@@ -80,39 +130,6 @@ async function loadCoupons() {
     coupons.value = await fetchAllPages(
       (page, size) => merchantApi.coupons({ saleMode: 3, page, size }), 100)
   } catch { /* 已提示 */ }
-}
-
-async function loadFailures() {
-  const seq = ++failureSeq
-  failureLoading.value = true
-  try {
-    const res = await merchantApi.couponTaskFailures(taskId, failureParams())
-    if (seq !== failureSeq) return
-    failures.value = res.records
-    failureTotal.value = res.total
-  } finally {
-    if (seq === failureSeq) failureLoading.value = false
-  }
-}
-
-function pickStatus(value) {
-  if (failureStatus.value === value) return
-  failureStatus.value = value
-  failurePage.value = 1
-  loadFailures()
-}
-
-function onFailurePage(page) {
-  if (page === failurePage.value) return
-  failurePage.value = page
-  loadFailures()
-}
-
-function onFailureSize(size) {
-  if (size === failureSize.value) return
-  failureSize.value = size
-  failurePage.value = 1
-  loadFailures()
 }
 
 function couponTitle(id) {
@@ -151,7 +168,8 @@ async function cancelTask() {
   try {
     await merchantApi.cancelCouponTask(taskId)
     ElMessage.success('已取消')
-    await Promise.all([loadTask(), loadFailures()])
+    await loadTask()
+    resetFailures()
   } catch { /* 已提示 */ }
 }
 
@@ -317,11 +335,20 @@ onMounted(() => {
               </div>
             </PageState>
 
-            <div v-if="failureTotal > 0" class="pager">
-              <el-pagination background layout="total, sizes, prev, pager, next"
-                             :total="failureTotal" :current-page="failurePage" :page-size="failureSize"
-                             :page-sizes="[10, 20, 50, 100]"
-                             @current-change="onFailurePage" @size-change="onFailureSize" />
+            <div v-if="failureTotal > 0" class="cursor-pager">
+              <span class="dim">共 {{ failureTotal }} 条 · 第 {{ failureIndex + 1 }} / {{ failurePageCount }} 页</span>
+              <button class="btn-ghost btn-sm" :disabled="failureIndex === 0" @click="prevFailurePage">
+                上一页
+              </button>
+              <button class="btn-ghost btn-sm" :disabled="!failureHasMore" @click="nextFailurePage">
+                下一页
+              </button>
+              <el-select v-model="failureSize" size="small" style="width:112px" @change="onFailureSize">
+                <el-option :value="10" label="10 条/页" />
+                <el-option :value="20" label="20 条/页" />
+                <el-option :value="50" label="50 条/页" />
+                <el-option :value="100" label="100 条/页" />
+              </el-select>
             </div>
           </section>
 
@@ -407,7 +434,14 @@ onMounted(() => {
 .pill-0, .pill-1, .pill-6, .pill-7 { color: var(--text-3); background: rgba(255, 255, 255, .03); }
 .ok { color: #7fc99a; }
 .bad { color: #d98a8a; }
-.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+.cursor-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
 .task-actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
 @media (max-width: 760px) {
   .info-grid { grid-template-columns: 1fr 1fr; }

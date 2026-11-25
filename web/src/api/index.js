@@ -138,6 +138,9 @@ export const api = {
   adminCouponTaskFailures: (id, params) => request(
     '/admin/coupon-tasks/' + id + '/failures?' + qs(params)
   ),
+  adminCouponTaskFailuresCursor: (id, params) => request(
+    '/admin/coupon-tasks/' + id + '/failures/cursor?' + qs(params)
+  ),
   adminDownloadCouponTaskFailures: async (id, status) => {
     const query = status === undefined || status === null || status === ''
       ? ''
@@ -211,6 +214,9 @@ export const merchantApi = {
   }),
   couponTaskFailures: (id, params) => merchantRequest(
     '/merchant/coupon-tasks/' + id + '/failures?' + qs(params)
+  ),
+  couponTaskFailuresCursor: (id, params) => merchantRequest(
+    '/merchant/coupon-tasks/' + id + '/failures/cursor?' + qs(params)
   ),
   downloadCouponTaskFailures: async (id, status) => {
     const query = status === undefined || status === null || status === ''
