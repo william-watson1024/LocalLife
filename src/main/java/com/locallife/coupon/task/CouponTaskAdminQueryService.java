@@ -3,6 +3,7 @@ package com.locallife.coupon.task;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.locallife.common.api.CursorPageResult;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -153,27 +154,68 @@ public class CouponTaskAdminQueryService {
         requireTask(taskId);
         Integer target = normalizeFailStatus(status);
         Page<CouponTaskFail> raw = failMapper.selectPage(query.toPage(),
-                new LambdaQueryWrapper<CouponTaskFail>()
-                        .eq(CouponTaskFail::getTaskId, taskId)
-                        .eq(target != null, CouponTaskFail::getStatus, target)
-                        // 待处理 tab 只看用户级失败；格式错误行（user_id 为空）在「全部」里看
-                        .isNotNull(Objects.equals(target, CouponTaskFail.OPEN), CouponTaskFail::getUserId)
+                failWrapper(taskId, target)
                         .orderByAsc(CouponTaskFail::getRowNo)
                         .orderByAsc(CouponTaskFail::getId));
         Page<AdminCouponTaskFailView> out = new Page<>(raw.getCurrent(), raw.getSize(), raw.getTotal());
-        out.setRecords(raw.getRecords().stream()
-                .map(fail -> new AdminCouponTaskFailView(
-                        fail.getRowNo(),
-                        fail.getUserId() == null ? null : String.valueOf(fail.getUserId()),
-                        fail.getInputValue(),
-                        fail.getReasonCode(),
-                        fail.getReason(),
-                        fail.getAttemptCount(),
-                        fail.getStatus(),
-                        fail.getResolvedByTaskId() == null ? null : "CT" + fail.getResolvedByTaskId(),
-                        fail.getCreatedAt()))
-                .toList());
+        out.setRecords(raw.getRecords().stream().map(this::toFailView).toList());
         return PageResult.of(out);
+    }
+
+    /**
+     * 游标分页：按 (row_no,id) 做 keyset，首页 COUNT，后续页不再 COUNT。
+     * total 为 null 表示不是首页；前端保留首页的 total 计算总页数。
+     */
+    public CursorPageResult<AdminCouponTaskFailView> failuresCursor(
+            Long taskId, Integer status, String cursor, PageQuery query) {
+        requireTask(taskId);
+        Integer target = normalizeFailStatus(status);
+        CouponTaskFailCursor after = CouponTaskFailCursor.decode(cursor);
+        int size = query.sizeNo();
+
+        Long total = after == null ? failMapper.selectCount(failWrapper(taskId, target)) : null;
+
+        LambdaQueryWrapper<CouponTaskFail> wrapper = failWrapper(taskId, target);
+        if (after != null) {
+            wrapper.and(w -> w.gt(CouponTaskFail::getRowNo, after.rowNo())
+                    .or(o -> o.eq(CouponTaskFail::getRowNo, after.rowNo())
+                            .gt(CouponTaskFail::getId, after.id())));
+        }
+        wrapper.orderByAsc(CouponTaskFail::getRowNo)
+                .orderByAsc(CouponTaskFail::getId)
+                .last("LIMIT " + (size + 1));
+
+        List<CouponTaskFail> rows = failMapper.selectList(wrapper);
+        boolean hasMore = rows.size() > size;
+        if (hasMore) rows = rows.subList(0, size);
+        String next = null;
+        if (hasMore && !rows.isEmpty()) {
+            CouponTaskFail last = rows.get(rows.size() - 1);
+            next = new CouponTaskFailCursor(last.getRowNo(), last.getId()).encode();
+        }
+        return new CursorPageResult<>(rows.stream().map(this::toFailView).toList(),
+                total, size, hasMore, next);
+    }
+
+    private LambdaQueryWrapper<CouponTaskFail> failWrapper(Long taskId, Integer status) {
+        return new LambdaQueryWrapper<CouponTaskFail>()
+                .eq(CouponTaskFail::getTaskId, taskId)
+                .eq(status != null, CouponTaskFail::getStatus, status)
+                // 待处理 tab 只看用户级失败；格式错误行（user_id 为空）在「全部」里看
+                .isNotNull(status != null && status == CouponTaskFail.OPEN, CouponTaskFail::getUserId);
+    }
+
+    private AdminCouponTaskFailView toFailView(CouponTaskFail fail) {
+        return new AdminCouponTaskFailView(
+                fail.getRowNo(),
+                fail.getUserId() == null ? null : String.valueOf(fail.getUserId()),
+                fail.getInputValue(),
+                fail.getReasonCode(),
+                fail.getReason(),
+                fail.getAttemptCount(),
+                fail.getStatus(),
+                fail.getResolvedByTaskId() == null ? null : "CT" + fail.getResolvedByTaskId(),
+                fail.getCreatedAt());
     }
 
     public CouponTask requireTask(Long taskId) {

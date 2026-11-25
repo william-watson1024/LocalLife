@@ -189,7 +189,8 @@ CREATE TABLE IF NOT EXISTS `coupon_task_fail` (
   `updated_at`          DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_task_user` (`task_id`, `user_id`),
-  KEY `idx_task_status` (`task_id`, `status`),
+  KEY `idx_task_row` (`task_id`, `row_no`, `id`),
+  KEY `idx_task_status_row` (`task_id`, `status`, `row_no`, `id`),
   KEY `idx_root` (`root_task_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='定向发券失败记录';
 

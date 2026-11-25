@@ -3,6 +3,7 @@ package com.locallife.coupon.task;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.locallife.common.api.CursorPageResult;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -141,26 +142,61 @@ public class CouponTaskService {
         detail(merchantId, taskId);
         validateFailStatus(status);
         return PageResult.of(failMapper.selectPage(query.toPage(),
-                new LambdaQueryWrapper<CouponTaskFail>()
-                        .eq(CouponTaskFail::getTaskId, taskId)
-                        .eq(status != null, CouponTaskFail::getStatus, status)
-                        // 待处理只看用户级失败；格式错误行（user_id 为空）在「全部」里看
-                        .isNotNull(status != null && status == CouponTaskFail.OPEN,
-                                CouponTaskFail::getUserId)
+                failWrapper(taskId, status)
                         .orderByAsc(CouponTaskFail::getRowNo)
                         .orderByAsc(CouponTaskFail::getId)));
+    }
+
+    /**
+     * 游标分页：按 (row_no,id) 做 keyset，首页 COUNT，后续页不再 COUNT。
+     * total 为 null 表示不是首页。
+     */
+    public CursorPageResult<CouponTaskFail> failuresCursor(Long merchantId, Long taskId,
+                                                           Integer status, String cursor,
+                                                           PageQuery query) {
+        detail(merchantId, taskId);
+        validateFailStatus(status);
+        CouponTaskFailCursor after = CouponTaskFailCursor.decode(cursor);
+        int size = query.sizeNo();
+
+        Long total = after == null ? failMapper.selectCount(failWrapper(taskId, status)) : null;
+
+        LambdaQueryWrapper<CouponTaskFail> wrapper = failWrapper(taskId, status);
+        if (after != null) {
+            wrapper.and(w -> w.gt(CouponTaskFail::getRowNo, after.rowNo())
+                    .or(o -> o.eq(CouponTaskFail::getRowNo, after.rowNo())
+                            .gt(CouponTaskFail::getId, after.id())));
+        }
+        wrapper.orderByAsc(CouponTaskFail::getRowNo)
+                .orderByAsc(CouponTaskFail::getId)
+                .last("LIMIT " + (size + 1));
+
+        List<CouponTaskFail> rows = failMapper.selectList(wrapper);
+        boolean hasMore = rows.size() > size;
+        if (hasMore) rows = rows.subList(0, size);
+        String next = null;
+        if (hasMore && !rows.isEmpty()) {
+            CouponTaskFail last = rows.get(rows.size() - 1);
+            next = new CouponTaskFailCursor(last.getRowNo(), last.getId()).encode();
+        }
+        return new CursorPageResult<>(rows, total, size, hasMore, next);
     }
 
     public List<CouponTaskFail> allFailures(Long merchantId, Long taskId, Integer status) {
         detail(merchantId, taskId);
         validateFailStatus(status);
-        return failMapper.selectList(new LambdaQueryWrapper<CouponTaskFail>()
-                .eq(CouponTaskFail::getTaskId, taskId)
-                .eq(status != null, CouponTaskFail::getStatus, status)
-                .isNotNull(status != null && status == CouponTaskFail.OPEN,
-                        CouponTaskFail::getUserId)
+        return failMapper.selectList(failWrapper(taskId, status)
                 .orderByAsc(CouponTaskFail::getRowNo)
                 .orderByAsc(CouponTaskFail::getId));
+    }
+
+    private LambdaQueryWrapper<CouponTaskFail> failWrapper(Long taskId, Integer status) {
+        return new LambdaQueryWrapper<CouponTaskFail>()
+                .eq(CouponTaskFail::getTaskId, taskId)
+                .eq(status != null, CouponTaskFail::getStatus, status)
+                // 待处理只看用户级失败；格式错误行（user_id 为空）在「全部」里看
+                .isNotNull(status != null && status == CouponTaskFail.OPEN,
+                        CouponTaskFail::getUserId);
     }
 
     private static void validateFailStatus(Integer status) {

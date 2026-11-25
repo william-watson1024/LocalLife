@@ -2,6 +2,7 @@ package com.locallife.coupon.task;
 
 import com.alibaba.excel.EasyExcel;
 import com.locallife.auth.UserContext;
+import com.locallife.common.api.CursorPageResult;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
@@ -76,6 +77,16 @@ public class AdminCouponTaskController {
             PageQuery page) {
         adminGuard.require();
         return R.ok(queryService.failures(id, status, page));
+    }
+
+    @GetMapping("/{id}/failures/cursor")
+    public R<CursorPageResult<CouponTaskAdminQueryService.AdminCouponTaskFailView>> failuresCursor(
+            @PathVariable Long id,
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String cursor,
+            PageQuery page) {
+        adminGuard.require();
+        return R.ok(queryService.failuresCursor(id, status, cursor, page));
     }
 
     @GetMapping("/{id}/failures/export")
