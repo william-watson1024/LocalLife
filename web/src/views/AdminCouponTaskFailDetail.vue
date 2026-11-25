@@ -95,6 +95,7 @@ function resetFailures() {
   failureTotal.value = 0
   failureHasMore.value = false
   failureNextCursor.value = null
+  failures.value = []
   loadFailures(null)
 }
 
@@ -215,8 +216,10 @@ onMounted(() => {
             另有 {{ detail.task.invalidRows }} 行格式错误，切换到「全部」查看。
           </p>
 
-          <PageState :loading="failureLoading" :empty="!failures.length" :empty-text="emptyText">
-            <div class="fail-wrap panel">
+          <PageState :loading="failureLoading && !failures.length" :empty="!failures.length" :empty-text="emptyText">
+            <div class="fail-wrap panel" v-loading="failureLoading"
+                 element-loading-text="加载中…"
+                 element-loading-background="rgba(5, 5, 6, .55)">
               <el-table :data="failures" style="width:100%">
                 <el-table-column label="行号" width="80">
                   <template #default="{ row }"><span class="dim">{{ row.rowNo }}</span></template>
@@ -257,13 +260,16 @@ onMounted(() => {
 
           <div v-if="failureTotal > 0" class="cursor-pager">
             <span class="dim">共 {{ failureTotal }} 条 · 第 {{ failureIndex + 1 }} / {{ failurePageCount }} 页</span>
-            <button class="btn-ghost btn-sm" :disabled="failureIndex === 0" @click="prevFailurePage">
+            <button class="btn-ghost btn-sm" :disabled="failureLoading || failureIndex === 0"
+                    @click="prevFailurePage">
               上一页
             </button>
-            <button class="btn-ghost btn-sm" :disabled="!failureHasMore" @click="nextFailurePage">
+            <button class="btn-ghost btn-sm" :disabled="failureLoading || !failureHasMore"
+                    @click="nextFailurePage">
               下一页
             </button>
-            <el-select v-model="failureSize" size="small" style="width:112px" @change="onFailureSize">
+            <el-select v-model="failureSize" size="small" style="width:112px"
+                       :disabled="failureLoading" @change="onFailureSize">
               <el-option :value="10" label="10 条/页" />
               <el-option :value="20" label="20 条/页" />
               <el-option :value="50" label="50 条/页" />
