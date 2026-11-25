@@ -136,23 +136,37 @@ public class CouponTaskService {
         return task;
     }
 
-    public PageResult<CouponTaskFail> failures(Long merchantId, Long taskId, PageQuery query) {
+    public PageResult<CouponTaskFail> failures(Long merchantId, Long taskId, Integer status,
+                                               PageQuery query) {
         detail(merchantId, taskId);
+        validateFailStatus(status);
         return PageResult.of(failMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<CouponTaskFail>()
                         .eq(CouponTaskFail::getTaskId, taskId)
-                        .eq(CouponTaskFail::getStatus, CouponTaskFail.OPEN)
+                        .eq(status != null, CouponTaskFail::getStatus, status)
+                        // 待处理只看用户级失败；格式错误行（user_id 为空）在「全部」里看
+                        .isNotNull(status != null && status == CouponTaskFail.OPEN,
+                                CouponTaskFail::getUserId)
                         .orderByAsc(CouponTaskFail::getRowNo)
                         .orderByAsc(CouponTaskFail::getId)));
     }
 
-    public List<CouponTaskFail> allOpenFailures(Long merchantId, Long taskId) {
+    public List<CouponTaskFail> allFailures(Long merchantId, Long taskId, Integer status) {
         detail(merchantId, taskId);
+        validateFailStatus(status);
         return failMapper.selectList(new LambdaQueryWrapper<CouponTaskFail>()
                 .eq(CouponTaskFail::getTaskId, taskId)
-                .eq(CouponTaskFail::getStatus, CouponTaskFail.OPEN)
+                .eq(status != null, CouponTaskFail::getStatus, status)
+                .isNotNull(status != null && status == CouponTaskFail.OPEN,
+                        CouponTaskFail::getUserId)
                 .orderByAsc(CouponTaskFail::getRowNo)
                 .orderByAsc(CouponTaskFail::getId));
+    }
+
+    private static void validateFailStatus(Integer status) {
+        if (status != null && status != CouponTaskFail.OPEN && status != CouponTaskFail.RESOLVED) {
+            throw new BizException(ResultCode.PARAM_ERROR, "失败状态不正确");
+        }
     }
 
     public CouponTask cancel(Long merchantId, Long taskId) {

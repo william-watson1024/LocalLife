@@ -75,14 +75,18 @@ public class MerchantCouponTaskController {
     }
 
     @GetMapping("/{id}/failures")
-    public R<PageResult<CouponTaskFail>> failures(@PathVariable Long id, PageQuery page) {
-        return R.ok(taskService.failures(MerchantContext.merchantId(), id, page));
+    public R<PageResult<CouponTaskFail>> failures(@PathVariable Long id,
+                                                  @RequestParam(required = false) Integer status,
+                                                  PageQuery page) {
+        return R.ok(taskService.failures(MerchantContext.merchantId(), id, status, page));
     }
 
     @GetMapping("/{id}/failures/export")
-    public void exportFailures(@PathVariable Long id, HttpServletResponse response) throws IOException {
+    public void exportFailures(@PathVariable Long id,
+                               @RequestParam(required = false) Integer status,
+                               HttpServletResponse response) throws IOException {
         CouponTask task = taskService.detail(MerchantContext.merchantId(), id);
-        List<CouponTaskFail> fails = taskService.allOpenFailures(MerchantContext.merchantId(), id);
+        List<CouponTaskFail> fails = taskService.allFailures(MerchantContext.merchantId(), id, status);
 
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         response.setCharacterEncoding("utf-8");
@@ -91,16 +95,23 @@ public class MerchantCouponTaskController {
         response.setHeader("Content-Disposition", "attachment;filename*=UTF-8''" + filename);
 
         List<List<String>> head = List.of(
-                List.of("行号"), List.of("用户ID"), List.of("失败原因"),
-                List.of("重试次数"), List.of("失败时间"));
+                List.of("行号"), List.of("用户ID/输入值"), List.of("失败原因"),
+                List.of("重试次数"), List.of("状态"), List.of("失败时间"), List.of("已解决任务"));
         List<List<Object>> rows = new ArrayList<>(fails.size());
         for (CouponTaskFail fail : fails) {
+            String user = fail.getUserId() != null ? String.valueOf(fail.getUserId())
+                    : (fail.getInputValue() == null ? "" : fail.getInputValue());
             rows.add(List.of(
                     fail.getRowNo() == null ? "" : fail.getRowNo(),
-                    fail.getUserId() == null ? "" : fail.getUserId(),
+                    user,
                     fail.getReason() == null ? "" : fail.getReason(),
                     fail.getAttemptCount() == null ? 0 : fail.getAttemptCount(),
-                    fail.getCreatedAt() == null ? "" : fail.getCreatedAt().toString().replace('T', ' ')));
+                    fail.getStatus() != null && fail.getStatus() == CouponTaskFail.RESOLVED
+                            ? "已解决" : "待处理",
+                    fail.getCreatedAt() == null ? ""
+                            : fail.getCreatedAt().toString().replace('T', ' '),
+                    fail.getResolvedByTaskId() == null ? ""
+                            : "CT" + fail.getResolvedByTaskId()));
         }
         EasyExcel.write(response.getOutputStream()).head(head).sheet("failures").doWrite(rows);
     }
