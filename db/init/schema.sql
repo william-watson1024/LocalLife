@@ -682,3 +682,27 @@ CREATE TABLE IF NOT EXISTS `platform_announcement` (
   PRIMARY KEY (`id`),
   KEY `idx_status_published` (`status`, `published_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台公告';
+
+-- 售后工单：用户提交售后问题（退款/其他），管理端处理、回复、关闭；和退款单是两件事。
+-- 表在默认库 locallife（ds_default），不跟着 orders 分片；平台按状态/关键词跨用户查询。
+-- status：0 待处理 1 处理中 2 已解决 3 已关闭；同一订单同一时间只允许一条 0/1 工单。
+-- 已有库由 db/migrate/031-after-sale-ticket.sql 建表。
+CREATE TABLE IF NOT EXISTS `after_sale_ticket` (
+  `id`          BIGINT        NOT NULL AUTO_INCREMENT,
+  `ticket_no`   VARCHAR(32)   NOT NULL,
+  `user_id`     BIGINT        NOT NULL,
+  `order_no`    VARCHAR(32)   NOT NULL,
+  `merchant_id` BIGINT        NOT NULL,
+  `type`        VARCHAR(16)   NOT NULL COMMENT 'REFUND/OTHER',
+  `reason`      VARCHAR(500)  NOT NULL,
+  `status`      TINYINT       NOT NULL DEFAULT 0 COMMENT '0待处理 1处理中 2已解决 3已关闭',
+  `admin_id`    BIGINT        NULL COMMENT 'admin_user.id，最近一次处理人',
+  `admin_reply` VARCHAR(1000) NULL,
+  `created_at`  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ticket_no` (`ticket_no`),
+  KEY `idx_user_created` (`user_id`, `created_at`),
+  KEY `idx_status_created` (`status`, `created_at`),
+  KEY `idx_order` (`order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='售后工单';

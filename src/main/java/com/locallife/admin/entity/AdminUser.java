@@ -21,7 +21,7 @@ public class AdminUser {
 
     /** 超级管理员：全部管理端接口。 */
     public static final int ROLE_SUPER = 1;
-    /** 运营：用户、评价、商家、定向发券、平台券、平台活动与公告。 */
+    /** 运营：用户、评价、商家、定向发券、平台券、平台活动与公告、售后工单。 */
     public static final int ROLE_OPERATOR = 2;
     /** 财务：退款、对账、结算。 */
     public static final int ROLE_FINANCE = 3;

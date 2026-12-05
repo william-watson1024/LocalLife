@@ -155,6 +155,7 @@ rules:
       - ds_default.user_favorite
       - ds_default.cart_item
       - ds_default.order_after_sale
+      - ds_default.after_sale_ticket
       - ds_default.review
       - ds_default.user_notification
       - ds_default.agent_conversation
