@@ -316,6 +316,35 @@ async function submitReview() {
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '—')
 
+/** 多菜品订单才有 items；旧单 items 为空，继续按 productTitle / quantity 展示 */
+function orderItems(o) {
+  return Array.isArray(o?.items) && o.items.length ? o.items : null
+}
+
+function orderSummary(o) {
+  const items = orderItems(o)
+  if (!items) return o?.productTitle || '套餐'
+  const total = items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
+  const first = items[0]?.productTitle || '菜品'
+  return items.length === 1 ? first : first + ' 等 ' + total + ' 件'
+}
+
+function orderQuantity(o) {
+  const items = orderItems(o)
+  if (!items) return o?.quantity ?? '—'
+  return items.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
+}
+
+/** 抽屉里的菜品明细：旧单回退成一行「套餐 × 数量」 */
+function detailItemRows(o) {
+  const items = orderItems(o)
+  if (items) return items
+  if (!o) return []
+  return [{ productTitle: o.productTitle, quantity: o.quantity, legacy: true }]
+}
+
+const money = (v) => (v == null ? '—' : Number(v).toFixed(2))
+
 onMounted(() => load(true))
 </script>
 
@@ -343,9 +372,9 @@ onMounted(() => load(true))
                  :class="{ 'is-pending': o.status === 10 }">
           <div class="order-card-head">
             <div style="flex:1;min-width:0">
-              <h3 class="order-card-title">{{ o.productTitle }}</h3>
+              <h3 class="order-card-title">{{ orderSummary(o) }}</h3>
               <p class="order-card-meta">
-                {{ o.orderNo }} · 数量 {{ o.quantity }} · {{ fmtShort(o.createdAt) }}
+                {{ o.orderNo }} · 数量 {{ orderQuantity(o) }} · {{ fmtShort(o.createdAt) }}
                 <template v-if="o.status === 10"> · 截止 {{ fmtShort(o.payDeadline) }}</template>
               </p>
             </div>
@@ -384,8 +413,8 @@ onMounted(() => load(true))
     <el-drawer v-model="drawer" title="订单详情" size="min(440px, 92vw)">
       <el-descriptions v-if="detail" :column="1" border>
         <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
-        <el-descriptions-item label="套餐">{{ detail.productTitle }}</el-descriptions-item>
-        <el-descriptions-item label="数量">{{ detail.quantity }}</el-descriptions-item>
+        <el-descriptions-item label="套餐">{{ orderSummary(detail) }}</el-descriptions-item>
+        <el-descriptions-item label="数量">{{ orderQuantity(detail) }}</el-descriptions-item>
         <el-descriptions-item label="原价">¥{{ detail.originalAmount }}</el-descriptions-item>
         <el-descriptions-item label="优惠">−¥{{ detail.discountAmount }}</el-descriptions-item>
         <el-descriptions-item label="应付">
@@ -412,6 +441,25 @@ onMounted(() => load(true))
         <el-descriptions-item label="下单时间">{{ fmt(detail.createdAt) }}</el-descriptions-item>
         <el-descriptions-item label="支付截止">{{ fmt(detail.payDeadline) }}</el-descriptions-item>
       </el-descriptions>
+
+      <section v-if="detail" class="order-items">
+        <h3 class="order-items-title">菜品明细</h3>
+        <ul class="order-items-list">
+          <li v-for="(it, idx) in detailItemRows(detail)" :key="idx" class="order-item-row">
+            <div class="order-item-main">
+              <span class="order-item-name">{{ it.productTitle || '套餐' }}</span>
+              <span v-if="it.legacy" class="order-item-note">旧订单按套餐显示</span>
+            </div>
+            <span class="order-item-qty">
+              <template v-if="!it.legacy && it.price != null">¥{{ money(it.price) }} × </template>
+              {{ it.quantity ?? '—' }}
+            </span>
+            <span v-if="!it.legacy && it.amount != null" class="order-item-amount">
+              ¥{{ money(it.amount) }}
+            </span>
+          </li>
+        </ul>
+      </section>
 
       <VoucherCard v-if="voucher" :voucher="voucher" />
       <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
@@ -670,5 +718,55 @@ onMounted(() => load(true))
   color: var(--text-3);
   font-size: 12px;
   line-height: 1.7;
+}
+.order-items {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.order-items-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--text-2);
+}
+.order-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.order-item-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .05);
+  font-size: 12.5px;
+}
+.order-item-row:last-child { border-bottom: none; }
+.order-item-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.order-item-name {
+  color: var(--text-1);
+  line-height: 1.6;
+  word-break: break-word;
+}
+.order-item-note { color: var(--text-3); font-size: 11px; }
+.order-item-qty { color: var(--text-2); white-space: nowrap; }
+.order-item-amount {
+  min-width: 76px;
+  text-align: right;
+  color: var(--gold-4);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  white-space: nowrap;
 }
 </style>

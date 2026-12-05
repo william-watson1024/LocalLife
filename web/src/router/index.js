@@ -11,6 +11,7 @@ const routes = [
   { path: '/merchants/:id', component: () => import('../views/MerchantDetail.vue'), meta: { title: '商家详情' } },
   { path: '/products', component: () => import('../views/Products.vue'), meta: { title: '套餐' } },
   { path: '/checkout/:productId', component: () => import('../views/Checkout.vue'), meta: { title: '确认订单' } },
+  { path: '/checkout/cart/:merchantId', component: () => import('../views/CartCheckout.vue'), meta: { title: '确认订单' } },
   { path: '/cart', component: () => import('../views/Cart.vue'), meta: { title: '购物车' } },
   { path: '/coupons', component: () => import('../views/Coupons.vue'), meta: { title: '优惠券' } },
   { path: '/coupons/:id', name: 'coupon-detail', component: () => import('../views/CouponDetail.vue'), meta: { title: '秒杀券活动' } },

@@ -67,6 +67,14 @@ const detail = ref(null)
 const detailLoading = ref(false)
 let detailSeq = 0
 
+/** 多菜品订单的明细；旧单 items 为空时回退成「套餐 × 数量」一行 */
+const detailItemRows = computed(() => {
+  const items = Array.isArray(detail.value?.items) ? detail.value.items : []
+  if (items.length) return items
+  if (!detail.value) return []
+  return [{ productTitle: detail.value.productTitle, quantity: detail.value.quantity, legacy: true }]
+})
+
 const emptyText = computed(() => (tab.value === 'after-sales' ? '暂无售后记录' : '暂无订单'))
 
 function pickTab(key) {
@@ -254,6 +262,27 @@ onMounted(() => {
               {{ fmt(detail.refundedAt) }}
             </el-descriptions-item>
           </el-descriptions>
+
+          <section v-if="detail" class="mo-items">
+            <h3>菜品明细</h3>
+            <ul>
+              <li v-for="(it, idx) in detailItemRows" :key="idx">
+                <div class="mo-item-main">
+                  <span class="mo-item-name">{{ it.productTitle || '套餐' }}</span>
+                  <span v-if="it.legacy" class="mo-item-note">旧订单按套餐显示</span>
+                </div>
+                <span class="mo-item-qty">
+                  <template v-if="!it.legacy && it.price != null">
+                    {{ amountText(it.price) }} × {{ it.quantity ?? '—' }}
+                  </template>
+                  <template v-else>× {{ it.quantity ?? '—' }}</template>
+                </span>
+                <span v-if="!it.legacy && it.amount != null" class="mo-item-amount">
+                  {{ amountText(it.amount) }}
+                </span>
+              </li>
+            </ul>
+          </section>
         </div>
       </el-drawer>
     </template>
@@ -330,6 +359,53 @@ onMounted(() => {
 .mo-dim { color: var(--text-3); }
 .mo-more { text-align: center; margin-top: 24px; }
 .mo-detail-amount { font-family: var(--font-serif); font-size: 21px; color: var(--gold-4); }
+
+.mo-items {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.mo-items h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--text-2);
+}
+.mo-items ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.mo-items li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, .05);
+  font-size: 12.5px;
+}
+.mo-items li:last-child { border-bottom: none; }
+.mo-item-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+.mo-item-name { color: var(--text-1); line-height: 1.6; word-break: break-word; }
+.mo-item-note { color: var(--text-3); font-size: 11px; }
+.mo-item-qty { color: var(--text-2); white-space: nowrap; }
+.mo-item-amount {
+  min-width: 76px;
+  text-align: right;
+  color: var(--gold-4);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  white-space: nowrap;
+}
 
 @media (max-width: 720px) {
   .mo-actions { align-items: stretch; }

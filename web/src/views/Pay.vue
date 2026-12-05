@@ -46,6 +46,19 @@ const closedText = computed(() =>
   order.value?.status === 30 ? '已取消' : order.value?.status === 40 ? '已超时' : '订单异常'
 )
 
+// 多菜品订单的 items 由订单详情带回；旧单没有 items 时继续显示 productTitle/quantity
+const payItems = computed(() => (Array.isArray(order.value?.items) ? order.value.items : []))
+const payQuantity = computed(() => {
+  if (!payItems.value.length) return order.value?.quantity
+  return payItems.value.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
+})
+const payTitle = computed(() => {
+  if (!payItems.value.length) return order.value?.productTitle || '订单'
+  const first = payItems.value[0]?.productTitle || order.value?.productTitle || '菜品'
+  if (payItems.value.length === 1) return first
+  return first + ' 等 ' + payQuantity.value + ' 件'
+})
+
 async function loadVoucher() {
   const s = order.value?.status
   // 已核销也要展示券卡：VoucherCard 会按 verifiedAt 显示「已核销」
@@ -141,8 +154,8 @@ onBeforeUnmount(() => clearInterval(timer))
     <PageState :loading="loading" :empty="!order" empty-text="订单不存在">
       <section class="pay-receipt panel">
         <p class="eyebrow">Payment</p>
-        <h1 class="pay-title">{{ order.productTitle }}</h1>
-        <p class="pay-sub">{{ order.orderNo }} · 数量 {{ order.quantity }}</p>
+        <h1 class="pay-title">{{ payTitle }}</h1>
+        <p class="pay-sub">{{ order.orderNo }} · 数量 {{ payQuantity }}</p>
 
         <div class="pay-amount"><small>¥</small>{{ Number(order.payAmount).toFixed(2) }}</div>
 
