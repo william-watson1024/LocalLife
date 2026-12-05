@@ -20,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -58,6 +59,8 @@ public class MerchantSettlementService {
             MerchantSettlement.STATUS_UNPAID, MerchantSettlement.STATUS_PAID);
     private static final int RATE_SCALE = 4;
     private static final int AMOUNT_SCALE = 2;
+    /** 批量打款一次最多处理的账单数，避免一条 SQL 的 IN 列表过长。 */
+    private static final int MAX_BATCH_PAY = 200;
 
     private final MerchantSettlementMapper settlementMapper;
     private final MerchantVerificationMapper verificationMapper;
@@ -68,6 +71,9 @@ public class MerchantSettlementService {
 
     /** 生成结果：本次新生成 / 因已存在而跳过的商家账单数。 */
     public record GenerateResult(LocalDate periodDate, int generated, int skipped) {}
+
+    /** 批量打款结果：本次真正改成已打款的条数 / 已打款或不存在而跳过的条数。 */
+    public record PayBatchResult(int paid, int skipped) {}
 
     /** 结算页顶部统计卡：待打款/已打款按应结金额汇总，另附本月已核销的量。 */
     public record Summary(
@@ -150,12 +156,7 @@ public class MerchantSettlementService {
                                                     LocalDate periodDate, PageQuery query) {
         requireStatus(status);
         IPage<MerchantSettlement> result = settlementMapper.selectPage(query.toPage(),
-                new LambdaQueryWrapper<MerchantSettlement>()
-                        .eq(merchantId != null, MerchantSettlement::getMerchantId, merchantId)
-                        .eq(status != null, MerchantSettlement::getStatus, status)
-                        .eq(periodDate != null, MerchantSettlement::getPeriodDate, periodDate)
-                        .orderByDesc(MerchantSettlement::getPeriodDate)
-                        .orderByDesc(MerchantSettlement::getId));
+                adminFilter(merchantId, status, periodDate));
 
         Map<Long, String> merchantNames = merchantNames(result.getRecords());
         Page<AdminSettlementRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
@@ -163,6 +164,32 @@ public class MerchantSettlementService {
                 .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
                 .toList());
         return PageResult.of(out);
+    }
+
+    /**
+     * 导出用的全量查询：过滤条件与排序和 {@link #adminList} 共用 {@link #adminFilter}，
+     * 但不分页，返回全部匹配行。商家名同样批量回填，不逐行回表。
+     */
+    public List<AdminSettlementRow> adminExportRows(Long merchantId, Integer status,
+                                                    LocalDate periodDate) {
+        requireStatus(status);
+        List<MerchantSettlement> rows = settlementMapper.selectList(
+                adminFilter(merchantId, status, periodDate));
+        Map<Long, String> merchantNames = merchantNames(rows);
+        return rows.stream()
+                .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
+                .toList();
+    }
+
+    /** 平台账单的过滤条件与排序：列表和导出共用，保证两边口径与顺序一致。 */
+    private LambdaQueryWrapper<MerchantSettlement> adminFilter(Long merchantId, Integer status,
+                                                               LocalDate periodDate) {
+        return new LambdaQueryWrapper<MerchantSettlement>()
+                .eq(merchantId != null, MerchantSettlement::getMerchantId, merchantId)
+                .eq(status != null, MerchantSettlement::getStatus, status)
+                .eq(periodDate != null, MerchantSettlement::getPeriodDate, periodDate)
+                .orderByDesc(MerchantSettlement::getPeriodDate)
+                .orderByDesc(MerchantSettlement::getId);
     }
 
     /**
@@ -235,6 +262,42 @@ public class MerchantSettlementService {
             throw new BizException(ResultCode.BIZ_ERROR, "账单不存在或已打款");
         }
         return settlementMapper.selectById(id);
+    }
+
+    /**
+     * 批量标记已打款：一条带 {@code status = 0} 条件的 UPDATE 完成，天然按行跳过
+     * 已打款或不存在的账单，不会因为其中几条已打款而让整批失败。
+     * <p>
+     * ids 先做非空校验和去重；去重后 1–200 条。返回本次实际改成的条数和跳过条数，
+     * 两者之和等于去重后的 id 数。不做真实资金划转，只记录状态与 paid_at。
+     *
+     * @throws BizException ids 为空、含 null 或去重后超过 200 条时，整批拒绝
+     */
+    @Transactional
+    public PayBatchResult payBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "请选择要打款的账单");
+        }
+        if (ids.stream().anyMatch(Objects::isNull)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "账单 id 不能为空");
+        }
+        List<Long> distinct = ids.stream().distinct().toList();
+        if (distinct.size() > MAX_BATCH_PAY) {
+            throw new BizException(ResultCode.PARAM_ERROR,
+                    "单次最多批量打款 " + MAX_BATCH_PAY + " 条账单");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        int paid = settlementMapper.update(null, new LambdaUpdateWrapper<MerchantSettlement>()
+                .in(MerchantSettlement::getId, distinct)
+                .eq(MerchantSettlement::getStatus, MerchantSettlement.STATUS_UNPAID)
+                .set(MerchantSettlement::getStatus, MerchantSettlement.STATUS_PAID)
+                .set(MerchantSettlement::getPaidAt, now)
+                .set(MerchantSettlement::getUpdatedAt, now));
+        int skipped = distinct.size() - paid;
+        log.info("[结算] 批量打款 ids={} 去重后={} paid={} skipped={}",
+                ids.size(), distinct.size(), paid, skipped);
+        return new PayBatchResult(paid, skipped);
     }
 
     private MerchantSettlement build(LocalDate periodDate, MerchantVerificationDaily aggregate,
