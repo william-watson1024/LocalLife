@@ -12,6 +12,10 @@ import java.time.LocalDateTime;
  * 所以渠道重复通知、消费者重复执行都不会退两次。
  * <p>
  * 状态流转：0 待退款 →（任务抢占）3 退款中 → 1 已退款 / 2 退款失败（可重试，超过次数等人工）。
+ * 4 需人工 的单退出自动流程，由运营线下核对后手工标记成 5 已人工处理。
+ * <p>
+ * 5 只表示「人已经处理过、不要再自动碰它」，并不代表钱一定退成功：
+ * 实际结果以渠道/线下核对为准，因此不写 refunded_at。
  */
 @Data
 @TableName("payment_refund")
@@ -24,6 +28,8 @@ public class PaymentRefund {
     public static final int PROCESSING = 3;
     /** 查了很多次渠道仍未给出结论，退出自动流程，等人工核对 */
     public static final int MANUAL = 4;
+    /** 运营已线下核对并手工处理：退出所有自动流程，避免再次发起退款 */
+    public static final int MANUAL_DONE = 5;
 
     /** 订单已取消或已超时，钱才到账 */
     public static final String REASON_ORDER_CLOSED = "ORDER_CLOSED";

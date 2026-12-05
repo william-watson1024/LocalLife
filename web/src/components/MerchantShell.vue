@@ -1,12 +1,14 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { merchantAuth } from '../store/merchantAuth'
+import MerchantPassword from './MerchantPassword.vue'
 
 defineProps({ wide: Boolean })
 
 const route = useRoute()
 const loggedIn = computed(() => !!merchantAuth.token)
+const passwordVisible = ref(false)
 const links = [
   { path: '/merchant/profile', label: '门店资料' },
   { path: '/merchant/verify', label: '核销台' },
@@ -41,9 +43,12 @@ function logout() {
       <div v-if="loggedIn && merchantAuth.staff" class="mv-user">
         <span class="mv-merchant">{{ merchantAuth.staff.merchantName }}</span>
         <span class="mv-staff">{{ merchantAuth.staff.name }}</span>
+        <button class="btn-ghost btn-sm" @click="passwordVisible = true">修改密码</button>
         <button class="btn-ghost btn-sm" @click="logout">退出</button>
       </div>
     </header>
+
+    <MerchantPassword v-model="passwordVisible" />
 
     <main class="mv-main" :class="{ wide }">
       <slot />

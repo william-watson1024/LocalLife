@@ -85,6 +85,21 @@ public class PaymentService {
                         .orderByDesc(PaymentRefund::getId)));
     }
 
+    /**
+     * 人工处理「需人工」退款单：把该订单下 status = 4 的记录标记成 5（已人工处理）。
+     * <p>
+     * 用 order_no 做条件而不是 id：{@code payment_refund} 按订单号分片，按 id 更新会广播；
+     * 条件更新 + 行数校验让重复点击只有一次生效，其余落到「不在需人工状态」。
+     * <p>
+     * 只改状态、不碰 refunded_at：5 表示人已处理过，不代表渠道确认退款成功。
+     */
+    public void resolveManual(String orderNo) {
+        int updated = refundMapper.markManualDone(orderNo);
+        if (updated == 0) {
+            throw new BizException(ResultCode.BIZ_ERROR, "退款单不存在或不在需人工状态");
+        }
+    }
+
     private Order requireOwnOrder(Long userId, String orderNo) {
         Order order = orderMapper.selectOne(
                 new LambdaQueryWrapper<Order>()

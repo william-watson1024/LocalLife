@@ -1,5 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
 import AdminTabs from '../components/AdminTabs.vue'
@@ -9,7 +10,8 @@ const TABS = [
   { value: 0, label: '待退款' },
   { value: 3, label: '退款中' },
   { value: 2, label: '失败' },
-  { value: 1, label: '已完成' }
+  { value: 1, label: '已完成' },
+  { value: 5, label: '已人工处理' }
 ]
 
 const REASON = {
@@ -61,6 +63,27 @@ function onSize(s) {
 
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
+/**
+ * 人工处理：二次确认后把这些「需人工」单标记成 5（已人工处理）。
+ * 后端是条件更新，重复点击/别人已经处理过会返回业务错误，这里统一提示后刷新列表。
+ */
+async function resolve(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认已线下核对并处理订单 ${row.orderNo} 的退款？标记后不再进入自动流程。`,
+      '标记已处理',
+      { confirmButtonText: '确认标记', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.resolveRefund(row.orderNo)
+    ElMessage.success('已标记为人工处理')
+    await load()
+  } catch { /* 请求层已提示 */ }
+}
+
 onMounted(load)
 </script>
 
@@ -110,6 +133,14 @@ onMounted(load)
           </el-table-column>
           <el-table-column label="更新时间" width="180">
             <template #default="{ row }"><span class="dim">{{ fmt(row.updatedAt) }}</span></template>
+          </el-table-column>
+          <el-table-column label="操作" width="130" fixed="right">
+            <template #default="{ row }">
+              <!-- 只有「需人工」tab 才需要人工处理入口，其他状态不显示 -->
+              <button v-if="status === 4" class="btn-ghost btn-sm" @click="resolve(row)">
+                标记已处理
+              </button>
+            </template>
           </el-table-column>
         </el-table>
       </div>

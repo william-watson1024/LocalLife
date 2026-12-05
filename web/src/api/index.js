@@ -130,6 +130,10 @@ export const api = {
   paymentState: (no) => request('/payments/' + no),
 
   refunds: (params) => request('/payments/refunds?' + qs(params)),
+  // 退款「需人工」单的人工处理：后端只改该 orderNo 下 status=4 的记录
+  resolveRefund: (orderNo) => request('/admin/refunds/' + encodeURIComponent(orderNo) + '/resolve', {
+    method: 'POST'
+  }),
 
   // 平台后台：商家管理（列表 + 启停）
   adminMerchants: (params) => request('/admin/merchants?' + qs(params)),
@@ -217,6 +221,8 @@ export const merchantApi = {
   dashboardVerifications: (params) => merchantRequest(
     '/merchant/dashboard/verifications?' + qs(params)
   ),
+  // 修改密码：需要商户 token；后端校验旧密码，改完旧 token 在过期前仍有效
+  changePassword: (d) => merchantRequest('/merchant/auth/password', { method: 'PUT', body: d }),
 
   // 商户券管理：merchantId 永远由后端从 token 取
   coupons: (params) => merchantRequest('/merchant/coupons?' + qs(params)),

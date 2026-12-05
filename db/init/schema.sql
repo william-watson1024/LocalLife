@@ -310,7 +310,7 @@ CREATE TABLE IF NOT EXISTS `payment_refund` (
   `channel`     VARCHAR(16)   NOT NULL,
   `amount`      DECIMAL(10,2) NOT NULL,
   `reason`      VARCHAR(32)   NOT NULL COMMENT 'ORDER_CLOSED / DUPLICATE_PAY / USER_CANCEL',
-  `status`      TINYINT       NOT NULL DEFAULT 0 COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工',
+  `status`      TINYINT       NOT NULL DEFAULT 0 COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工 5已人工处理',
   `retry_count` INT           NOT NULL DEFAULT 0 COMMENT '已尝试发起退款的次数',
   `query_count` INT           NOT NULL DEFAULT 0 COMMENT '已查询退款结果的次数',
   `settle_fail_count` INT     NOT NULL DEFAULT 0 COMMENT '本地结算连续失败次数',
