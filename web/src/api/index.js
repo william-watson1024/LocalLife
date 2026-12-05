@@ -290,7 +290,10 @@ export const notificationApi = {
  * 所以 silent 关掉全局 toast，避免和页面里的错误提示重复。
  */
 export const adminApi = {
-  login: (d) => request('/admin/auth/login', { method: 'POST', body: d, silent: true })
+  login: (d) => request('/admin/auth/login', { method: 'POST', body: d, silent: true }),
+
+  // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
+  dashboard: (params) => request('/admin/dashboard?' + qs(params))
 }
 
 /**
