@@ -15,6 +15,7 @@ import com.locallife.merchant.entity.Merchant;
 import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderItem;
+import com.locallife.order.event.AdminOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderItemJson;
 import com.locallife.order.support.OrderNoGenerator;
@@ -25,6 +26,7 @@ import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -57,6 +59,7 @@ public class OrderService {
     private final InventoryService inventoryService;
     private final OrderUserIndex orderUserIndex;
     private final OrderItemJson orderItemJson;
+    private final ApplicationEventPublisher events;
 
     @Value("${order.pay-timeout-seconds:900}")
     private long payTimeoutSeconds;
@@ -424,6 +427,8 @@ public class OrderService {
         Order order = newOrder(userId, product.getMerchantId(), List.of(item(product, qty)),
                 originalAmount, discountAmount, payAmount, lockedCouponId, requestId, orderNo);
         orderMapper.insert(order);
+        // 事务提交后由 AdminOrderListener 写管理端全状态索引；写失败只记日志，不影响下单
+        events.publishEvent(AdminOrderEvent.created(order));
         return order;
     }
 
@@ -510,6 +515,8 @@ public class OrderService {
         Order order = newOrder(userId, merchantId, pricing.items(), originalAmount,
                 discountAmount, payAmount, lockedCouponId, requestId, orderNo);
         orderMapper.insert(order);
+        // 购物车与单菜品走同一条事件：管理端索引按 order_no upsert，重复事件不会多行
+        events.publishEvent(AdminOrderEvent.created(order));
         return order;
     }
 
@@ -794,18 +801,25 @@ public class OrderService {
      * @return true 本次真正关掉了；false 说明状态已经不是待支付，什么都没改
      */
     private boolean close(Order o, int targetStatus, boolean requireDeadlinePassed) {
+        LocalDateTime closedAt = LocalDateTime.now();
         LambdaUpdateWrapper<Order> guard = new LambdaUpdateWrapper<Order>()
                 .eq(Order::getUserId, o.getUserId())
                 .eq(Order::getOrderNo, o.getOrderNo())
                 .eq(Order::getStatus, Order.WAIT_PAY)
                 .set(Order::getStatus, targetStatus)
-                .set(Order::getClosedAt, LocalDateTime.now());
+                .set(Order::getClosedAt, closedAt);
         if (requireDeadlinePassed) {
             guard.lt(Order::getPayDeadline, LocalDateTime.now());
         }
         if (orderMapper.update(null, guard) == 0) {
             return false;
         }
+
+        // 条件更新不回填实体，给管理端索引事件补上关单后的状态与时间；
+        // AFTER_COMMIT 监听器按 order_no upsert，写失败只记日志，不影响关单。
+        o.setStatus(targetStatus);
+        o.setClosedAt(closedAt);
+        events.publishEvent(AdminOrderEvent.closed(o));
 
         releaseCoupon(o.getOrderNo(), o.getUserId());
         // 多菜品：按明细逐件回补；旧单 items_json 为空时 resolve 会回退到 product_id/quantity

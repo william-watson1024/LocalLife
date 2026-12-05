@@ -335,6 +335,33 @@ CREATE TABLE IF NOT EXISTS `merchant_order` (
   KEY `idx_merchant_refund` (`merchant_id`, `refund_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家订单售后读模型';
 
+-- 管理端全状态订单索引：按 order_no 一单一条，覆盖 10 待支付 … 80 已退款。
+-- 与 merchant_order 的区别：这里连待支付/取消/超时的订单也有行，管理端不再只能看到已支付后的订单。
+-- 派生数据，权威仍是 orders 分片与 payment_refund；写入由下单/关单/支付/核销/退款事件提交后 upsert。
+-- 历史待支付/取消/超时订单由 db/migrate/030-admin-order-index.sql 说明：无索引、不回填。
+CREATE TABLE IF NOT EXISTS `admin_order_index` (
+  `order_no`      VARCHAR(32)   NOT NULL,
+  `user_id`       BIGINT        NULL,
+  `merchant_id`   BIGINT        NOT NULL,
+  `product_title` VARCHAR(64)   NOT NULL,
+  `quantity`      INT           NOT NULL,
+  `pay_amount`    DECIMAL(10,2) NOT NULL,
+  `order_status`  TINYINT       NOT NULL COMMENT '10待支付 20已支付 30已取消 40已超时 50异常 60已核销 70退款中 80已退款',
+  `refund_status` TINYINT       NULL COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工 5已人工处理',
+  `refund_reason` VARCHAR(32)   NULL COMMENT 'USER_CANCEL / DUPLICATE_PAY / ORDER_CLOSED',
+  `items_json`    MEDIUMTEXT    NULL COMMENT '多菜品明细 JSON；为空时按摘要字段回退',
+  `created_at`    DATETIME      NULL,
+  `paid_at`       DATETIME      NULL,
+  `verified_at`   DATETIME      NULL,
+  `closed_at`     DATETIME      NULL,
+  `refunded_at`   DATETIME      NULL,
+  `updated_at`    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_status_created` (`order_status`, `created_at`),
+  KEY `idx_merchant_paid` (`merchant_id`, `paid_at`),
+  KEY `idx_user_created` (`user_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端全状态订单索引';
+
 -- 商家结算账单：按核销日把一个商家当天的已核销订单归集成一条。
 -- 只记账，不做真实分账/打款；(merchant_id, period_date) 唯一，重跑不覆盖已生成的账单。
 CREATE TABLE IF NOT EXISTS `merchant_settlement` (

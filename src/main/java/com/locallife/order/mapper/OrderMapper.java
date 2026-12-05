@@ -15,11 +15,12 @@ public interface OrderMapper extends BaseMapper<Order> {
     /**
      * 兜底扫描：截止时间早于 before、还停在待支付的订单。
      * <p>
-     * 只取关单需要的列，含定位写入分片的 user_id 和多菜品回补所需的 items_json。
+     * 只取关单需要的列，含定位写入分片的 user_id、多菜品回补所需的 items_json，
+     * 以及管理端订单索引事件要用的 merchant_id / pay_amount / created_at。
      * 走 {@code idx_status_deadline (status, pay_deadline)}。
      */
-    @Select("SELECT id, user_id, order_no, product_id, product_title, quantity, original_amount, " +
-            "items_json FROM orders " +
+    @Select("SELECT id, user_id, order_no, merchant_id, product_id, product_title, quantity, " +
+            "original_amount, pay_amount, items_json, created_at FROM orders " +
             "WHERE status = 10 AND pay_deadline < #{before} " +
             "ORDER BY pay_deadline LIMIT #{limit}")
     List<Order> findExpired(@Param("before") LocalDateTime before, @Param("limit") int limit);
