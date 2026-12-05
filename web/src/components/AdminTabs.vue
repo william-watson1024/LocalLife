@@ -32,6 +32,8 @@ function active(path) {
 <style scoped>
 .admin-tabs {
   display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
   gap: 8px;
   margin: 0;
   overflow-x: auto;

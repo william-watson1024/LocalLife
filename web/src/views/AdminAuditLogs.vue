@@ -264,7 +264,7 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="70" fixed="right">
+          <el-table-column label="操作" width="90" fixed="right">
             <template #default="{ row }">
               <button class="btn-text" @click="openDetail(row)">详情</button>
             </template>

@@ -44,13 +44,13 @@ function logout() {
 }
 
 .admin-header-inner {
-  max-width: 1180px;
+  max-width: 1360px;
   margin: 0 auto;
   min-height: 64px;
   padding: 0 24px;
   display: flex;
   align-items: center;
-  gap: 26px;
+  gap: 16px;
 }
 
 .admin-brand { flex: 0 0 auto; }
@@ -68,9 +68,11 @@ function logout() {
 
 .admin-header-user {
   margin-left: auto;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 14px;
+  white-space: nowrap;
 }
 .admin-user-name {
   font-size: 12px;
