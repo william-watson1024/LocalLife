@@ -386,8 +386,13 @@ export const adminApi = {
     onUnauthorized: () => {}
   }),
 
-  me: () => adminRequest('/admin/auth/me'),
-  changePassword: (d) => adminRequest('/admin/auth/password', { method: 'PUT', body: d }),
+  // 这两个接口由页面内联展示错误，关掉全局 toast 避免和页面提示重复
+  me: () => adminRequest('/admin/auth/me', { silent: true }),
+  changePassword: (d) => adminRequest('/admin/auth/password', {
+    method: 'PUT',
+    body: d,
+    silent: true
+  }),
 
   // 管理员账号（仅超级管理员，后端按角色再校验一次）
   admins: (params) => adminRequest('/admin/admins?' + qs(params)),

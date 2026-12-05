@@ -18,7 +18,8 @@ const tabs = [
   { path: '/admin/refunds', label: '退款处理', roles: [1, 3] },
   { path: '/admin/recon-diffs', label: '对账差异', roles: [1, 3] },
   { path: '/admin/settlements', label: '结算', roles: [1, 3] },
-  { path: '/admin/audit-logs', label: '审计日志', roles: [1] }
+  { path: '/admin/audit-logs', label: '审计日志', roles: [1] },
+  { path: '/admin/admins', label: '管理员账号', roles: [1] }
 ]
 
 const role = computed(() => normalizeAdminRole(adminAuth.admin?.role))

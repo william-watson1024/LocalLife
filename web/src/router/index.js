@@ -41,6 +41,7 @@ const routes = [
   { path: '/admin/recon-diffs', component: () => import('../views/AdminReconDiffs.vue'), meta: { title: '对账差异', admin: true, roles: [1, 3] } },
   { path: '/admin/settlements', component: () => import('../views/AdminSettlements.vue'), meta: { title: '平台结算', admin: true, roles: [1, 3] } },
   { path: '/admin/audit-logs', component: () => import('../views/AdminAuditLogs.vue'), meta: { title: '操作审计', admin: true, roles: [1] } },
+  { path: '/admin/admins', component: () => import('../views/AdminAdmins.vue'), meta: { title: '管理员账号', admin: true, roles: [1] } },
   // 商户端独立登录：public 只表示不要求 C 端 token，页面自己判断商户登录态。
   // merchant: true 让 App.vue 隐藏 C 端导航；新增商户页时记得带上这个标记。
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },

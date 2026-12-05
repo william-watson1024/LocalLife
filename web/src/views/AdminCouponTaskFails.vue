@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api } from '../api'
+import { api, adminApi } from '../api'
 import PageState from '../components/PageState.vue'
 
 const router = useRouter()
@@ -102,7 +102,8 @@ async function searchMerchants(query) {
   const seq = ++merchantSeq
   merchantLoading.value = true
   try {
-    const res = await api.merchants({ keyword: query || '', page: 1, size: 20 })
+    // 管理端没有 C 端 token，商家下拉必须走管理端接口
+    const res = await adminApi.adminMerchants({ keyword: query || '', page: 1, size: 20 })
     if (seq !== merchantSeq) return
     merchants.value = res.records
   } catch { /* 已提示 */ } finally {

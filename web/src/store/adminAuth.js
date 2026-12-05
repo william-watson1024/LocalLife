@@ -73,6 +73,21 @@ export const adminAuth = reactive({
     localStorage.setItem(USER_KEY, JSON.stringify(this.admin))
   },
 
+  /**
+   * /me 或管理员账号页改完自己的资料后同步缓存，
+   * 避免顶栏姓名/角色还停留在登录时那份。
+   */
+  updateAdmin(data) {
+    if (!this.admin || !data) return
+    this.admin = {
+      adminId: data.adminId !== undefined ? data.adminId : this.admin.adminId,
+      username: data.username !== undefined ? data.username : this.admin.username,
+      name: data.name !== undefined ? data.name : this.admin.name,
+      role: data.role !== undefined ? normalizeAdminRole(data.role) : this.admin.role
+    }
+    localStorage.setItem(USER_KEY, JSON.stringify(this.admin))
+  },
+
   logout() {
     this.token = ''
     this.admin = null

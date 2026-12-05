@@ -23,7 +23,10 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    me.value = await adminApi.me()
+    const data = await adminApi.me()
+    me.value = data
+    // 顶栏/tab 读的是 adminAuth，账号资料有更新时同步过去
+    adminAuth.updateAdmin(data)
   } catch (e) {
     // 401 已由请求层清 adminAuth 并跳登录页，这里只处理其它失败
     if (e?.unauthorized) return
