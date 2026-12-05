@@ -1,8 +1,21 @@
 import { ElMessage } from 'element-plus'
 import { auth } from '../store/auth'
 import { merchantAuth } from '../store/merchantAuth'
+import { adminAuth } from '../store/adminAuth'
+import router from '../router'
 
 const BASE = '/api'
+
+/**
+ * 管理端 401：只清管理端登录态，跳管理端登录页。
+ * 绝不能清 C 端 auth 或商户 auth —— 三个端是独立会话，管理端过期不应顶掉另外两个。
+ */
+function onAdminUnauthorized() {
+  adminAuth.logout()
+  if (router.currentRoute.value.path !== '/admin/login') {
+    router.replace('/admin/login').catch(() => {})
+  }
+}
 
 function makeError(message, status, extra = {}) {
   const err = new Error(message)
@@ -105,11 +118,13 @@ function filenameFromDisposition(header) {
 /**
  * 文件下载：导出接口成功时返回 xlsx 二进制，业务失败仍可能是 HTTP 200 + JSON。
  * 所以先看 content-type，失败时按普通响应解析 message；成功时返回 blob 和文件名。
- * 401 与普通请求一致：清登录态，交给路由守卫回管理端登录页。
+ * token 不传时沿用 C 端 token；管理端导出显式传 admin token 和 onUnauthorized，
+ * 401 时只清管理端登录态。
  */
-async function requestBlob(path) {
+async function requestBlob(path, { token, onUnauthorized } = {}) {
   const headers = {}
-  if (auth.token) headers.Authorization = 'Bearer ' + auth.token
+  const usedToken = token !== undefined ? token : auth.token
+  if (usedToken) headers.Authorization = 'Bearer ' + usedToken
 
   let res
   try {
@@ -123,7 +138,8 @@ async function requestBlob(path) {
     let payload = null
     try { payload = await res.json() } catch { /* ignore */ }
     if (res.status === 401 || payload?.code === 401) {
-      auth.logout()
+      if (onUnauthorized) onUnauthorized()
+      else auth.logout()
       ElMessage.warning('登录已过期')
       throw makeError('unauthorized', 401, { code: 401, unauthorized: true })
     }
@@ -134,6 +150,15 @@ async function requestBlob(path) {
     blob: await res.blob(),
     filename: filenameFromDisposition(res.headers.get('content-disposition'))
   }
+}
+
+/** 管理端请求：Bearer 用 admin token；401 只清 adminAuth。 */
+function adminRequest(path, opts = {}) {
+  return request(path, {
+    ...opts,
+    token: adminAuth.token,
+    onUnauthorized: onAdminUnauthorized
+  })
 }
 
 export const api = {
@@ -187,57 +212,65 @@ export const api = {
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),
   paymentState: (no) => request('/payments/' + no),
 
-  refunds: (params) => request('/payments/refunds?' + qs(params)),
+  // 退款查询虽然挂在 /payments 下，但后端要求管理员身份，必须带 admin token
+  refunds: (params) => adminRequest('/payments/refunds?' + qs(params)),
   // 退款「需人工」单的人工处理：后端只改该 orderNo 下 status=4 的记录
-  resolveRefund: (orderNo) => request('/admin/refunds/' + encodeURIComponent(orderNo) + '/resolve', {
+  resolveRefund: (orderNo) => adminRequest('/admin/refunds/' + encodeURIComponent(orderNo) + '/resolve', {
     method: 'POST'
   }),
 
   // 平台后台：商家管理（列表 + 启停）
-  adminMerchants: (params) => request('/admin/merchants?' + qs(params)),
-  adminUpdateMerchantStatus: (id, status) => request('/admin/merchants/' + id + '/status', {
+  adminMerchants: (params) => adminRequest('/admin/merchants?' + qs(params)),
+  adminUpdateMerchantStatus: (id, status) => adminRequest('/admin/merchants/' + id + '/status', {
     method: 'PATCH',
     body: { status }
   }),
 
   // 平台后台：商家结算账单（列表 + 手动补生成 + 标记已打款，只记账不划款）
-  adminSettlements: (params) => request('/admin/settlements?' + qs(params)),
-  generateSettlements: (date) => request(
+  adminSettlements: (params) => adminRequest('/admin/settlements?' + qs(params)),
+  generateSettlements: (date) => adminRequest(
     '/admin/settlements/generate?date=' + encodeURIComponent(date),
     { method: 'POST' }
   ),
-  paySettlement: (id) => request('/admin/settlements/' + id + '/pay', { method: 'POST' }),
+  paySettlement: (id) => adminRequest('/admin/settlements/' + id + '/pay', { method: 'POST' }),
 
   // 平台后台：对账差异（列表 + 人工标记为已处理/忽略）
-  adminReconDiffs: (params) => request('/admin/recon-diffs?' + qs(params)),
-  adminUpdateReconDiffStatus: (id, status) => request('/admin/recon-diffs/' + id + '/status', {
+  adminReconDiffs: (params) => adminRequest('/admin/recon-diffs?' + qs(params)),
+  adminUpdateReconDiffStatus: (id, status) => adminRequest('/admin/recon-diffs/' + id + '/status', {
     method: 'PATCH',
     body: { status }
   }),
 
   // 后台发券失败：列表、KPI、任务详情、失败明细分页与导出
-  adminCouponTasks: (params) => request('/admin/coupon-tasks?' + qs(params)),
-  adminCouponTaskStats: (params) => request('/admin/coupon-tasks/stats?' + qs(params)),
-  adminCouponTask: (id) => request('/admin/coupon-tasks/' + id),
-  adminCouponTaskFailures: (id, params) => request(
+  adminCouponTasks: (params) => adminRequest('/admin/coupon-tasks?' + qs(params)),
+  adminCouponTaskStats: (params) => adminRequest('/admin/coupon-tasks/stats?' + qs(params)),
+  adminCouponTask: (id) => adminRequest('/admin/coupon-tasks/' + id),
+  adminCouponTaskFailures: (id, params) => adminRequest(
     '/admin/coupon-tasks/' + id + '/failures?' + qs(params)
   ),
-  adminCouponTaskFailuresCursor: (id, params) => request(
+  adminCouponTaskFailuresCursor: (id, params) => adminRequest(
     '/admin/coupon-tasks/' + id + '/failures/cursor?' + qs(params)
   ),
   adminDownloadCouponTaskFailures: async (id, status) => {
     const query = status === undefined || status === null || status === ''
       ? ''
       : '?status=' + encodeURIComponent(status)
+    const headers = adminAuth.token
+      ? { Authorization: 'Bearer ' + adminAuth.token }
+      : {}
     const res = await fetch(BASE + '/admin/coupon-tasks/' + id + '/failures/export' + query, {
-      headers: { Authorization: 'Bearer ' + auth.token }
+      headers
     })
     const contentType = res.headers.get('content-type') || ''
     // 业务失败也返回 HTTP 200，只是 content-type 变成 JSON，不能直接当 xlsx 下载
     if (!res.ok || contentType.includes('application/json')) {
       let payload = null
       try { payload = await res.json() } catch { /* ignore */ }
-      throw makeError(payload?.message || '导出失败', res.status)
+      if (res.status === 401 || payload?.code === 401) {
+        onAdminUnauthorized()
+        throw makeError('登录已过期', 401, { code: 401, unauthorized: true })
+      }
+      throw makeError(payload?.message || '导出失败', res.status, { code: payload?.code })
     }
     return res.blob()
   },
@@ -338,49 +371,82 @@ export const notificationApi = {
 }
 
 /**
- * 管理端独立登录：账号仍是 user 表（is_admin=1），但入口与 C 端 api.login 分开。
- * 后端只给管理员签发 token；密码错误、非管理员、限流错误都由登录页内联展示，
- * 所以 silent 关掉全局 toast，避免和页面里的错误提示重复。
+ * 管理端接口：全部带 adminAuth 的独立 token（ll_admin_token），不走 C 端 auth。
+ * 401 只清管理端登录态并回 /admin/login，C 端和商户端登录态不受影响。
+ * 登录接口本身没有管理端 token，用普通 request 并显式清空 token：
+ * 既不会误带 C 端 token，也不会在异常响应时把 C 端 auth 清掉。
+ * 密码错误、非管理员、限流错误都由登录页内联展示，所以 silent 关掉全局 toast。
  */
 export const adminApi = {
-  login: (d) => request('/admin/auth/login', { method: 'POST', body: d, silent: true }),
+  login: (d) => request('/admin/auth/login', {
+    method: 'POST',
+    body: d,
+    silent: true,
+    token: '',
+    onUnauthorized: () => {}
+  }),
+
+  // 这两个接口由页面内联展示错误，关掉全局 toast 避免和页面提示重复
+  me: () => adminRequest('/admin/auth/me', { silent: true }),
+  changePassword: (d) => adminRequest('/admin/auth/password', {
+    method: 'PUT',
+    body: d,
+    silent: true
+  }),
+
+  // 管理员账号（仅超级管理员，后端按角色再校验一次）
+  admins: (params) => adminRequest('/admin/admins?' + qs(params)),
+  createAdmin: (d) => adminRequest('/admin/admins', { method: 'POST', body: d }),
+  updateAdmin: (id, d) => adminRequest('/admin/admins/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: d
+  }),
+  resetAdminPassword: (id, d) => adminRequest(
+    '/admin/admins/' + encodeURIComponent(id) + '/reset-password',
+    { method: 'POST', body: d }
+  ),
 
   // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
-  dashboard: (params) => request('/admin/dashboard?' + qs(params)),
+  dashboard: (params) => adminRequest('/admin/dashboard?' + qs(params)),
   // 管理端订单查询：只读列表与详情，不提供退款/关单操作
-  orders: (params) => request('/admin/orders?' + qs(params)),
-  orderDetail: (orderNo) => request('/admin/orders/' + encodeURIComponent(orderNo)),
+  orders: (params) => adminRequest('/admin/orders?' + qs(params)),
+  orderDetail: (orderNo) => adminRequest('/admin/orders/' + encodeURIComponent(orderNo)),
 
   // 管理端用户管理：列表 / 详情 / 启停；管理员账号由后端拒绝禁用
-  users: (params) => request('/admin/users?' + qs(params)),
-  userDetail: (id) => request('/admin/users/' + encodeURIComponent(id)),
-  updateUserStatus: (id, status) => request(
+  users: (params) => adminRequest('/admin/users?' + qs(params)),
+  userDetail: (id) => adminRequest('/admin/users/' + encodeURIComponent(id)),
+  updateUserStatus: (id, status) => adminRequest(
     '/admin/users/' + encodeURIComponent(id) + '/status',
     { method: 'PATCH', body: { status } }
   ),
 
   // 管理端评价管理：列表 / 隐藏或恢复；隐藏=1，恢复=0，后端重算商家评分
-  reviews: (params) => request('/admin/reviews?' + qs(params)),
-  updateReviewStatus: (id, status) => request(
+  reviews: (params) => adminRequest('/admin/reviews?' + qs(params)),
+  updateReviewStatus: (id, status) => adminRequest(
     '/admin/reviews/' + encodeURIComponent(id) + '/status',
     { method: 'PATCH', body: { status } }
   ),
 
   // 商家详情与单店佣金率：commissionRate 传 null 表示恢复全局配置
-  merchantDetail: (id) => request('/admin/merchants/' + encodeURIComponent(id)),
-  updateMerchantCommission: (id, commissionRate) => request(
+  merchantDetail: (id) => adminRequest('/admin/merchants/' + encodeURIComponent(id)),
+  updateMerchantCommission: (id, commissionRate) => adminRequest(
     '/admin/merchants/' + encodeURIComponent(id) + '/commission',
     { method: 'PATCH', body: { commissionRate } }
   ),
+  // AdminOrders 的商家下拉历史调用名；与 api.adminMerchants 同一接口
+  adminMerchants: (params) => adminRequest('/admin/merchants?' + qs(params)),
 
   // 操作审计日志：只读分页；from/to 为 yyyy-MM-dd 闭区间，success 传 0/1
-  auditLogs: (params) => request('/admin/audit-logs?' + qs(params)),
+  auditLogs: (params) => adminRequest('/admin/audit-logs?' + qs(params)),
 
   // 结算账单导出：按当前筛选下载 xlsx，返回 { blob, filename }
-  exportSettlements: (params) => requestBlob('/admin/settlements/export?' + qs(params)),
+  exportSettlements: (params) => requestBlob('/admin/settlements/export?' + qs(params), {
+    token: adminAuth.token,
+    onUnauthorized: onAdminUnauthorized
+  }),
 
   // 批量标记打款：后端返回 { paid, skipped }
-  paySettlementsBatch: (ids) => request('/admin/settlements/pay-batch', {
+  paySettlementsBatch: (ids) => adminRequest('/admin/settlements/pay-batch', {
     method: 'POST',
     body: { ids }
   })

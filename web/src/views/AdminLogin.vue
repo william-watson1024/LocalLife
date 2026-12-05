@@ -3,12 +3,12 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '../api'
-import { auth } from '../store/auth'
+import { adminAuth, isAdminRole } from '../store/adminAuth'
 import SliderCaptcha from '../components/SliderCaptcha.vue'
 
 const router = useRouter()
 
-const form = ref({ phone: '', password: '' })
+const form = ref({ username: '', password: '' })
 const loading = ref(false)
 const errorText = ref('')
 
@@ -26,23 +26,23 @@ function onSliderPass(token) {
 
 async function submit(loginPassToken) {
   errorText.value = ''
-  if (!form.value.phone.trim()) return ElMessage.warning('请输入管理员账号')
+  if (!form.value.username.trim()) return ElMessage.warning('请输入管理员账号')
   if (!form.value.password) return ElMessage.warning('请输入密码')
 
   loading.value = true
   try {
     const payload = {
-      phone: form.value.phone.trim(),
+      username: form.value.username.trim(),
       password: form.value.password
     }
     if (loginPassToken) payload.passToken = loginPassToken
     const data = await adminApi.login(payload)
-    // 后端已按 is_admin 校验；这里只做兜底，避免异常数据把普通用户送进管理端。
-    if (!data?.isAdmin) {
-      errorText.value = '非管理员账号，请使用用户端登录'
+    // 后端只给管理员签发 token；这里再兜底校验一次，避免异常数据进入管理端。
+    if (!data?.token || !isAdminRole(data.role)) {
+      errorText.value = '管理员身份校验失败，请使用管理员账号登录'
       return
     }
-    auth.login(data)
+    adminAuth.login(data)
     ElMessage.success('欢迎回来')
     router.replace('/admin/dashboard')
   } catch (e) {
@@ -77,19 +77,19 @@ async function submit(loginPassToken) {
 
       <p class="admin-login-sub">
         平台运营与财务的独立入口，仅管理员账号可进入。<br />
-        用户端账号请返回用户端登录。
+        管理端登录态已独立，此前在用户端登录的管理员也需要在这里重新登录。
       </p>
 
       <el-form label-position="top" @submit.prevent="submit()">
         <el-form-item label="管理员账号">
-          <el-input v-model="form.phone" placeholder="手机号 / 管理员账号"
-                    maxlength="32" size="large" />
+          <el-input v-model="form.username" placeholder="管理员账号"
+                    maxlength="32" size="large" autocomplete="username" />
         </el-form-item>
 
         <el-form-item label="密码">
           <el-input v-model="form.password" type="password" show-password
                     placeholder="登录密码" maxlength="32" size="large"
-                    @keyup.enter="submit()" />
+                    autocomplete="current-password" @keyup.enter="submit()" />
         </el-form-item>
       </el-form>
 

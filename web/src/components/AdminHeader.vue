@@ -1,14 +1,18 @@
 <script setup>
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { auth } from '../store/auth'
+import { adminAuth, adminRoleText } from '../store/adminAuth'
 import AdminTabs from './AdminTabs.vue'
 
 const router = useRouter()
 
-// 管理端退出只清 C 端登录态（管理员 token 就是 C 端 token，只是入口不同），
-// 然后回管理端登录页，而不是 C 端 /login。
+// 管理端身份只来自 adminAuth；退出只清管理端 token，不碰 C 端 / 商户端登录态。
+const admin = computed(() => adminAuth.admin)
+const displayName = computed(() => admin.value?.name || admin.value?.username || '管理员')
+const roleText = computed(() => adminRoleText(admin.value?.role))
+
 function logout() {
-  auth.logout()
+  adminAuth.logout()
   router.replace('/admin/login')
 }
 </script>
@@ -26,7 +30,9 @@ function logout() {
       <AdminTabs />
 
       <div class="admin-header-user">
-        <span class="admin-user-name">{{ auth.user?.nickname || '管理员' }}</span>
+        <span class="admin-user-name">{{ displayName }}</span>
+        <span class="admin-role-tag">{{ roleText }}</span>
+        <router-link to="/admin/profile" class="admin-user-link">修改密码</router-link>
         <button type="button" class="btn-ghost admin-logout" @click="logout">退出</button>
       </div>
     </div>
@@ -71,14 +77,31 @@ function logout() {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   white-space: nowrap;
 }
 .admin-user-name {
   font-size: 12px;
   letter-spacing: .06em;
-  color: var(--text-3);
+  color: var(--text-2);
 }
+.admin-role-tag {
+  padding: 2px 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: rgba(201, 162, 39, .08);
+  color: var(--gold-4);
+  font-size: 10px;
+  letter-spacing: .1em;
+}
+.admin-user-link {
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: var(--text-3);
+  text-decoration: none;
+  transition: color .2s ease;
+}
+.admin-user-link:hover { color: var(--gold-4); }
 .admin-logout { padding: 7px 16px; }
 
 @media (max-width: 860px) {
@@ -88,5 +111,6 @@ function logout() {
     padding: 10px 16px;
   }
   .admin-header-user { margin-left: auto; }
+  .admin-user-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
 }
 </style>
