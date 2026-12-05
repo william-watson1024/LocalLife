@@ -57,11 +57,10 @@ function active(path) {
 .admin-tabs {
   display: flex;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 .admin-tabs::-webkit-scrollbar { display: none; }
 .admin-tab {

@@ -53,13 +53,20 @@ function logout() {
   max-width: 1360px;
   margin: 0 auto;
   min-height: 64px;
-  padding: 0 24px;
+  padding: 8px 24px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
 }
 
-.admin-brand { flex: 0 0 auto; }
+/* 管理端 tab 已有 14 个，单行会挤掉右侧管理员/退出；tab 独占第二行并允许换行。 */
+.admin-tabs {
+  order: 3;
+  flex: 1 1 100%;
+}
+
+.admin-brand { flex: 0 0 auto; order: 1; }
 .admin-brand-sep { color: var(--text-3); font-size: 13px; }
 .admin-brand-tag {
   padding: 2px 9px;
@@ -74,6 +81,7 @@ function logout() {
 
 .admin-header-user {
   margin-left: auto;
+  order: 2;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
