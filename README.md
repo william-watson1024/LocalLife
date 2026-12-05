@@ -65,6 +65,13 @@ docker cp db\migrate\006-claim-attempt-id.sql ll-mysql:/tmp/006.sql
 docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/006.sql"
 ```
 
+商家演示数据（30 个店长账号、30 个下架菜品、6 个售罄套餐）在已有数据卷上同样用 `docker cp` + 重定向执行，可重复执行：
+
+```powershell
+docker cp db\migrate\014-merchant-demo-data.sql ll-mysql:/tmp/014.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/014.sql"
+```
+
 ID 规则见 `docs/300-系统架构/310-外部ID与幂等键规范.md`；存量 Redis 里旧大小写 key
 需要等 TTL 或按该文档清理。
 
@@ -144,3 +151,15 @@ Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余
 phone 列存的是字符串 dmin，不满足手机号正则，**只能登录、不能注册**，也不会收到短信。
 
 > 上线前请从 seed.sql 删除，或直接把这条记录从库里删掉。
+
+### 商家演示账号
+
+| 项 | 值 |
+| --- | --- |
+| 手机号 | 13800000001 - 13800000030 |
+| 密码 | merchant123 |
+| 覆盖 | 30 家商家各一个店长，手机号后缀与 `merchant.id` 一致（13800000001 是商家 1 蜀九香店长） |
+| 来源 | `db/init/seed.sql` 内置；已有数据卷执行 `db/migrate/014-merchant-demo-data.sql` 补齐（此前只有 13800000001） |
+| 状态 | `merchant_staff.status = 0`（正常） |
+
+仅用于本地演示，上线前必须删除这些账号或改掉统一密码。
