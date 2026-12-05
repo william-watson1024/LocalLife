@@ -3,6 +3,7 @@ package com.locallife.common.config;
 import com.locallife.auth.AuthInterceptor;
 import com.locallife.common.security.AdminAuditInterceptor;
 import com.locallife.common.security.AdminAuthInterceptor;
+import com.locallife.common.security.AdminPermissionInterceptor;
 import com.locallife.merchant.auth.MerchantAuthInterceptor;
 import com.locallife.merchant.auth.MerchantPermissionInterceptor;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,7 @@ public class WebConfig implements WebMvcConfigurer {
     private final AuthInterceptor authInterceptor;
     private final AdminAuthInterceptor adminAuthInterceptor;
     private final AdminAuditInterceptor adminAuditInterceptor;
+    private final AdminPermissionInterceptor adminPermissionInterceptor;
     private final MerchantAuthInterceptor merchantAuthInterceptor;
     private final MerchantPermissionInterceptor merchantPermissionInterceptor;
 
@@ -39,6 +41,12 @@ public class WebConfig implements WebMvcConfigurer {
 
         // 审计注册在管理端身份之后：preHandle 依赖 AdminContext 取操作人，管理端登录没有身份，排除。
         registry.addInterceptor(adminAuditInterceptor)
+                .addPathPatterns("/api/admin/**")
+                .excludePathPatterns("/api/admin/auth/login");
+
+        // 角色权限排在审计之后：无权限的写请求也会走审计的 afterCompletion 记成功=0，
+        // 同时必须排在 AdminAuth 之后，否则读不到 AdminContext 里的 role。
+        registry.addInterceptor(adminPermissionInterceptor)
                 .addPathPatterns("/api/admin/**")
                 .excludePathPatterns("/api/admin/auth/login");
 
