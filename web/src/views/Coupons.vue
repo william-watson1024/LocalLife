@@ -120,8 +120,14 @@ function titleOf(c) {
   return `满 ${Number(c.thresholdAmount)} 减 ${Number(c.discountAmount)} 券`
 }
 
+// 平台券的 merchantId 为 null：模板卡片上显示短商家名，我的券里显示完整适用范围
+function scopeShort(row) {
+  if (row?.merchantId == null) return '全平台通用'
+  return row.merchantName || '指定门店'
+}
+
 function scopeText(c) {
-  if (c.merchantId == null) return '平台通用'
+  if (c.merchantId == null) return '全平台通用'
   return c.merchantName ? `仅限「${c.merchantName}」使用` : '仅限指定门店使用'
 }
 
@@ -174,7 +180,7 @@ onUnmounted(() => {
                   <span class="flash-badge">秒杀</span>
                 </div>
                 <div class="ticket-meta">
-                  {{ t.merchantName || '平台通用' }} ·
+                  {{ scopeShort(t) }} ·
                   每人限领 {{ limitOf(t) }} 张 · 已领 {{ claimed(t) }} 张 · 剩余 {{ Math.max(0, remain(t)) }} 张
                 </div>
                 <div class="ticket-countdown">{{ countdownText(t) }}</div>
@@ -203,7 +209,7 @@ onUnmounted(() => {
               <div>
                 <div class="ticket-title">{{ t.title }}</div>
                 <div class="ticket-meta">
-                  有效期 {{ t.validDays }} 天 · 每人限领 {{ limitOf(t) }} 张 · 已领 {{ claimed(t) }} 张 · 剩余 {{ Math.max(0, remain(t)) }} 张
+                  {{ scopeShort(t) }} · 有效期 {{ t.validDays }} 天 · 每人限领 {{ limitOf(t) }} 张 · 已领 {{ claimed(t) }} 张 · 剩余 {{ Math.max(0, remain(t)) }} 张
                 </div>
               </div>
               <button class="btn-gold" style="align-self:flex-start;padding:7px 18px;font-size:12px"

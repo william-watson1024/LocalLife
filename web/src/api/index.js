@@ -179,6 +179,13 @@ export const api = {
   product: (id) => request('/products/' + id),
 
   couponTemplates: (params) => request('/coupons/templates?' + qs(params)),
+  // C 端平台运营位：活动横幅与公告。首页展示用，失败静默，不能挡住商家列表。
+  activities: (params, opts = {}) => request('/activities?' + qs(params), {
+    silent: !!opts.silent
+  }),
+  announcements: (params, opts = {}) => request('/announcements?' + qs(params), {
+    silent: !!opts.silent
+  }),
   couponDetail: (id) => request('/coupons/templates/' + encodeURIComponent(id), { silent: true }),
   myCoupons: (params) => request('/coupons/mine?' + qs(params)),
   receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
