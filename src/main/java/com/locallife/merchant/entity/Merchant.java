@@ -1,6 +1,7 @@
 package com.locallife.merchant.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -30,7 +31,9 @@ public class Merchant {
     /**
      * 单店佣金率（0-1，4 位小数）。非空时覆盖全局配置 {@code settlement.commission-rate}；
      * NULL 表示该店沿用全局费率。只影响之后生成的结算账单。
+     * 不返回给 C 端：管理端详情走 DTO；实体直接序列化在 /api/merchants。
      */
+    @JsonIgnore
     private BigDecimal commissionRate;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
