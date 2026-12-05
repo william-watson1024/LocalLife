@@ -23,7 +23,10 @@ public class Merchant {
     private Integer hasPrivateRoom;
     private Integer metroDistanceM;
     private Integer spicyLevel;
+    /** 平台账号状态：0 停用 / 1 正常。管理端停用、商户登录、MerchantGuard 只看它。 */
     private Integer status;
+    /** 开业状态：0 待开业 / 1 营业中 / 2 停业。C 端展示只看营业中。 */
+    private Integer openStatus;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createdAt;
     @TableField(fill = FieldFill.INSERT_UPDATE)

@@ -36,7 +36,9 @@ public class MerchantService {
                                      PageQuery query) {
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
         LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
+                // 平台账号正常只代表能登录；C 端只展示真正开门营业的店
                 .eq(Merchant::getStatus, 1)
+                .eq(Merchant::getOpenStatus, 1)
                 .eq(StringUtils.hasText(category), Merchant::getCategory, category)
                 .le(maxAvgPrice != null, Merchant::getAvgPrice, maxAvgPrice)
                 .ge(minRating != null, Merchant::getRating, minRating)
@@ -61,13 +63,17 @@ public class MerchantService {
 
     public Merchant detail(Long id) {
         Merchant m = merchantMapper.selectById(id);
-        if (m == null || m.getStatus() == null || m.getStatus() != 1) {
+        // 停用、待开业、停业对 C 端都是「不存在」，不暴露商家的账号状态
+        if (m == null || m.getStatus() == null || m.getStatus() != 1
+                || m.getOpenStatus() == null || m.getOpenStatus() != 1) {
             throw new BizException(ResultCode.NOT_FOUND, "merchant not found");
         }
         return m;
     }
 
     public PageResult<Product> products(Long merchantId, PageQuery query) {
+        // 商家详情不可见时，店内套餐也不该能被单独翻出来；统一走 detail 的 NOT_FOUND
+        detail(merchantId);
         return PageResult.of(productMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<Product>()
                         .eq(Product::getMerchantId, merchantId)

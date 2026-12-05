@@ -65,7 +65,10 @@ public class MerchantAuthService {
     }
 
     /**
-     * 商家自助注册：不领 C 端账号、不经管理员审核，建完店铺即生效并直接签发商户 token。
+     * 商家自助注册：不领 C 端账号、不经管理员审核，建完店铺即可登录并直接签发商户 token。
+     * <p>
+     * 账号状态直接是 1（能登录），但开业状态是 0（待开业）：新店没有评价、资料也可能不全，
+     * 需要商家在门店资料页完善后自己点「开业」，C 端才会展示。这两个状态互不替代。
      * <p>
      * 顺序是先验码、再查重：验证码一次性，没拿到码的人没法从「手机号已注册」这个提示里
      * 探测别人是否已经开店；这也和 C 端 {@code UserService.register} 保持一致。
@@ -93,11 +96,15 @@ public class MerchantAuthService {
         merchant.setBusinessHours("");
         merchant.setTags("");
         merchant.setAvgPrice(BigDecimal.ZERO);
-        merchant.setRating(new BigDecimal("5.0"));
+        // 新店没有真实评价，展示「暂无评分」，不能假装 5.0
+        merchant.setRating(BigDecimal.ZERO);
         merchant.setHasPrivateRoom(0);
         merchant.setMetroDistanceM(0);
         merchant.setSpicyLevel(0);
+        // status 是平台账号状态：注册即正常，允许登录完善资料
         merchant.setStatus(1);
+        // 开业状态待完善：C 端在商家点击「开业」前不展示
+        merchant.setOpenStatus(0);
         merchantMapper.insert(merchant);
 
         MerchantStaff staff = new MerchantStaff();
