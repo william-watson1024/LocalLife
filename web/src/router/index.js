@@ -83,6 +83,9 @@ router.beforeEach((to) => {
     if (allowedRoles && !allowedRoles.includes(adminRole)) {
       return { path: '/admin/dashboard' }
     }
+    // 管理端业务页到此已经完成身份/角色校验，不能再落入下面的 C 端 auth.token 检查：
+    // 管理端 token 在 adminAuth，C 端 auth.token 是空的，否则会 /admin/dashboard ↔ /login 死循环。
+    return true
   }
   // ④ 管理员访问 C 端页面 → 管理台。商户端是独立身份（meta.merchant），不在此列。
   if (isAdmin && !isAdminArea && !to.meta.merchant) return { path: '/admin/dashboard' }

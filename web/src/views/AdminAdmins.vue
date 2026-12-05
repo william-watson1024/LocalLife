@@ -314,7 +314,7 @@ onMounted(() => {
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
           <el-table-column label="ID" width="80">
-            <template #default="{ row }"><span class="mono">#{{ row.id }}</span></template>
+            <template #default="{ row }"><span class="mono">#{{ row.adminId }}</span></template>
           </el-table-column>
 
           <el-table-column label="用户名" min-width="150">

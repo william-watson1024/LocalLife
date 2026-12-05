@@ -2,18 +2,19 @@ import { ElMessage } from 'element-plus'
 import { auth } from '../store/auth'
 import { merchantAuth } from '../store/merchantAuth'
 import { adminAuth } from '../store/adminAuth'
-import router from '../router'
 
 const BASE = '/api'
 
 /**
  * 管理端 401：只清管理端登录态，跳管理端登录页。
  * 绝不能清 C 端 auth 或商户 auth —— 三个端是独立会话，管理端过期不应顶掉另外两个。
+ * 用 location 而不是反向 import router：api 被路由页面依赖，再 import router
+ * 会形成循环依赖，Vite 开发态可能卡住模块初始化。
  */
 function onAdminUnauthorized() {
   adminAuth.logout()
-  if (router.currentRoute.value.path !== '/admin/login') {
-    router.replace('/admin/login').catch(() => {})
+  if (window.location.pathname !== '/admin/login') {
+    window.location.href = '/admin/login'
   }
 }
 
@@ -213,7 +214,7 @@ export const api = {
   paymentState: (no) => request('/payments/' + no),
 
   // 退款查询虽然挂在 /payments 下，但后端要求管理员身份，必须带 admin token
-  refunds: (params) => adminRequest('/payments/refunds?' + qs(params)),
+  refunds: (params) => adminRequest('/admin/refunds?' + qs(params)),
   // 退款「需人工」单的人工处理：后端只改该 orderNo 下 status=4 的记录
   resolveRefund: (orderNo) => adminRequest('/admin/refunds/' + encodeURIComponent(orderNo) + '/resolve', {
     method: 'POST'

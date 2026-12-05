@@ -1,9 +1,10 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { adminAuth, normalizeAdminRole } from '../store/adminAuth'
 
 const route = useRoute()
+const nav = ref(null)
 
 // roles 与管理端路由 meta.roles 保持同一口径：
 // 所有角色看板/订单；运营（2）管用户/评价/商家/发券失败；
@@ -25,13 +26,23 @@ const tabs = [
 const role = computed(() => normalizeAdminRole(adminAuth.admin?.role))
 const visibleTabs = computed(() => tabs.filter((tab) => tab.roles.includes(role.value)))
 
+// 管理端 tab 较多，窄屏/长角色名时会横向滚动。切页后把当前 tab 滚到可见区，
+// 否则在「管理员账号」「审计日志」这类末尾页面看不到激活项。
+function scrollActiveIntoView() {
+  nextTick(() => {
+    const active = nav.value?.querySelector('.admin-tab.active')
+    if (active) active.scrollIntoView({ block: 'nearest', inline: 'center' })
+  })
+}
+watch(() => route.path, scrollActiveIntoView, { immediate: true })
+
 function active(path) {
   return route.path === path || route.path.startsWith(path + '/')
 }
 </script>
 
 <template>
-  <nav class="admin-tabs">
+  <nav ref="nav" class="admin-tabs">
     <router-link v-for="tab in visibleTabs" :key="tab.path" :to="tab.path"
                  class="admin-tab" :class="{ active: active(tab.path) }">
       {{ tab.label }}
