@@ -85,15 +85,20 @@ public class MerchantService {
 
     /**
      * 平台后台商家列表：与 C 端不同，这里包含已停用商家，也不强制 status = 1。
-     * keyword 只匹配店名 / 地址；status 为空表示全部。按 id DESC，分页前先过滤。
+     * keyword 只匹配店名 / 地址；status / openStatus 为空表示全部。按 id DESC，分页前先过滤。
      */
-    public PageResult<Merchant> adminList(String keyword, Integer status, PageQuery query) {
+    public PageResult<Merchant> adminList(String keyword, Integer status, Integer openStatus,
+                                          PageQuery query) {
         if (status != null && status != 0 && status != 1) {
             throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
+        }
+        if (openStatus != null && (openStatus < 0 || openStatus > 2)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "营业状态不正确");
         }
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
         LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
                 .eq(status != null, Merchant::getStatus, status)
+                .eq(openStatus != null, Merchant::getOpenStatus, openStatus)
                 .orderByDesc(Merchant::getId);
         if (kw != null) {
             w.and(x -> x.like(Merchant::getName, kw)

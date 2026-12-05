@@ -11,8 +11,22 @@ const STATUS_OPTIONS = [
   { value: 0, label: '已停用' }
 ]
 
+const OPEN_STATUS_OPTIONS = [
+  { value: '', label: '全部营业状态' },
+  { value: 0, label: '待开业' },
+  { value: 1, label: '营业中' },
+  { value: 2, label: '停业' }
+]
+
+const OPEN_STATUS = {
+  0: { text: '待开业', cls: 'is-pending' },
+  1: { text: '营业中', cls: 'is-on' },
+  2: { text: '停业', cls: 'is-closed' }
+}
+
 const keyword = ref('')
 const status = ref('')
+const openStatus = ref('')
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
@@ -25,6 +39,7 @@ function currentParams() {
   return {
     keyword: keyword.value.trim() || undefined,
     status: status.value === '' ? undefined : status.value,
+    openStatus: openStatus.value === '' ? undefined : openStatus.value,
     page: page.value,
     size: size.value
   }
@@ -52,6 +67,7 @@ function search() {
 function reset() {
   keyword.value = ''
   status.value = ''
+  openStatus.value = ''
   page.value = 1
   load()
 }
@@ -103,7 +119,6 @@ async function toggleStatus(row) {
   }
 }
 
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const rating = (v) => (v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(1))
 
 onMounted(load)
@@ -126,6 +141,10 @@ onMounted(load)
                 clearable @keyup.enter="search" />
       <el-select v-model="status" class="f-status" placeholder="全部状态">
         <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
+                   :label="s.label" :value="s.value" />
+      </el-select>
+      <el-select v-model="openStatus" class="f-status" placeholder="全部营业状态">
+        <el-option v-for="s in OPEN_STATUS_OPTIONS" :key="String(s.value)"
                    :label="s.label" :value="s.value" />
       </el-select>
 
@@ -171,8 +190,12 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="170">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
+          <el-table-column label="营业状态" width="100">
+            <template #default="{ row }">
+              <span class="status-pill" :class="OPEN_STATUS[row.openStatus]?.cls || 'is-off'">
+                {{ OPEN_STATUS[row.openStatus]?.text || '—' }}
+              </span>
+            </template>
           </el-table-column>
 
           <el-table-column label="操作" width="100" fixed="right">
@@ -239,6 +262,16 @@ onMounted(load)
   border-color: rgba(127, 174, 106, .3);
 }
 .status-pill.is-off {
+  color: var(--text-3);
+  background: rgba(255, 255, 255, .03);
+  border-color: rgba(255, 255, 255, .08);
+}
+.status-pill.is-pending {
+  color: var(--gold-4);
+  background: rgba(217, 182, 78, .08);
+  border-color: rgba(217, 182, 78, .28);
+}
+.status-pill.is-closed {
   color: var(--text-3);
   background: rgba(255, 255, 255, .03);
   border-color: rgba(255, 255, 255, .08);

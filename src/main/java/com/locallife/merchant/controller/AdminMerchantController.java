@@ -42,13 +42,14 @@ public class AdminMerchantController {
             @Min(value = 0, message = "状态不正确")
             @Max(value = 1, message = "状态不正确") Integer status) {}
 
-    /** 列表：keyword 匹配 name/address，status 为空表示全部；按 id DESC。 */
+    /** 列表：keyword 匹配 name/address，status/openStatus 为空表示全部；按 id DESC。 */
     @GetMapping
     public R<PageResult<Merchant>> list(@RequestParam(required = false) String keyword,
                                         @RequestParam(required = false) Integer status,
+                                        @RequestParam(required = false) Integer openStatus,
                                         PageQuery page) {
         adminGuard.require();
-        return R.ok(merchantService.adminList(keyword, status, page));
+        return R.ok(merchantService.adminList(keyword, status, openStatus, page));
     }
 
     /** 启停商家：0 停用、1 正常；id 不存在时返回 NOT_FOUND。 */
