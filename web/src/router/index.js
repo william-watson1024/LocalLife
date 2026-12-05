@@ -15,6 +15,8 @@ const routes = [
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/admin/coupon-task-fails', component: () => import('../views/AdminCouponTaskFails.vue'), meta: { title: '发券失败', admin: true } },
   { path: '/admin/coupon-task-fails/:id', component: () => import('../views/AdminCouponTaskFailDetail.vue'), meta: { title: '发券失败详情', admin: true } },
+  { path: '/admin/merchants', component: () => import('../views/AdminMerchants.vue'), meta: { title: '商家管理', admin: true } },
+  { path: '/admin/recon-diffs', component: () => import('../views/AdminReconDiffs.vue'), meta: { title: '对账差异', admin: true } },
   // 商户端独立登录：public 只表示不要求 C 端 token，页面自己判断商户登录态。
   // merchant: true 让 App.vue 隐藏 C 端导航；新增商户页时记得带上这个标记。
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },

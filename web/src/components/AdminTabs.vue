@@ -4,7 +4,9 @@ import { useRoute } from 'vue-router'
 const route = useRoute()
 const tabs = [
   { path: '/admin/refunds', label: '退款处理' },
-  { path: '/admin/coupon-task-fails', label: '发券失败' }
+  { path: '/admin/coupon-task-fails', label: '发券失败' },
+  { path: '/admin/merchants', label: '商家' },
+  { path: '/admin/recon-diffs', label: '对账差异' }
 ]
 
 function active(path) {
