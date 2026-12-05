@@ -123,7 +123,12 @@ export const api = {
   },
   createOrder: (d) => request('/orders', { method: 'POST', body: d }),
   cancelOrder: (no) => request('/orders/' + no + '/cancel', { method: 'POST' }),
-  applyRefund: (no) => request('/orders/' + no + '/refund', { method: 'POST' }),
+  // body 可选：不传时保持旧行为（后端原因默认「其他」）
+  applyRefund: (no, body) => request('/orders/' + no + '/refund', { method: 'POST', body }),
+  // 售后进度：原因/退款状态/时间线；失败由订单详情页局部提示，不弹全局 toast
+  afterSale: (no) => request('/orders/' + encodeURIComponent(no) + '/after-sale', {
+    silent: true
+  }),
 
   prepay: (no) => request('/payments/' + no + '/prepay', { method: 'POST' }),
   mockConfirm: (no) => request('/payments/' + no + '/mock-confirm', { method: 'POST' }),

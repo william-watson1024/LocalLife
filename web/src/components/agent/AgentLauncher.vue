@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChatDotRound } from '@element-plus/icons-vue'
 import { auth } from '../../store/auth'
@@ -24,6 +24,15 @@ function launch() {
 watch(available, (ok) => {
   if (!ok) open.value = false
 })
+
+// 页面里的「联系客服」用浏览器自定义事件唤起全局助手：
+// 不在页面里复制登录跳转逻辑，没登录时仍由 launch() 统一处理。
+function onOpenAgent() {
+  launch()
+}
+
+onMounted(() => window.addEventListener('ll:open-agent', onOpenAgent))
+onBeforeUnmount(() => window.removeEventListener('ll:open-agent', onOpenAgent))
 </script>
 
 <template>

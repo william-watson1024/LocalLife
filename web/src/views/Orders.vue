@@ -14,6 +14,13 @@ const drawer = ref(false)
 const voucher = ref(null)
 const voucherLoading = ref(false)
 const voucherFailed = ref(false)
+const afterSale = ref(null)
+const afterSaleLoading = ref(false)
+const afterSaleFailed = ref(false)
+const refundDialog = ref(false)
+const refundTarget = ref(null)
+const refundSubmitting = ref(false)
+const refundForm = ref({ reasonCode: 'NOT_WANT', reasonText: '' })
 let detailSeq = 0
 
 // 每页 10 笔；切 tab 一律回到第一页，不能带着旧页码查
@@ -42,6 +49,13 @@ const REFUND_STATUS = {
   5: '已人工处理'
 }
 
+const REFUND_REASONS = [
+  { value: 'NOT_WANT', label: '不想要了' },
+  { value: 'PLAN_CHANGED', label: '计划有变' },
+  { value: 'WRONG_PURCHASE', label: '买错了' },
+  { value: 'OTHER', label: '其他' }
+]
+
 const TABS = [
   { value: '', label: '全部' },
   { value: '10', label: '待支付' },
@@ -53,9 +67,28 @@ const TABS = [
   { value: '40', label: '已超时' }
 ]
 
+function reasonLabel(code) {
+  return REFUND_REASONS.find((r) => r.value === code)?.label || code || '未填写'
+}
+
 function pick(value) {
   status.value = value
   load(true)
+}
+
+// 售后进度独立加载：它失败只影响抽屉里的「售后进度」区，不挡住订单详情和券码
+async function loadAfterSale(orderNo, seq) {
+  afterSaleLoading.value = true
+  afterSaleFailed.value = false
+  try {
+    const res = await api.afterSale(orderNo)
+    if (seq !== detailSeq) return
+    afterSale.value = res
+  } catch {
+    if (seq === detailSeq) afterSaleFailed.value = true
+  } finally {
+    if (seq === detailSeq) afterSaleLoading.value = false
+  }
 }
 
 async function openDetail(o) {
@@ -65,6 +98,9 @@ async function openDetail(o) {
   voucher.value = null
   voucherLoading.value = false
   voucherFailed.value = false
+  afterSale.value = null
+  afterSaleLoading.value = false
+  afterSaleFailed.value = false
 
   let d
   try {
@@ -76,6 +112,8 @@ async function openDetail(o) {
 
   detail.value = d
   drawer.value = true
+  loadAfterSale(d.orderNo, seq)
+
   // 已支付看待用券，已核销看用过的券（核销时间由后端带回来）
   if (d.status !== 20 && d.status !== 60) return
 
@@ -115,6 +153,9 @@ async function cancel(o) {
   voucher.value = null
   voucherLoading.value = false
   voucherFailed.value = false
+  afterSale.value = null
+  afterSaleLoading.value = false
+  afterSaleFailed.value = false
   try {
     await api.cancelOrder(o.orderNo)
     ElMessage.success('已取消')
@@ -132,24 +173,15 @@ async function cancel(o) {
   } catch { /* 已提示 */ }
 }
 
-async function applyRefund(o) {
-  try {
-    await ElMessageBox.confirm(
-      '退款将自动处理，请稍后查看订单；退款成功后券码失效。',
-      '申请退款',
-      { confirmButtonText: '确认申请', cancelButtonText: '再想想', type: 'warning' }
-    )
-  } catch { return }
+/** 打开退款申请弹窗：原因是下拉，补充说明选填，提交时随退款接口一起带上 */
+function applyRefund(o) {
+  refundTarget.value = o
+  refundForm.value = { reasonCode: 'NOT_WANT', reasonText: '' }
+  refundDialog.value = true
+}
 
-  const startSeq = detailSeq
-  try {
-    await api.applyRefund(o.orderNo)
-  } catch {
-    return // 业务错误已由 request 提示
-  }
-
-  ElMessage.success('退款申请已提交')
-
+/** 退款成功后刷新列表、订单详情和售后进度；期间切走订单就不碰当前抽屉 */
+async function refreshAfterRefund(orderNo, startSeq) {
   // 请求期间已经切到别的订单：只刷新列表，不碰当前详情和券卡
   if (startSeq !== detailSeq) {
     await load()
@@ -161,20 +193,51 @@ async function applyRefund(o) {
   voucher.value = null
   voucherLoading.value = false
   voucherFailed.value = false
+  afterSale.value = null
+  afterSaleLoading.value = false
+  afterSaleFailed.value = false
   await load()
   if (!drawer.value || seq !== detailSeq) return
 
   let fresh
   try {
-    fresh = await api.order(o.orderNo)
+    fresh = await api.order(orderNo)
   } catch {
     return
   }
   // 响应回来后再检查：期间可能已经切到别的订单
   if (drawer.value && seq === detailSeq
-      && detail.value?.orderNo === o.orderNo && fresh.orderNo === o.orderNo) {
+      && detail.value?.orderNo === orderNo && fresh.orderNo === orderNo) {
     detail.value = fresh
+    loadAfterSale(orderNo, seq)
   }
+}
+
+async function submitRefund() {
+  if (!refundTarget.value || refundSubmitting.value) return
+  const orderNo = refundTarget.value.orderNo
+  const reasonText = (refundForm.value.reasonText || '').trim()
+  const body = { reasonCode: refundForm.value.reasonCode || 'OTHER' }
+  if (reasonText) body.reasonText = reasonText
+
+  const startSeq = detailSeq
+  refundSubmitting.value = true
+  try {
+    await api.applyRefund(orderNo, body)
+  } catch {
+    return // 业务错误已由 request 提示
+  } finally {
+    refundSubmitting.value = false
+  }
+
+  refundDialog.value = false
+  ElMessage.success('退款申请已提交')
+  await refreshAfterRefund(orderNo, startSeq)
+}
+
+/** 自定义事件交给全局 AgentLauncher；未登录时由它自己跳登录页 */
+function contactSupport() {
+  window.dispatchEvent(new CustomEvent('ll:open-agent'))
 }
 
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
@@ -275,6 +338,45 @@ onMounted(() => load(true))
       <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
       <p v-else-if="voucherFailed" class="drawer-voucher-state is-error">券码加载失败，请关闭后重试</p>
 
+      <section class="after-sale">
+        <div class="after-sale-head">
+          <h3>售后进度</h3>
+          <button type="button" class="btn-text" @click="contactSupport">联系客服</button>
+        </div>
+
+        <p v-if="afterSaleLoading" class="after-sale-state">售后信息加载中…</p>
+        <p v-else-if="afterSaleFailed" class="after-sale-state is-error">售后信息加载失败，请稍后重试</p>
+        <template v-else-if="afterSale">
+          <template v-if="afterSale.refund">
+            <p class="after-sale-reason">
+              <span class="after-sale-label">申请原因</span>
+              {{ afterSale.userReason ? reasonLabel(afterSale.userReason.code) : '未填写' }}
+              <span v-if="afterSale.userReason?.text" class="after-sale-note">
+                · {{ afterSale.userReason.text }}
+              </span>
+            </p>
+            <p class="after-sale-reason">
+              <span class="after-sale-label">退款状态</span>
+              {{ REFUND_STATUS[afterSale.refund.status] || afterSale.refund.status }}
+            </p>
+            <p v-if="afterSale.refund.status === 5" class="after-sale-note">
+              已转人工处理，具体到账结果以平台线下核对为准
+            </p>
+            <ol class="after-sale-timeline">
+              <li v-for="item in afterSale.timeline" :key="item.key">
+                <span class="after-sale-dot" />
+                <div class="after-sale-item">
+                  <p>{{ item.text }}</p>
+                  <small v-if="item.time">{{ fmt(item.time) }}</small>
+                </div>
+              </li>
+            </ol>
+          </template>
+          <p v-else class="after-sale-state">未申请售后</p>
+        </template>
+        <p v-else class="after-sale-state">未申请售后</p>
+      </section>
+
       <div v-if="detail && detail.status === 20" class="refund-action">
         <button class="btn-text danger" @click="applyRefund(detail)">申请退款</button>
       </div>
@@ -284,6 +386,30 @@ onMounted(() => load(true))
         <button class="btn-ghost" style="flex:1" @click="cancel(detail)">取消订单</button>
       </div>
     </el-drawer>
+
+    <el-dialog v-model="refundDialog" title="申请退款" width="min(420px, 92vw)"
+               :close-on-click-modal="false" append-to-body>
+      <el-form label-position="top">
+        <el-form-item label="退款原因">
+          <el-select v-model="refundForm.reasonCode" style="width:100%">
+            <el-option v-for="r in REFUND_REASONS" :key="r.value"
+                       :label="r.label" :value="r.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="补充说明（选填）">
+          <el-input v-model="refundForm.reasonText" type="textarea" :rows="3"
+                    maxlength="200" show-word-limit
+                    placeholder="可以补充说明退款原因，最多 200 字" />
+        </el-form-item>
+      </el-form>
+      <p class="refund-hint">退款将自动处理，请稍后查看订单；退款成功后券码失效。</p>
+      <template #footer>
+        <el-button :disabled="refundSubmitting" @click="refundDialog = false">再想想</el-button>
+        <el-button type="primary" :loading="refundSubmitting" @click="submitRefund">
+          确认申请
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -301,6 +427,97 @@ onMounted(() => load(true))
 .drawer-voucher-state.is-error {
   color: var(--danger);
   border-color: rgba(217, 83, 79, .3);
+}
+.after-sale {
+  margin-top: 22px;
+  padding: 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.after-sale-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.after-sale-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--text-2);
+}
+.after-sale-state {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  letter-spacing: .04em;
+}
+.after-sale-state.is-error { color: var(--danger); }
+.after-sale-reason {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.after-sale-label {
+  display: inline-block;
+  min-width: 64px;
+  color: var(--text-3);
+  font-size: 12px;
+  letter-spacing: .06em;
+}
+.after-sale-note {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.after-sale-timeline {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.after-sale-timeline li {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding-bottom: 14px;
+}
+.after-sale-timeline li:last-child { padding-bottom: 0; }
+.after-sale-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 12px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-2);
+}
+.after-sale-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--gold-4);
+}
+.after-sale-item p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.after-sale-item small {
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+.refund-hint {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.7;
 }
 .refund-action {
   margin-top: 18px;

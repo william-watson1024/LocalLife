@@ -47,6 +47,15 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
     PaymentRefund selectByOrderNoAndId(@Param("orderNo") String orderNo, @Param("id") Long id);
 
     /**
+     * 订单详情页的售后进度：只认用户主动退款，取该订单最新一条。
+     * <p>
+     * {@code order_no} 是分片键，按它点查只落到这一单所在的表，不会广播 64 张。
+     */
+    @Select("SELECT * FROM payment_refund WHERE order_no = #{orderNo} " +
+            "AND reason = 'USER_CANCEL' ORDER BY id DESC LIMIT 1")
+    PaymentRefund selectLatestUserRefund(@Param("orderNo") String orderNo);
+
+    /**
      * 人工处理「需人工」退款单：把该订单下 status = 4 的记录改成 5（已人工处理）。
      * <p>
      * {@code order_no} 是 {@code payment_refund} 的分片键：按 id 更新会广播到 64 张表，

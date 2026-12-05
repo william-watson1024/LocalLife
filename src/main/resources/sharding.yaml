@@ -151,6 +151,7 @@ rules:
       - ds_default.merchant_settlement
       - ds_default.merchant_notification
       - ds_default.user_favorite
+      - ds_default.order_after_sale
       - ds_default.agent_conversation
       - ds_default.agent_message
       - ds_default.agent_message_ui

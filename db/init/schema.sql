@@ -366,6 +366,24 @@ CREATE TABLE IF NOT EXISTS `user_favorite` (
   KEY `idx_target` (`target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户收藏（商家/套餐）';
 
+-- 用户售后原因：只保存用户在退款弹窗里填写的原因，退款状态仍以 payment_refund 为准。
+-- 表在默认库，不跟着 orders 分片；uk_order 保证一单一条，重复事件按 upsert 覆盖原因。
+-- 不给 payment_refund 加列，也不改 64 张分片表。
+CREATE TABLE IF NOT EXISTS `order_after_sale` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `order_no`    VARCHAR(32)  NOT NULL,
+  `user_id`     BIGINT       NOT NULL,
+  `merchant_id` BIGINT       NOT NULL,
+  `refund_id`   BIGINT       NULL COMMENT 'payment_refund.id，退款申请成功后回填',
+  `reason_code` VARCHAR(32)  NOT NULL COMMENT 'NOT_WANT / PLAN_CHANGED / WRONG_PURCHASE / OTHER',
+  `reason_text` VARCHAR(255) NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order` (`order_no`),
+  KEY `idx_user_created` (`user_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户售后原因';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,
