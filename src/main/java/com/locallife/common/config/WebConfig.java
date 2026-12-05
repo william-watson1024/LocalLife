@@ -23,10 +23,12 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/payments/callback/**",
                         "/api/health", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
 
-        // 商户登录是唯一放行的商户路径；其它 /api/merchant/** 必须带商户 token
+        // 商户登录、自助注册、注册页品类下拉这三条放行；其它 /api/merchant/** 必须带商户 token
         registry.addInterceptor(merchantAuthInterceptor)
                 .addPathPatterns("/api/merchant/**")
-                .excludePathPatterns("/api/merchant/auth/login");
+                .excludePathPatterns("/api/merchant/auth/login",
+                        "/api/merchant/auth/register",
+                        "/api/merchant/auth/categories");
     }
 
     @Override
