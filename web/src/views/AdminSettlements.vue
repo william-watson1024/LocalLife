@@ -29,16 +29,16 @@ const loading = ref(true)
 const payingId = ref(null)
 let loadSeq = 0
 
-const generateVisible = ref(false)
-const generateDate = ref(yesterdayText())
-const generating = ref(false)
-
 const pad = (n) => String(n).padStart(2, '0')
 function yesterdayText() {
   const d = new Date()
   d.setDate(d.getDate() - 1)
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+
+const generateVisible = ref(false)
+const generateDate = ref(yesterdayText())
+const generating = ref(false)
 
 const money = (v) => Number(v || 0).toFixed(2)
 const dayText = (v) => (v ? String(v).slice(0, 10) : '—')
@@ -233,9 +233,7 @@ onMounted(() => {
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的结算账单">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" prop="id" width="80" />
-
-          <el-table-column label="商家" min-width="180">
+          <el-table-column label="商家" min-width="160">
             <template #default="{ row }">
               <div class="merchant-name">{{ merchantText(row) }}</div>
               <div class="dim">#{{ row.merchantId }}</div>
@@ -254,7 +252,7 @@ onMounted(() => {
             <template #default="{ row }"><span class="amount">¥{{ money(row.grossAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="佣金" min-width="130">
+          <el-table-column label="佣金" min-width="110">
             <template #default="{ row }">
               <div>{{ percent(row.commissionRate) }}</div>
               <div class="dim">−¥{{ money(row.commissionAmount) }}</div>
@@ -277,7 +275,7 @@ onMounted(() => {
             <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column label="操作" width="110" fixed="right">
             <template #default="{ row }">
               <button v-if="row.status === 0" class="btn-ghost btn-sm"
                       :disabled="payingId !== null" @click="pay(row)">标记已打款</button>
