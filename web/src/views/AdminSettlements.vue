@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -29,7 +29,14 @@ const payingId = ref(null)
 const selectedRows = ref([])
 const batchPaying = ref(false)
 const exporting = ref(false)
+const exportError = ref('')
 let loadSeq = 0
+let exportTimer = null
+let exportSeq = 0
+
+/** 导出任务轮询：每 1.5 秒一次，最多 60 次（约 90 秒）后按超时处理 */
+const EXPORT_POLL_INTERVAL = 1500
+const EXPORT_POLL_LIMIT = 60
 
 const pad = (n) => String(n).padStart(2, '0')
 function yesterdayText() {
@@ -188,24 +195,141 @@ function downloadName() {
   return parts.join('-') + '.xlsx'
 }
 
-/** 导出 xlsx：带当前筛选和 Bearer token，文件名优先用后端 Content-Disposition */
+function stopExportPolling() {
+  if (exportTimer) clearTimeout(exportTimer)
+  exportTimer = null
+}
+
+/** 触发浏览器下载；文件名优先用后端 Content-Disposition，其次任务里的 fileName */
+function saveExportFile(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+/** 导出收尾：失败时保留行内原因和「重试」入口，同时给一次全局提示 */
+function failExport(message, seq) {
+  if (seq !== exportSeq) return
+  exporting.value = false
+  exportError.value = message
+  ElMessage.warning(message)
+}
+
+async function downloadExport(task, seq) {
+  try {
+    const res = await adminApi.downloadSettlementExport(task.taskNo)
+    if (seq !== exportSeq) return
+    if (!res?.blob) throw new Error('导出内容为空')
+    saveExportFile(res.blob, res.filename || task.fileName || downloadName())
+    exporting.value = false
+    exportError.value = ''
+    const rowCount = Number(task.rowCount || 0)
+    ElMessage.success(rowCount > 0
+      ? `导出完成（${rowCount} 条），已开始下载`
+      : '导出完成，已开始下载')
+  } catch (e) {
+    if (seq !== exportSeq) return
+    exporting.value = false
+    if (e?.unauthorized) return
+    failExport(e?.message || '下载导出文件失败，请重试', seq)
+  }
+}
+
+function scheduleExportPoll(taskNo, seq, polled) {
+  if (seq !== exportSeq) return
+  exportTimer = setTimeout(() => { pollExportTask(taskNo, seq, polled) }, EXPORT_POLL_INTERVAL)
+}
+
+/**
+ * 轮询导出任务：0 待处理 / 1 处理中继续等，2 完成自动下载，3 失败展示 error。
+ * 单次查询失败不立刻放弃：任务通常仍在生成，在剩余次数内继续轮询。
+ */
+async function pollExportTask(taskNo, seq, polled) {
+  exportTimer = null
+  if (seq !== exportSeq) return
+  if (polled >= EXPORT_POLL_LIMIT) {
+    failExport('导出超时，请稍后重试', seq)
+    return
+  }
+
+  let task
+  try {
+    task = await adminApi.settlementExportTask(taskNo)
+  } catch (e) {
+    if (seq !== exportSeq) return
+    if (e?.unauthorized) {
+      exporting.value = false
+      return
+    }
+    if (polled + 1 >= EXPORT_POLL_LIMIT) {
+      failExport('导出超时，请稍后重试', seq)
+      return
+    }
+    scheduleExportPoll(taskNo, seq, polled + 1)
+    return
+  }
+  if (seq !== exportSeq) return
+
+  if (!task) {
+    failExport('导出任务状态异常，请重试', seq)
+    return
+  }
+  if (Number(task.status) === 2) {
+    await downloadExport(task, seq)
+    return
+  }
+  if (Number(task.status) === 3) {
+    failExport(task.error || '导出失败，请稍后重试', seq)
+    return
+  }
+  if (polled + 1 >= EXPORT_POLL_LIMIT) {
+    failExport('导出超时，请稍后重试', seq)
+    return
+  }
+  scheduleExportPoll(taskNo, seq, polled + 1)
+}
+
+/**
+ * 导出 xlsx：按当前筛选创建异步任务 → 轮询状态 → 完成后自动下载。
+ * 轮询期间 exporting 保持 true，按钮禁用，避免重复创建任务。
+ */
 async function exportList() {
   if (exporting.value) return
+  exportSeq += 1
+  const seq = exportSeq
+  stopExportPolling()
+  exportError.value = ''
   exporting.value = true
+
+  let task
   try {
-    const res = await adminApi.exportSettlements(exportParams())
-    if (!res?.blob) throw new Error('导出内容为空')
-    const url = URL.createObjectURL(res.blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = res.filename || downloadName()
-    a.click()
-    URL.revokeObjectURL(url)
+    task = await adminApi.createSettlementExportTask(exportParams())
   } catch (e) {
-    if (!e?.unauthorized) ElMessage.warning(e?.message || '导出失败')
-  } finally {
+    if (seq !== exportSeq) return
     exporting.value = false
+    // 请求层已提示；这里只保留行内原因，方便直接点「重试」
+    if (!e?.unauthorized) exportError.value = e?.message || '创建导出任务失败，请重试'
+    return
   }
+  if (seq !== exportSeq) return
+  if (!task?.taskNo) {
+    failExport('创建导出任务失败，请重试', seq)
+    return
+  }
+
+  ElMessage.info('导出任务已创建，正在生成…')
+  if (Number(task.status) === 2) {
+    await downloadExport(task, seq)
+    return
+  }
+  if (Number(task.status) === 3) {
+    failExport(task.error || '导出失败，请稍后重试', seq)
+    return
+  }
+  scheduleExportPoll(task.taskNo, seq, 0)
 }
 
 function onSelectionChange(rows) {
@@ -301,6 +425,12 @@ onMounted(() => {
   searchMerchants('')
   load()
 })
+
+onUnmounted(() => {
+  // 组件卸载：停掉轮询，并让在途请求的回调失效，避免卸载后继续提示/下载
+  exportSeq += 1
+  stopExportPolling()
+})
 </script>
 
 <template>
@@ -332,6 +462,14 @@ onMounted(() => {
                       value-format="YYYY-MM-DD" placeholder="结算日" clearable />
 
       <div class="filter-actions">
+        <span v-if="exporting" class="export-status" role="status" aria-live="polite">
+          <span class="export-spinner" aria-hidden="true"></span>
+          导出任务已创建，正在生成…
+        </span>
+        <span v-else-if="exportError" class="export-status export-status-error" role="alert">
+          <span class="export-error-text" :title="exportError">{{ exportError }}</span>
+          <button type="button" class="export-retry" @click="exportList">重试</button>
+        </span>
         <button class="btn-ghost" :disabled="exporting" @click="exportList">
           {{ exporting ? '导出中…' : '导出' }}
         </button>
@@ -458,6 +596,46 @@ onMounted(() => {
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.export-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+.export-status-error { color: var(--danger); }
+.export-error-text {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.export-retry {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: .04em;
+  color: var(--gold-4);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.export-retry:hover { color: var(--gold-3); }
+.export-spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border: 1px solid rgba(240, 217, 139, .28);
+  border-top-color: var(--gold-4);
+  border-radius: 50%;
+  animation: export-spin .8s linear infinite;
+}
+@keyframes export-spin { to { transform: rotate(360deg); } }
 .table-wrap { overflow: hidden; }
 .table-wrap .btn-ghost { white-space: nowrap; }
 .list-toolbar {
@@ -495,5 +673,6 @@ onMounted(() => {
   .f-merchant, .f-status, .f-date { flex: 1 1 100%; width: 100%; }
   .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
   .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .export-status { flex: 1 1 100%; }
 }
 </style>
