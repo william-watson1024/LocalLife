@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { merchantAuth } from '../store/merchantAuth'
+import MerchantNotifications from './MerchantNotifications.vue'
 import MerchantPassword from './MerchantPassword.vue'
 
 defineProps({ wide: Boolean })
@@ -51,6 +52,7 @@ function logout() {
       <div v-if="loggedIn && merchantAuth.staff" class="mv-user">
         <span class="mv-merchant">{{ merchantAuth.staff.merchantName }}</span>
         <span class="mv-staff">{{ merchantAuth.staff.name }}</span>
+        <MerchantNotifications />
         <button class="btn-ghost btn-sm" @click="passwordVisible = true">修改密码</button>
         <button class="btn-ghost btn-sm" @click="logout">退出</button>
       </div>

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.merchant.notification.MerchantNotificationService;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderVerification;
 import com.locallife.order.event.MerchantOrderEvent;
@@ -47,6 +48,7 @@ public class VerificationService {
     private final OrderVerificationMapper verificationMapper;
     private final OrderVoucherRouteMapper voucherRouteMapper;
     private final MerchantVerificationMapper merchantVerificationMapper;
+    private final MerchantNotificationService notificationService;
     private final ApplicationEventPublisher events;
 
     /**
@@ -146,6 +148,13 @@ public class VerificationService {
             // 必须让事务回滚，不能记一条日志就当核销成功。
             log.error("[核销] 核销记录唯一键冲突，回滚本次核销 orderNo={} merchantId={} staffId={}",
                     order.getOrderNo(), merchantId, staffId);
+            // 通知用独立事务提交（REQUIRES_NEW）：本次核销回滚后，告警仍要留给商户。
+            // 通知失败不影响下面原本要抛的业务异常。
+            try {
+                notificationService.notifyVerifyConflict(merchantId, order.getOrderNo());
+            } catch (Exception notifyError) {
+                log.error("[核销] 写商家通知失败 orderNo={}", order.getOrderNo(), notifyError);
+            }
             throw new BizException(ResultCode.BIZ_ERROR, "核销记录冲突，本次核销未生效，请重试");
         }
 

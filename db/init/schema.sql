@@ -336,6 +336,23 @@ CREATE TABLE IF NOT EXISTS `merchant_settlement` (
   KEY `idx_status_period` (`status`, `period_date`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家结算账单';
 
+-- 商户站内通知：支付/退款/发券/核销异常等事件的旁路消息，只写默认库。
+-- uk_ref 保证重复支付回调、重复事件不会重复通知；idx_unread 服务未读数与未读列表。
+CREATE TABLE IF NOT EXISTS `merchant_notification` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `merchant_id` BIGINT       NOT NULL,
+  `type`        VARCHAR(32)  NOT NULL COMMENT 'ORDER_PAID / REFUND_APPLIED / REFUND_SETTLED / REFUND_MANUAL_DONE / COUPON_TASK_DONE / COUPON_TASK_FAILED / VERIFY_CONFLICT',
+  `title`       VARCHAR(64)  NOT NULL,
+  `content`     VARCHAR(255) NOT NULL,
+  `ref_type`    VARCHAR(16)  NULL COMMENT 'ORDER / REFUND / COUPON_TASK / VERIFY',
+  `ref_id`      VARCHAR(64)  NULL,
+  `read_at`     DATETIME     NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ref` (`merchant_id`, `type`, `ref_type`, `ref_id`),
+  KEY `idx_unread` (`merchant_id`, `read_at`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商户站内通知';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,
