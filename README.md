@@ -92,6 +92,28 @@ docker cp db\migrate\019-merchant-notification.sql ll-mysql:/tmp/019.sql
 docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/019.sql"
 ```
 
+用户侧新增能力（个人中心/收藏/售后/评价/通知/购物车多菜品）对应 `020`–`024`，建议按顺序执行；**020–024 必须先于新后端执行**：
+
+```powershell
+docker cp db\migrate\020-user-favorite.sql ll-mysql:/tmp/020.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/020.sql"
+docker cp db\migrate\021-user-after-sale.sql ll-mysql:/tmp/021.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/021.sql"
+docker cp db\migrate\022-user-review.sql ll-mysql:/tmp/022.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/022.sql"
+docker cp db\migrate\023-user-notification.sql ll-mysql:/tmp/023.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/023.sql"
+```
+
+购物车/多菜品迁移 `024` 会跨 `locallife / locallife_0 / locallife_1` 三个库，并给 64 张物理订单表补 `items_json`；**不要带默认库参数**，必须用 mysql 客户端执行（文件内用了 `DELIMITER`）：
+
+```powershell
+docker cp db\migrate\024-user-cart.sql ll-mysql:/tmp/024.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 < /tmp/024.sql"
+```
+
+执行后最后一行应输出 `orders.items_json coverage = 64/64`。
+
 ID 规则见 `docs/300-系统架构/310-外部ID与幂等键规范.md`；存量 Redis 里旧大小写 key
 需要等 TTL 或按该文档清理。
 
@@ -135,7 +157,7 @@ Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**商家门店资料与开业状态**、**商家经营数据（核销流水/营收，核销口径）**、**店员角色与权限（店长/店员）**、**商家订单/售后读模型**、**商家结算账单与打款记录**、**商户站内通知（铃铛/未读/已读）**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**退款人工处理**、**对账与差异处理**、**平台商家管理**、**商户登录限流/改密**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**商家门店资料与开业状态**、**商家经营数据（核销流水/营收，核销口径）**、**店员角色与权限（店长/店员）**、**商家订单/售后读模型**、**商家结算账单与打款记录**、**商户站内通知（铃铛/未读/已读）**、**用户个人中心/改密/短信找回**、**用户收藏（商家/套餐）**、**用户售后原因与进度**、**用户评价评分**、**用户站内通知**、**购物车与同商家多菜品订单**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**退款人工处理**、**对账与差异处理**、**平台商家管理**、**商户登录限流/改密**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
