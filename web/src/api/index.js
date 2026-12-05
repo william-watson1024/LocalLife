@@ -179,6 +179,13 @@ export const api = {
   product: (id) => request('/products/' + id),
 
   couponTemplates: (params) => request('/coupons/templates?' + qs(params)),
+  // C 端平台运营位：活动横幅与公告。首页展示用，失败静默，不能挡住商家列表。
+  activities: (params, opts = {}) => request('/activities?' + qs(params), {
+    silent: !!opts.silent
+  }),
+  announcements: (params, opts = {}) => request('/announcements?' + qs(params), {
+    silent: !!opts.silent
+  }),
   couponDetail: (id) => request('/coupons/templates/' + encodeURIComponent(id), { silent: true }),
   myCoupons: (params) => request('/coupons/mine?' + qs(params)),
   receiveCoupon: (id) => request('/coupons/' + id + '/receive', { method: 'POST' }),
@@ -405,6 +412,42 @@ export const adminApi = {
   resetAdminPassword: (id, d) => adminRequest(
     '/admin/admins/' + encodeURIComponent(id) + '/reset-password',
     { method: 'POST', body: d }
+  ),
+
+  // 平台券：全平台通用券（merchantId 为空），只有管理端能创建/维护
+  platformCoupons: (params) => adminRequest('/admin/coupons?' + qs(params)),
+  createPlatformCoupon: (d) => adminRequest('/admin/coupons', { method: 'POST', body: d }),
+  updatePlatformCoupon: (id, d) => adminRequest('/admin/coupons/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: d
+  }),
+  updatePlatformCouponStatus: (id, status) => adminRequest(
+    '/admin/coupons/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
+  // 平台活动：type 只有 BANNER（首页横幅）和 ACTIVITY（活动位）
+  activities: (params) => adminRequest('/admin/activities?' + qs(params)),
+  createActivity: (d) => adminRequest('/admin/activities', { method: 'POST', body: d }),
+  updateActivity: (id, d) => adminRequest('/admin/activities/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: d
+  }),
+  updateActivityStatus: (id, status) => adminRequest(
+    '/admin/activities/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
+  // 平台公告：发布后 C 端首页公告条展示，publishedAt 由后端写入
+  announcements: (params) => adminRequest('/admin/announcements?' + qs(params)),
+  createAnnouncement: (d) => adminRequest('/admin/announcements', { method: 'POST', body: d }),
+  updateAnnouncement: (id, d) => adminRequest(
+    '/admin/announcements/' + encodeURIComponent(id),
+    { method: 'PATCH', body: d }
+  ),
+  updateAnnouncementStatus: (id, status) => adminRequest(
+    '/admin/announcements/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
   ),
 
   // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
