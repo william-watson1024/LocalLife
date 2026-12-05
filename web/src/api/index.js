@@ -293,7 +293,10 @@ export const adminApi = {
   login: (d) => request('/admin/auth/login', { method: 'POST', body: d, silent: true }),
 
   // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
-  dashboard: (params) => request('/admin/dashboard?' + qs(params))
+  dashboard: (params) => request('/admin/dashboard?' + qs(params)),
+  // 管理端订单查询：只读列表与详情，不提供退款/关单操作
+  orders: (params) => request('/admin/orders?' + qs(params)),
+  orderDetail: (orderNo) => request('/admin/orders/' + encodeURIComponent(orderNo))
 }
 
 /**
