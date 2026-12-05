@@ -1,8 +1,10 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import FavoriteButton from '../components/FavoriteButton.vue'
 import PageState from '../components/PageState.vue'
+import { useFavoriteState } from '../composables/useFavorites'
 import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
@@ -17,6 +19,10 @@ const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
   (page, size) => api.merchants({ keyword: appliedKeyword.value, category: category.value, page, size }),
   12
 )
+
+// 心形状态按当前页批量拉取；列表换页/换筛选时 watch 会重新拉，旧响应由 composable 自己丢弃
+const favorites = useFavoriteState('MERCHANT')
+watch(list, (rows) => favorites.loadStatus(rows.map((m) => m.id)), { immediate: true })
 
 const covers = {
   '火锅': 'linear-gradient(135deg,#3a1a0f,#6d2c15 52%,#22100a)',
@@ -92,6 +98,12 @@ onMounted(() => {
       <div class="m-grid">
         <article v-for="m in list" :key="m.id" class="m-card" @click="router.push('/merchants/' + m.id)">
           <div class="m-cover" :style="{ background: cover(m.category) }">
+            <FavoriteButton
+              class="m-fav"
+              :active="favorites.isFavorite(m.id)"
+              :busy="!!favorites.busy[m.id]"
+              @toggle="favorites.toggle(m.id)"
+            />
             <span class="m-glyph">{{ glyph(m.category) }}</span>
             <span class="m-rating">{{ Number(m.rating) > 0 ? m.rating : '暂无评分' }}</span>
           </div>
@@ -115,3 +127,13 @@ onMounted(() => {
     </PageState>
   </div>
 </template>
+
+<style scoped>
+/* 收藏心形盖在封面上，用绝对定位避开右上角的评分胶囊 */
+.m-fav {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+}
+</style>

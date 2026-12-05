@@ -16,6 +16,7 @@ const links = [
   { path: '/products', label: '套餐' },
   { path: '/coupons', label: '优惠券' },
   { path: '/orders', label: '订单' },
+  { path: '/favorites', label: '收藏' },
   { path: '/profile', label: '我的' }
 ]
 

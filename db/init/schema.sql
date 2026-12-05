@@ -353,6 +353,19 @@ CREATE TABLE IF NOT EXISTS `merchant_notification` (
   KEY `idx_unread` (`merchant_id`, `read_at`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商户站内通知';
 
+-- 用户收藏：商家/套餐共用一张表，target_type 区分。
+-- uk_user_target 让重复收藏幂等，idx_target 预留按目标反查。
+CREATE TABLE IF NOT EXISTS `user_favorite` (
+  `id`          BIGINT      NOT NULL AUTO_INCREMENT,
+  `user_id`     BIGINT      NOT NULL,
+  `target_type` VARCHAR(16) NOT NULL COMMENT 'MERCHANT / PRODUCT',
+  `target_id`   BIGINT      NOT NULL,
+  `created_at`  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_target` (`user_id`, `target_type`, `target_id`),
+  KEY `idx_target` (`target_type`, `target_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户收藏（商家/套餐）';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,

@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
+import FavoriteButton from '../components/FavoriteButton.vue'
 import PageState from '../components/PageState.vue'
+import { useFavoriteState } from '../composables/useFavorites'
 import { fetchAllPages } from '../composables/usePagedList'
 
 const route = useRoute()
@@ -10,6 +12,7 @@ const router = useRouter()
 const merchant = ref(null)
 const products = ref([])
 const loading = ref(true)
+const favorites = useFavoriteState('MERCHANT')
 
 // 新店没有真实评价/人均，后端会给 0；这里显示「暂无」而不是 0 分、¥0
 const ratingText = (value) => (Number(value) > 0 ? value : '暂无评分')
@@ -33,6 +36,7 @@ onMounted(async () => {
     ])
     merchant.value = m
     products.value = p
+    if (m?.id) favorites.loadStatus([m.id])
   } finally {
     loading.value = false
   }
@@ -51,7 +55,16 @@ onMounted(async () => {
         <div style="position:absolute;right:-80px;top:-120px;width:360px;height:360px;
                     background:radial-gradient(closest-side,rgba(201,162,39,.14),transparent 70%)"></div>
         <p class="eyebrow">{{ merchant.category }}</p>
-        <h1 style="font-size:34px;margin:12px 0 0">{{ merchant.name }}</h1>
+        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <h1 style="font-size:34px;margin:12px 0 0">{{ merchant.name }}</h1>
+          <FavoriteButton
+            style="margin-top:10px"
+            label
+            :active="favorites.isFavorite(merchant.id)"
+            :busy="!!favorites.busy[merchant.id]"
+            @toggle="favorites.toggle(merchant.id)"
+          />
+        </div>
         <p class="muted" style="margin-top:12px">{{ merchant.address }}</p>
         <p v-if="merchant.phone" class="muted" style="margin-top:8px">电话 {{ merchant.phone }}</p>
         <p v-if="merchant.businessHours" class="muted" style="margin-top:6px">
