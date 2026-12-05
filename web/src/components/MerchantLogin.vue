@@ -48,7 +48,14 @@ async function submit() {
       {{ loggingIn ? '登录中…' : '登 录' }}
     </button>
 
-    <p class="mv-demo">演示账号 <b>13800000001</b> / <b>merchant123</b></p>
+    <p class="mv-switch">
+      还没有商家账号？<router-link to="/merchant/register">注册</router-link>
+    </p>
+
+    <p class="mv-demo">
+      演示账号 <b>13800000001–13800000030</b> / <b>merchant123</b><br />
+      30 家商家各一个店长
+    </p>
   </section>
 </template>
 
@@ -63,9 +70,19 @@ async function submit() {
 }
 .mv-sub { margin: 12px 0 26px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
 .mv-submit { width: 100%; margin-top: 6px; padding: 13px 22px; }
+.mv-switch {
+  margin: 16px 0 0;
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+  text-align: center;
+}
+.mv-switch a { margin-left: 2px; color: var(--gold-3); text-decoration: none; }
+.mv-switch a:hover { color: var(--gold-4); }
 .mv-demo {
-  margin: 18px 0 0;
+  margin: 12px 0 0;
   font-size: 11.5px;
+  line-height: 1.8;
   letter-spacing: .04em;
   color: var(--text-3);
   text-align: center;

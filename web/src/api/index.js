@@ -182,8 +182,11 @@ function merchantRequest(path, opts = {}) {
 }
 
 export const merchantApi = {
-  // 登录本身不带 token：旧 token 过期了也要能重新登
+  // 登录/注册/品类下拉都不带商户 token：还没登录的商家拿不到 token
   login: (d) => request('/merchant/auth/login', { method: 'POST', body: d }),
+  register: (d) => request('/merchant/auth/register', { method: 'POST', body: d }),
+  // 注册页品类下拉。C 端 /merchants/categories 要 C 端 token，这里用商户侧公开接口
+  registerCategories: () => request('/merchant/auth/categories'),
   preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today'),
