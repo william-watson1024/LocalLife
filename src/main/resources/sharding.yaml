@@ -164,6 +164,8 @@ rules:
       - ds_default.recon_diff
       - ds_default.recon_task
       - ds_default.admin_operation_log
+      - ds_default.platform_activity
+      - ds_default.platform_announcement
 
 props:
   # 每条物理 SQL 打一行日志：排查路由时打开，平时关掉。

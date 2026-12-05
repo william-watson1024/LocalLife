@@ -619,3 +619,39 @@ CREATE TABLE IF NOT EXISTS `admin_operation_log` (
   KEY `idx_admin_created` (`admin_id`, `created_at`),
   KEY `idx_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端操作审计日志';
+
+-- 平台活动：首页 banner / 运营活动位，平台运营维护；表在默认库 locallife（ds_default），不分片。
+-- status：0 草稿 1 上线 2 下线；C 端只展示 status=1 且当前时间在 [start_at, end_at) 内的记录。
+-- 已有库由 db/migrate/029-platform-activity-announcement.sql 建表。
+CREATE TABLE IF NOT EXISTS `platform_activity` (
+  `id`         BIGINT       NOT NULL AUTO_INCREMENT,
+  `title`      VARCHAR(64)  NOT NULL,
+  `subtitle`   VARCHAR(128) NULL,
+  `image_url`  VARCHAR(255) NULL,
+  `link_url`   VARCHAR(255) NULL,
+  `type`       VARCHAR(16)  NOT NULL DEFAULT 'BANNER' COMMENT 'BANNER/ACTIVITY',
+  `sort_no`    INT          NOT NULL DEFAULT 0,
+  `status`     TINYINT      NOT NULL DEFAULT 0 COMMENT '0草稿 1上线 2下线',
+  `start_at`   DATETIME     NULL,
+  `end_at`     DATETIME     NULL,
+  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_status_sort` (`status`, `sort_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台活动';
+
+-- 平台公告：发布后 C 端展示；表在默认库 locallife（ds_default），不分片。
+-- status：0 草稿 1 已发布 2 下线；published_at 首次发布时写入，重复发布保留首次时间，下线不清空。
+-- 发布不群发站内信，避免给全平台用户批量写 user_notification。
+CREATE TABLE IF NOT EXISTS `platform_announcement` (
+  `id`           BIGINT       NOT NULL AUTO_INCREMENT,
+  `title`        VARCHAR(128) NOT NULL,
+  `content`      TEXT         NOT NULL,
+  `status`       TINYINT      NOT NULL DEFAULT 0 COMMENT '0草稿 1已发布 2下线',
+  `published_at` DATETIME     NULL,
+  `created_by`   BIGINT       NULL COMMENT 'admin_user.id',
+  `created_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_status_published` (`status`, `published_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台公告';
