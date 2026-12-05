@@ -22,6 +22,7 @@ public class UserCoupon {
     private Long id;
     private Long userId;
     private Long templateId;
+    /** 适用商家；NULL 表示平台券，全平台通用，领取后展示的 merchantName 为空。 */
     private Long merchantId;
     /** 券名，来自模板；只用于展示，不落库 */
     @TableField(exist = false)

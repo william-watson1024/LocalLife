@@ -702,6 +702,10 @@ public class OrderService {
         return couponIssue(coupon, userId, product.getMerchantId(), originalAmount);
     }
 
+    /**
+     * 校验券能否用于这笔订单。单菜品路径的商家取自商品，购物车路径直接传结算商家，
+     * 两条路径共用同一套规则，避免平台券只通了一条路。
+     */
     private CouponIssue couponIssue(UserCoupon coupon, Long userId, Long merchantId,
                                     BigDecimal originalAmount) {
         if (coupon == null) {
@@ -716,7 +720,7 @@ public class OrderService {
         if (coupon.getExpireAt() == null || coupon.getExpireAt().isBefore(LocalDateTime.now())) {
             return CouponIssue.EXPIRED;
         }
-        if (coupon.getMerchantId() != null && !coupon.getMerchantId().equals(merchantId)) {
+        if (!appliesToMerchant(coupon, merchantId)) {
             return CouponIssue.MERCHANT_MISMATCH;
         }
         if (coupon.getThresholdAmount() != null
@@ -724,6 +728,14 @@ public class OrderService {
             return CouponIssue.BELOW_THRESHOLD;
         }
         return null;
+    }
+
+    /**
+     * 券是否适用于订单商家：平台券（{@code user_coupon.merchant_id} 为 NULL）适用于任意商家，
+     * 商家券仍必须与订单商家一致。单菜品和购物车两条下单路径都走这里。
+     */
+    private static boolean appliesToMerchant(UserCoupon coupon, Long merchantId) {
+        return coupon.getMerchantId() == null || coupon.getMerchantId().equals(merchantId);
     }
 
     /**

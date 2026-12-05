@@ -10,6 +10,7 @@ import java.time.LocalDateTime;
 public class CouponTemplate {
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 所属商家；NULL 表示平台券，全平台通用。 */
     private Long merchantId;
     @TableField(exist = false)
     private String merchantName;
