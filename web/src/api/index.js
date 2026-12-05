@@ -83,6 +83,59 @@ async function request(path, { method = 'GET', body, silent = false, token, onUn
   return payload.data
 }
 
+/**
+ * 从 Content-Disposition 里取文件名，兼容
+ * `attachment;filename*=UTF-8''...` 和 `attachment; filename="..."`
+ * 两种写法；取不到时返回空字符串，由调用方给默认文件名。
+ */
+function filenameFromDisposition(header) {
+  if (!header) return ''
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header)
+  if (utf8) {
+    try { return decodeURIComponent(utf8[1].trim()) } catch { return utf8[1].trim() }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header)
+  if (plain) {
+    const raw = plain[1].trim()
+    try { return decodeURIComponent(raw) } catch { return raw }
+  }
+  return ''
+}
+
+/**
+ * 文件下载：导出接口成功时返回 xlsx 二进制，业务失败仍可能是 HTTP 200 + JSON。
+ * 所以先看 content-type，失败时按普通响应解析 message；成功时返回 blob 和文件名。
+ * 401 与普通请求一致：清登录态，交给路由守卫回管理端登录页。
+ */
+async function requestBlob(path) {
+  const headers = {}
+  if (auth.token) headers.Authorization = 'Bearer ' + auth.token
+
+  let res
+  try {
+    res = await fetch(BASE + path, { headers })
+  } catch {
+    throw makeError('网络异常，请稍后重试', 0, { kind: 'network' })
+  }
+
+  const contentType = res.headers.get('content-type') || ''
+  if (!res.ok || contentType.includes('application/json')) {
+    let payload = null
+    try { payload = await res.json() } catch { /* ignore */ }
+    if (res.status === 401 || payload?.code === 401) {
+      auth.logout()
+      ElMessage.warning('登录已过期')
+      throw makeError('unauthorized', 401, { code: 401, unauthorized: true })
+    }
+    throw makeError(payload?.message || '下载失败', res.status, { code: payload?.code })
+  }
+
+  return {
+    blob: await res.blob(),
+    filename: filenameFromDisposition(res.headers.get('content-disposition'))
+  }
+}
+
 export const api = {
   sliderCaptcha: () => request('/auth/captcha/slider'),
   verifySlider: (d) => request('/auth/captcha/slider/verify', { method: 'POST', body: d }),
@@ -311,7 +364,26 @@ export const adminApi = {
   updateReviewStatus: (id, status) => request(
     '/admin/reviews/' + encodeURIComponent(id) + '/status',
     { method: 'PATCH', body: { status } }
-  )
+  ),
+
+  // 商家详情与单店佣金率：commissionRate 传 null 表示恢复全局配置
+  merchantDetail: (id) => request('/admin/merchants/' + encodeURIComponent(id)),
+  updateMerchantCommission: (id, commissionRate) => request(
+    '/admin/merchants/' + encodeURIComponent(id) + '/commission',
+    { method: 'PATCH', body: { commissionRate } }
+  ),
+
+  // 操作审计日志：只读分页；from/to 为 yyyy-MM-dd 闭区间，success 传 0/1
+  auditLogs: (params) => request('/admin/audit-logs?' + qs(params)),
+
+  // 结算账单导出：按当前筛选下载 xlsx，返回 { blob, filename }
+  exportSettlements: (params) => requestBlob('/admin/settlements/export?' + qs(params)),
+
+  // 批量标记打款：后端返回 { paid, skipped }
+  paySettlementsBatch: (ids) => request('/admin/settlements/pay-batch', {
+    method: 'POST',
+    body: { ids }
+  })
 }
 
 /**

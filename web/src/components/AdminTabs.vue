@@ -11,7 +11,8 @@ const tabs = [
   { path: '/admin/coupon-task-fails', label: '发券失败' },
   { path: '/admin/merchants', label: '商家' },
   { path: '/admin/recon-diffs', label: '对账差异' },
-  { path: '/admin/settlements', label: '结算' }
+  { path: '/admin/settlements', label: '结算' },
+  { path: '/admin/audit-logs', label: '审计日志' }
 ]
 
 function active(path) {
