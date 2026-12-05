@@ -384,6 +384,24 @@ CREATE TABLE IF NOT EXISTS `order_after_sale` (
   KEY `idx_user_created` (`user_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户售后原因';
 
+-- 用户评价：核销后的订单可以给商家打 1-5 星并写一段文字，一单一评。
+-- 表在默认库，不跟着 orders 分片；merchant_id / product_id 是提交时的快照。
+-- uk_order 保证一单一条；两个时间索引分别服务商家维度与商品维度的按时间分页。
+CREATE TABLE IF NOT EXISTS `review` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `user_id`     BIGINT       NOT NULL,
+  `order_no`    VARCHAR(32)  NOT NULL,
+  `merchant_id` BIGINT       NOT NULL,
+  `product_id`  BIGINT       NOT NULL,
+  `rating`      TINYINT      NOT NULL COMMENT '1-5',
+  `content`     VARCHAR(500) NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order` (`order_no`),
+  KEY `idx_merchant_created` (`merchant_id`, `created_at`),
+  KEY `idx_product_created` (`product_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户评价';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,
