@@ -333,9 +333,9 @@ onMounted(load)
 
           <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
-              <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
-              <button v-if="!isAdminRow(row)" class="btn-ghost btn-sm"
-                      :class="{ 'is-danger': row.status !== 1 }"
+              <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button v-if="!isAdminRow(row)" class="btn-text"
+                      :class="{ danger: row.status !== 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '启用' : '禁用' }}
               </button>

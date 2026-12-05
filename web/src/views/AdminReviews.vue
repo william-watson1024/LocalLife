@@ -275,7 +275,7 @@ onMounted(() => {
                    :label="s.label" :value="s.value" />
       </el-select>
 
-      <el-input v-model="keywordInput" class="f-keyword" placeholder="评价内容 / 用户昵称"
+      <el-input v-model="keywordInput" class="f-keyword" placeholder="评价内容"
                 clearable @keyup.enter="search" />
 
       <div class="filter-actions">
@@ -310,21 +310,21 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="商家" min-width="130">
+          <el-table-column label="商家" min-width="120">
             <template #default="{ row }">
               <div class="merchant-name">{{ row.merchantName || '—' }}</div>
               <div class="dim">#{{ row.merchantId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="商品" min-width="140">
+          <el-table-column label="商品" min-width="120">
             <template #default="{ row }">
               <div class="product-name">{{ row.productTitle || '—' }}</div>
               <div class="dim">#{{ row.productId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="评分" width="125">
+          <el-table-column label="评分" width="105">
             <template #default="{ row }">
               <div class="rating-cell">
                 <span class="stars">
@@ -335,7 +335,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="内容" min-width="260">
+          <el-table-column label="内容" min-width="220">
             <template #default="{ row }">
               <template v-if="row.content">
                 <div class="review-content" :class="{ expanded: isExpanded(row) }">
@@ -350,7 +350,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="80">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">
                 {{ statusText(row.status) }}
@@ -358,17 +358,17 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="时间" width="165">
+          <el-table-column label="时间" width="160">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
-              <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status !== 1 }"
+              <button class="btn-text" :class="{ danger: row.status !== 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '恢复' : '隐藏' }}
               </button>
-              <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
+              <button class="btn-text" @click="openDetail(row)">详情</button>
             </template>
           </el-table-column>
         </el-table>
