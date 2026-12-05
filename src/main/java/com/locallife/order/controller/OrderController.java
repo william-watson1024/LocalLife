@@ -1,5 +1,6 @@
 package com.locallife.order.controller;
 
+import com.locallife.auth.CustomerGuard;
 import com.locallife.auth.UserContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
@@ -31,6 +32,7 @@ public class OrderController {
     private final OrderCreateService orderCreateService;
     private final UserRefundService userRefundService;
     private final AfterSaleService afterSaleService;
+    private final CustomerGuard customerGuard;
 
     /**
      * quantity 只做非空兜底，上限由 Service 读配置（order.max-quantity）判断，
@@ -136,6 +138,7 @@ public class OrderController {
      */
     @PostMapping("/cart")
     public R<Order> createCart(@RequestBody @Valid CartCreateReq req) {
+        customerGuard.requireNotAdmin();
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 req.expectedOriginalAmount(), req.expectedDiscountAmount(),
                 req.expectedPayAmount());
@@ -164,6 +167,7 @@ public class OrderController {
 
     @PostMapping
     public R<Order> create(@RequestBody @Valid CreateReq req) {
+        customerGuard.requireNotAdmin();
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 req.expectedOriginalAmount(), req.expectedDiscountAmount(),
                 req.expectedPayAmount());

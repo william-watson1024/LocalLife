@@ -21,9 +21,11 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                // 商户端是独立身份：C 端拦截器不进 /api/merchant，由商户拦截器接管
-                .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/payments/callback/**",
-                        "/api/health", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
+                // 商户端是独立身份：C 端拦截器不进 /api/merchant，由商户拦截器接管。
+                // 管理端登录没有 token，必须放行；其余 /api/admin/** 仍由 AuthInterceptor + AdminGuard 保护。
+                .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/admin/auth/login",
+                        "/api/payments/callback/**", "/api/health",
+                        "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
 
         // 商户登录、自助注册、注册页品类下拉这三条放行；其它 /api/merchant/** 必须带商户 token
         registry.addInterceptor(merchantAuthInterceptor)

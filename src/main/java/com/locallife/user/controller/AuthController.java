@@ -146,9 +146,15 @@ public class AuthController {
 
         try {
             UserService.LoginResult result = userService.login(req.phone(), req.password());
+            // 管理员不能从 C 端登录：不签发一个「能用但页面拒绝」的 token。
+            // 走管理端 /api/admin/auth/login 才能拿到管理员会话。
+            if (result.isAdmin()) {
+                throw new BizException(ResultCode.BIZ_ERROR, "管理员请使用管理端登录");
+            }
             authRateLimiter.onLoginSuccess(req.phone());
             return R.ok(result);
         } catch (BizException e) {
+            // 管理员误用 C 端入口同样计入失败次数：凭据正确也不清空风控计数
             authRateLimiter.onLoginFailure(req.phone(), ip);
             throw e;
         }

@@ -1,5 +1,6 @@
 package com.locallife.cart.controller;
 
+import com.locallife.auth.CustomerGuard;
 import com.locallife.auth.UserContext;
 import com.locallife.cart.service.CartService;
 import com.locallife.common.api.R;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CartController {
 
     private final CartService cartService;
+    private final CustomerGuard customerGuard;
 
     public record AddReq(
             @NotNull(message = "缺少商品") Long productId,
@@ -51,6 +53,7 @@ public class CartController {
     /** 加购：quantity 默认 1，同商品累加；返回总件数与最终行。 */
     @PostMapping("/items")
     public R<CartService.AddResult> add(@RequestBody @Valid AddReq req) {
+        customerGuard.requireNotAdmin();
         return R.ok(cartService.add(UserContext.userId(), req.productId(), req.quantity()));
     }
 
@@ -58,12 +61,14 @@ public class CartController {
     @PutMapping("/items/{productId}")
     public R<CartService.CountView> update(@PathVariable Long productId,
                                            @RequestBody @Valid UpdateReq req) {
+        customerGuard.requireNotAdmin();
         return R.ok(cartService.updateQuantity(UserContext.userId(), productId, req.quantity()));
     }
 
     /** 删除一个商品（幂等）。 */
     @DeleteMapping("/items/{productId}")
     public R<Void> remove(@PathVariable Long productId) {
+        customerGuard.requireNotAdmin();
         cartService.remove(UserContext.userId(), productId);
         return R.ok();
     }
@@ -71,6 +76,7 @@ public class CartController {
     /** 清空：传 merchantId 只清该商家；不传清空全部（前端下单后请按商家清）。 */
     @DeleteMapping
     public R<Void> clear(@RequestParam(required = false) Long merchantId) {
+        customerGuard.requireNotAdmin();
         cartService.clear(UserContext.userId(), merchantId);
         return R.ok();
     }
