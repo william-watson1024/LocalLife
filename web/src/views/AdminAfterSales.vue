@@ -272,29 +272,29 @@ onMounted(load)
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="暂无售后工单">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="工单号" min-width="185">
+          <el-table-column label="工单号" min-width="170" show-overflow-tooltip>
             <template #default="{ row }"><span class="mono">{{ row.ticketNo }}</span></template>
           </el-table-column>
 
-          <el-table-column label="用户" min-width="120">
+          <el-table-column label="用户" min-width="100">
             <template #default="{ row }">
               <div>{{ row.userNickname || '—' }}</div>
               <div v-if="row.userId != null" class="dim">#{{ row.userId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="订单号" min-width="185">
+          <el-table-column label="订单号" min-width="165" show-overflow-tooltip>
             <template #default="{ row }"><span class="mono">{{ row.orderNo || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="商家" min-width="130">
+          <el-table-column label="商家" min-width="110" show-overflow-tooltip>
             <template #default="{ row }">
               <div class="merchant-name">{{ row.merchantName || '—' }}</div>
               <div v-if="row.merchantId != null" class="dim">#{{ row.merchantId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="类型" width="95">
+          <el-table-column label="类型" width="82">
             <template #default="{ row }">
               <span class="type-tag" :class="{ 'is-refund': row.type === 'REFUND' }">
                 {{ typeText(row.type) }}
@@ -302,9 +302,9 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="原因" min-width="200">
+          <el-table-column label="原因" min-width="150" show-overflow-tooltip>
             <template #default="{ row }">
-              <span class="reason" :title="row.reason || ''">{{ row.reason || '—' }}</span>
+              <span class="reason">{{ row.reason || '—' }}</span>
             </template>
           </el-table-column>
 
@@ -316,11 +316,11 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="160">
+          <el-table-column label="创建时间" width="150">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="70" fixed="right">
+          <el-table-column label="操作" width="64" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
