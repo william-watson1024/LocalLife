@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS `merchant_staff` (
   `merchant_id`   BIGINT       NOT NULL,
   `phone`         VARCHAR(20)  NOT NULL,
   `name`          VARCHAR(32)  NOT NULL DEFAULT '',
+  `role`          TINYINT      NOT NULL DEFAULT 1 COMMENT '角色：1店长 2店员',
   `password_hash` VARCHAR(100) NOT NULL,
   `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0正常 1禁用',
   `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,

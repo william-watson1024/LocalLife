@@ -17,11 +17,16 @@ public class MerchantStaff {
     public static final int ENABLED = 0;
     public static final int DISABLED = 1;
 
+    public static final int ROLE_OWNER = 1;
+    public static final int ROLE_STAFF = 2;
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long merchantId;
     private String phone;
     private String name;
+    /** 1 店长 2 店员 */
+    private Integer role;
     private String passwordHash;
     /** 0 正常 1 禁用 */
     private Integer status;

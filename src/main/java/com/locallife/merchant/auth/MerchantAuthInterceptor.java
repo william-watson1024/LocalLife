@@ -5,6 +5,7 @@ import com.locallife.auth.MerchantContext;
 import com.locallife.auth.MerchantLogin;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.merchant.entity.MerchantStaff;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -35,8 +36,8 @@ public class MerchantAuthInterceptor implements HandlerInterceptor {
             throw new BizException(ResultCode.UNAUTHORIZED, "invalid merchant token");
         }
 
-        merchantGuard.check(login);
-        MerchantContext.set(login);
+        MerchantStaff staff = merchantGuard.check(login);
+        MerchantContext.set(login, staff.getRole());
         return true;
     }
 

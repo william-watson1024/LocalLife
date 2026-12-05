@@ -41,7 +41,8 @@ public class MerchantAuthService {
             Long staffId,
             Long merchantId,
             String merchantName,
-            String name) {}
+            String name,
+            Integer role) {}
 
     public LoginResult login(String phone, String password) {
         MerchantStaff staff = staffMapper.selectOne(
@@ -61,7 +62,8 @@ public class MerchantAuthService {
         }
 
         String token = jwtUtil.generateMerchant(staff.getId(), staff.getMerchantId(), staff.getPhone());
-        return new LoginResult(token, staff.getId(), staff.getMerchantId(), merchant.getName(), staff.getName());
+        return new LoginResult(token, staff.getId(), staff.getMerchantId(),
+                merchant.getName(), staff.getName(), staff.getRole());
     }
 
     /**
@@ -139,6 +141,8 @@ public class MerchantAuthService {
         staff.setMerchantId(merchant.getId());
         staff.setPhone(phone);
         staff.setName("店长");
+        // 自助注册的人就是这家店的第一任店长，显式落 role，别依赖数据库默认值
+        staff.setRole(MerchantStaff.ROLE_OWNER);
         staff.setPasswordHash(passwordEncoder.encode(password));
         staff.setStatus(MerchantStaff.ENABLED);
         try {
@@ -150,6 +154,7 @@ public class MerchantAuthService {
         }
 
         String token = jwtUtil.generateMerchant(staff.getId(), merchant.getId(), phone);
-        return new LoginResult(token, staff.getId(), merchant.getId(), merchant.getName(), staff.getName());
+        return new LoginResult(token, staff.getId(), merchant.getId(),
+                merchant.getName(), staff.getName(), staff.getRole());
     }
 }

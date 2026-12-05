@@ -16,6 +16,9 @@ import org.springframework.stereotype.Component;
  * token 只证明「签发时是谁」，不证明「现在还能不能用」。每次请求都回库查一次：
  * 员工被禁用、换店、商户停用，旧 token 当场作废。
  * 这些是主键查询，代价可以忽略。
+ * <p>
+ * 返回值是库里的员工记录：拦截器要用它的 role 判断店长/店员，
+ * 而不是用 token 里签发时的旧角色。
  */
 @Component
 @RequiredArgsConstructor
@@ -24,7 +27,7 @@ public class MerchantGuard {
     private final MerchantStaffMapper staffMapper;
     private final MerchantMapper merchantMapper;
 
-    public void check(MerchantLogin login) {
+    public MerchantStaff check(MerchantLogin login) {
         if (login == null) {
             throw new BizException(ResultCode.UNAUTHORIZED, "missing merchant token");
         }
@@ -43,5 +46,7 @@ public class MerchantGuard {
         if (merchant == null || merchant.getStatus() == null || merchant.getStatus() != 1) {
             throw new BizException(ResultCode.UNAUTHORIZED, "商户已停用");
         }
+
+        return staff;
     }
 }
