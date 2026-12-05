@@ -38,7 +38,8 @@ const REFUND_STATUS = {
   1: '已退款',
   2: '退款失败',
   3: '退款中',
-  4: '需人工'
+  4: '需人工',
+  5: '已人工处理'
 }
 
 const TABS = [
@@ -255,6 +256,9 @@ onMounted(() => load(true))
           <span class="status-pill" :class="'status-' + detail.status">
             {{ REFUND_STATUS[detail.refundStatus] || detail.refundStatus }}
           </span>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.refundStatus === 5" label="退款说明">
+          已转人工处理，具体到账结果以平台线下核对为准
         </el-descriptions-item>
         <el-descriptions-item v-if="detail.refundReason" label="退款原因">
           {{ detail.refundReason === 'USER_CANCEL' ? '用户申请' : detail.refundReason }}
