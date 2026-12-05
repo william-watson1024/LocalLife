@@ -1,5 +1,5 @@
 -- 商家演示数据：30 个店长账号 + 30 个下架菜品样例 + 6 个售罄套餐。
--- 用途：已有数据卷不会重跑 seed.sql，用本脚本补齐 feat/merchant-seed 的演示数据，不动存量订单/券。
+-- 用途：已有数据卷不会重跑 seed.sql，用本脚本补齐商家演示数据，不动存量订单/券。
 -- 幂等：staff 按主键/手机号冲突更新，菜品 INSERT IGNORE，售罄只改 stock，可重复执行。
 -- 用法（PowerShell 管道中文容易乱码，先 docker cp 再重定向）：
 --   docker cp db\migrate\014-merchant-demo-data.sql ll-mysql:/tmp/014.sql
