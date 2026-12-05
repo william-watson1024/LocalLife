@@ -28,9 +28,9 @@ public class AdminRefundController {
     /**
      * 确认「需人工」退款单已线下退款。
      * <p>
-     * 语义是终态，不只是改退款单：退款单 4 → 5（写 refunded_at），订单 70 → 80，
-     * 复用用户退款的库存/券回补逻辑，提交后同步商家订单读模型。订单或退款单状态不对
-     * （含重复点击）时返回业务错误，不会二次回补。
+     * 语义是终态，不只是改退款单：退款单 4 → 5（写 refunded_at）；
+     * 用户退款还会把订单 70 → 80 并回补库存/券，系统退款（关单到账/重复支付）
+     * 只终结退款单、不动物流。重复点击或退款单不在 4 时返回业务错误，不会二次回补。
      */
     @PostMapping("/{orderNo}/resolve")
     public R<Void> resolve(@PathVariable String orderNo) {

@@ -89,10 +89,11 @@ public class PaymentService {
     /**
      * 运营确认「需人工」退款单已线下退款：委托 {@link RefundSettlementService#settleManualRefund}。
      * <p>
-     * 终态语义在退款结算服务里：退款单 4 → 5、订单 70 → 80、库存/券回补、提交后发布读模型事件，
-     * 全部同一个事务。这里保留入口只是为了让管理端 controller 不直接依赖结算服务。
+     * 终态语义在退款结算服务里：退款单 4 → 5 并写 refunded_at；用户退款还会把订单 70 → 80、
+     * 回补库存/券，系统退款只终结退款单、不动物流。这里保留入口只是为了让管理端 controller
+     * 不直接依赖结算服务。
      *
-     * @throws BizException 订单/退款单不存在、订单不在 70、退款单不在 4 或重复点击时
+     * @throws BizException 退款单不存在/不在 4、重复点击等状态不符时
      */
     public void resolveManual(String orderNo) {
         refundSettlementService.settleManualRefund(orderNo);

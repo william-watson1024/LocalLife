@@ -33,8 +33,9 @@ import java.util.List;
  * 重复结算读到已经是 1，直接幂等返回，绝不再回补库存或退券。
  * 任何一步影响行数不对就抛异常，事务回滚后退款单仍在 3，由查询路径再次确认并重试。
  * <p>
- * 运营人工终态（{@link #settleManualRefund}）复用同一套订单/库存/券回补，
- * 只是把闸门换成 {@code 4 需人工 → 5 已退款}，把订单从 70 推到 80。
+ * 运营人工终态（{@link #settleManualRefund}）的闸门是 {@code 4 需人工 → 5 已退款}：
+ * 用户退款复用同一套订单/库存/券回补并把订单从 70 推到 80；
+ * 系统退款只终结退款单，不改变订单与物流。
  */
 @Slf4j
 @Service
@@ -105,42 +106,37 @@ public class RefundSettlementService {
     }
 
     /**
-     * 运营确认已线下退款的人工终态。
-     * <p>
-     * 和渠道退款的 {@link #settle} 不同，入口只有订单号：订单停在 70 退款中、退款单停在
-     * 4 需人工，说明自动流程已经放弃。运营确认钱已线下退回后：
-     * <ol>
-     *   <li>退款单 4 → 5，写 {@code refunded_at}，清掉错误与排期；</li>
-     *   <li>订单 70 → 80；</li>
-     *   <li>复用用户退款的回补：按明细回补库存、按是否过期退回优惠券；</li>
-     *   <li>提交后发布 {@link MerchantOrderEvent#refundSettled}，读模型落 80 / refund_status=5，
-     *       用户与商家通知、售后时间线按「退款完成」展示。</li>
-     * </ol>
-     * 任何一步条件更新影响行数不对都抛运行时异常回滚。重复点击时订单已不在 70，
-     * 直接返回业务错误，不会二次回补库存或退券。
+     * 运营确认已线下退款的人工终态，按退款类型分两条路：
+     * <ul>
+     *   <li><b>用户退款</b>（最新用户退款单 4 且订单 70）：退款单 4 → 5 并写 {@code refunded_at}，
+     *       订单 70 → 80，复用用户退款的库存/券回补；</li>
+     *   <li><b>系统退款</b>（关单到账 / 重复支付，或订单已不在 70、订单不存在）：只把该订单
+     *       最新一条 status = 4 的退款单推进到 5 并写 {@code refunded_at}，不碰订单、库存、券。
+     *       这类订单的库存/券在关单时已处理过，重复回补会凭空多出货。</li>
+     * </ul>
+     * 两条路都在事务内，条件更新影响行数不对或状态已变时抛业务错误回滚；重复点击时
+     * 已经没有 status = 4 的行，直接返回业务错误，不会二次回补。
      */
     @Transactional
     public void settleManualRefund(String orderNo) {
         Long userId = orderUserIndex.userIdOf(orderNo);
         Order order = userId == null ? null : orderMapper.selectByOrderNoForUpdate(userId, orderNo);
-        if (order == null) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单不存在，不能确认退款");
-        }
-        if (order.getStatus() == null || order.getStatus() != Order.REFUNDING) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单不在退款中，不能确认退款");
-        }
-        PaymentRefund refund = refundMapper.selectLatestUserRefund(orderNo);
-        if (refund == null) {
-            throw new BizException(ResultCode.BIZ_ERROR, "该订单没有用户退款单，不能确认退款");
-        }
-        if (refund.getStatus() == null || refund.getStatus() != PaymentRefund.MANUAL) {
-            throw new BizException(ResultCode.BIZ_ERROR, "退款单不在需人工状态，不能确认退款");
-        }
+        PaymentRefund userRefund = refundMapper.selectLatestUserRefund(orderNo);
 
-        // 4 → 5 是本次终态化的闸门；条件更新失败说明状态已变，抛业务错误回滚
+        if (order != null && order.getStatus() != null && order.getStatus() == Order.REFUNDING
+                && userRefund != null && userRefund.getStatus() != null
+                && userRefund.getStatus() == PaymentRefund.MANUAL) {
+            settleManualUserRefund(order, userRefund);
+            return;
+        }
+        settleManualSystemRefund(orderNo);
+    }
+
+    /** 用户退款：退款单、订单、库存/券在同一事务里一起终态化。 */
+    private void settleManualUserRefund(Order order, PaymentRefund refund) {
         String previousError = refund.getLastError();
         LocalDateTime refundedAt = LocalDateTime.now();
-        int refundRows = refundMapper.markManualRefunded(orderNo, refund.getId(), refundedAt);
+        int refundRows = refundMapper.markManualRefunded(order.getOrderNo(), refund.getId(), refundedAt);
         if (refundRows != 1) {
             throw new BizException(ResultCode.BIZ_ERROR, "退款单状态已变化，请刷新后重试");
         }
@@ -152,8 +148,33 @@ public class RefundSettlementService {
         markOrderRefunded(order, "MANUAL_REFUND");
 
         events.publishEvent(MerchantOrderEvent.refundSettled(order, refund));
-        log.info("[人工退款] 已确认线下退款 orderNo={} refundId={} amount={} previousError={}",
-                orderNo, refund.getId(), refund.getAmount(), previousError);
+        log.info("[人工退款] 用户退款已确认线下退款 orderNo={} refundId={} amount={} previousError={}",
+                order.getOrderNo(), refund.getId(), refund.getAmount(), previousError);
+    }
+
+    /**
+     * 系统退款/兜底：只终结退款单，不碰订单、库存、券。
+     * event 的 order 传 null，读模型只刷新 refund_status / refund_reason / refunded_at，
+     * 不会推进订单状态。
+     */
+    private void settleManualSystemRefund(String orderNo) {
+        PaymentRefund refund = refundMapper.selectLatestManualRefund(orderNo);
+        if (refund == null) {
+            throw new BizException(ResultCode.BIZ_ERROR, "退款单不存在或不在需人工状态");
+        }
+        String previousError = refund.getLastError();
+        LocalDateTime refundedAt = LocalDateTime.now();
+        int refundRows = refundMapper.markManualRefunded(orderNo, refund.getId(), refundedAt);
+        if (refundRows != 1) {
+            throw new BizException(ResultCode.BIZ_ERROR, "退款单状态已变化，请刷新后重试");
+        }
+        refund.setStatus(PaymentRefund.MANUAL_DONE);
+        refund.setRefundedAt(refundedAt);
+        refund.setLastError(null);
+
+        events.publishEvent(MerchantOrderEvent.refundSettled(null, refund));
+        log.info("[人工退款] 系统退款已确认线下退款 orderNo={} refundId={} reason={} amount={} previousError={}",
+                orderNo, refund.getId(), refund.getReason(), refund.getAmount(), previousError);
     }
 
     private Order settleUserCancel(PaymentRefund refund) {

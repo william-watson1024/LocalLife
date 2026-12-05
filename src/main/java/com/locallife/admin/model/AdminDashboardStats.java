@@ -22,15 +22,15 @@ public class AdminDashboardStats {
     private BigDecimal gmv;
     /** 累计已支付订单数 */
     private Long paidOrders;
-    /** 累计退款单数：refund_status 非空（含退款失败/需人工） */
+    /** 累计退款单数：refund_status 非空（含退款失败/需人工/人工确认退款） */
     private Long refundOrders;
-    /** 累计退款金额：只计退款完成（refund_status = 1）的 pay_amount */
+    /** 累计退款金额：只计已退款终态（refund_status = 1 渠道退款 / 5 人工确认退款）的 pay_amount */
     private BigDecimal refundAmount;
     /** 今日 GMV：按 paid_at 落到今天 */
     private BigDecimal todayGmv;
     /** 今日已支付订单数 */
     private Long todayPaidOrders;
-    /** 今日退款完成金额：按 refunded_at 落到今天 */
+    /** 今日退款完成金额：已退款终态（1/5）按 refunded_at 落到今天 */
     private BigDecimal todayRefundAmount;
     /** 待人工退款单数：refund_status = 4（PaymentRefund.MANUAL） */
     private Long pendingRefundCount;

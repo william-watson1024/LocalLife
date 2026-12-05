@@ -56,6 +56,17 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
     PaymentRefund selectLatestUserRefund(@Param("orderNo") String orderNo);
 
     /**
+     * 人工终态兜底：该订单最新一条「需人工」退款单，不限原因。
+     * <p>
+     * 用户退款优先按「订单 70 + 最新用户退款单 4」走完整结算；
+     * 系统退款（关单到账/重复支付）没有订单状态变更，用这条按 {@code order_no}（分片键）
+     * 点查要终结的那一行，避免按 id 更新广播到 64 张分片表。
+     */
+    @Select("SELECT * FROM payment_refund WHERE order_no = #{orderNo} AND status = 4 " +
+            "ORDER BY id DESC LIMIT 1")
+    PaymentRefund selectLatestManualRefund(@Param("orderNo") String orderNo);
+
+    /**
      * 运营确认已线下退款：把该订单下 status = 4 的记录推进到 5，同时写 {@code refunded_at}
      * 并清掉自动流程留下的错误/排期（5 是终态，不该再被任务捞起来）。
      * <p>
