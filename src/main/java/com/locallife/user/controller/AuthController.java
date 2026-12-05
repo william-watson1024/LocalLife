@@ -54,6 +54,15 @@ public class AuthController {
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
             @NotBlank String passToken) {}
 
+    /**
+     * 找回密码：验证码和密码长度都按注册/登录的口径卡死。
+     * newPassword 统一 6-32，和 UserController 的改密请求保持一致。
+     */
+    public record ResetPasswordReq(
+            @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
+            @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字") String code,
+            @NotBlank @Size(min = 6, max = 32, message = "新密码长度为 6-32 位") String newPassword) {}
+
     public record TrackPoint(@NotNull Float x, Float y, Float t) {}
 
     /**
@@ -143,5 +152,20 @@ public class AuthController {
             authRateLimiter.onLoginFailure(req.phone(), ip);
             throw e;
         }
+    }
+
+    /**
+     * 找回密码（公开接口，AuthInterceptor 已放行 /api/auth/**）。
+     * <p>
+     * 只校验此前已经发出的验证码，不在这里重复发短信：发码仍走 /api/auth/sms/send，
+     * 由它负责滑块 passToken、冷却和配额。验证码错误/过期/次数过多沿用 SmsService 的原有提示；
+     * 验证码通过后才按手机号查用户，未注册返回「该手机号未注册」。
+     * <p>
+     * 和商户改密一致：项目 JWT 无版本号，重置成功后旧 token 在过期前仍然有效。
+     */
+    @PostMapping("/password/reset")
+    public R<Void> resetPassword(@RequestBody @Valid ResetPasswordReq req) {
+        userService.resetPassword(req.phone(), req.code(), req.newPassword());
+        return R.ok();
     }
 }
