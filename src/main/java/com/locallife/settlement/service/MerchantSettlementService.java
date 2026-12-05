@@ -42,7 +42,8 @@ import java.util.stream.Collectors;
  *   <li>commission_amount = gross_amount × commission_rate，HALF_UP 保留 2 位；</li>
  *   <li>net_amount = gross_amount − commission_amount，即平台应结给商家的金额。</li>
  * </ul>
- * 佣金率来自配置 {@code settlement.commission-rate}（0-1），生成时按 4 位小数落库，
+ * 佣金率优先取单店 {@code merchant.commission_rate}（0-1，非空即覆盖），否则用全局配置
+ * {@code settlement.commission-rate}（0-1）；生成时按 4 位小数落库，
  * 保证账单里展示的费率与计算时使用的费率一致。
  * <p>
  * 这里**只记账，不做真实分账/打款**：打款由平台线下完成，后台把状态从 0 改成 1 并记录 paid_at。
@@ -171,12 +172,16 @@ public class MerchantSettlementService {
      * 只归集当天有核销记录的商家：{@code order_count = 0} 的商家不会出现在聚合结果里，
      * 自然跳过。已存在账单的商家一律跳过，不覆盖任何已有行（已打款的也不动）；
      * 并发下两个实例同时插入时靠唯一键兜底，后到的按 DuplicateKeyException 跳过。
+     * <p>
+     * 费率按商家决定：单店 {@code merchant.commission_rate} 非空时覆盖全局
+     * {@code settlement.commission-rate}。本次会生成账单的商家一次批量取费率（一条 IN 查询），
+     * 不逐店回表；账单落库的 {@code commission_rate} 就是该店这次实际使用的费率。
      */
     public GenerateResult generateFor(LocalDate periodDate) {
         if (periodDate == null) {
             throw new BizException(ResultCode.PARAM_ERROR, "请选择结算日期");
         }
-        BigDecimal rate = normalizedRate();
+        BigDecimal globalRate = normalizedRate();
 
         LocalDateTime from = periodDate.atStartOfDay();
         LocalDateTime to = periodDate.plusDays(1).atStartOfDay();
@@ -187,6 +192,16 @@ public class MerchantSettlementService {
         }
 
         Set<Long> existing = new HashSet<>(settlementMapper.selectExistingMerchantIds(periodDate));
+
+        // 只为「这次真会插入账单」的商家取费率：已存在账单、0 笔核销的店不需要查
+        Set<Long> billableIds = aggregates.stream()
+                .filter(aggregate -> nvl(aggregate.getOrderCount()) > 0)
+                .map(MerchantVerificationDaily::getMerchantId)
+                .filter(Objects::nonNull)
+                .filter(merchantId -> !existing.contains(merchantId))
+                .collect(Collectors.toSet());
+        Map<Long, BigDecimal> overrides = commissionOverrides(billableIds);
+
         int generated = 0;
         int skipped = 0;
         for (MerchantVerificationDaily aggregate : aggregates) {
@@ -201,6 +216,7 @@ public class MerchantSettlementService {
                 continue;
             }
 
+            BigDecimal rate = effectiveRate(aggregate.getMerchantId(), globalRate, overrides);
             MerchantSettlement row = build(periodDate, aggregate, orderCount, rate);
             try {
                 settlementMapper.insert(row);
@@ -212,8 +228,8 @@ public class MerchantSettlementService {
             }
         }
 
-        log.info("[结算] period={} 商家={} 生成={} 跳过={} rate={}",
-                periodDate, aggregates.size(), generated, skipped, rate);
+        log.info("[结算] period={} 商家={} 生成={} 跳过={} 全局费率={} 单店覆盖={}",
+                periodDate, aggregates.size(), generated, skipped, globalRate, overrides.size());
         return new GenerateResult(periodDate, generated, skipped);
     }
 
@@ -254,7 +270,39 @@ public class MerchantSettlementService {
     }
 
     /**
-     * 佣金率必须是 0-1 的 BigDecimal，并按 4 位小数落库：
+     * 单店佣金率覆盖值：只保留 {@code merchant.commission_rate} 非空的商家。
+     * 一次 IN 批量查询，避免结算循环里逐店回表（N+1）。
+     */
+    private Map<Long, BigDecimal> commissionOverrides(Set<Long> merchantIds) {
+        if (merchantIds.isEmpty()) {
+            return Map.of();
+        }
+        return merchantMapper.selectCommissionRates(merchantIds).stream()
+                .filter(row -> row.getCommissionRate() != null)
+                .collect(Collectors.toMap(Merchant::getId, Merchant::getCommissionRate, (a, b) -> a));
+    }
+
+    /**
+     * 该商家本次实际使用的佣金率：单店覆盖优先，否则全局配置。
+     * <p>
+     * 覆盖值同样要求 0-1；越界说明数据绕过了接口校验（直接改库），这里直接报错，
+     * 不静默回落到全局、也不截断，避免按错误费率结账。
+     */
+    private BigDecimal effectiveRate(Long merchantId, BigDecimal globalRate,
+                                     Map<Long, BigDecimal> overrides) {
+        BigDecimal override = merchantId == null ? null : overrides.get(merchantId);
+        if (override == null) {
+            return globalRate;
+        }
+        if (override.compareTo(BigDecimal.ZERO) < 0 || override.compareTo(BigDecimal.ONE) > 0) {
+            throw new BizException(ResultCode.BIZ_ERROR,
+                    "商家 #" + merchantId + " 的佣金率必须在 0 到 1 之间");
+        }
+        return override.setScale(RATE_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * 全局佣金率必须是 0-1 的 BigDecimal，并按 4 位小数落库：
      * 计算佣金与账单展示使用同一精度，避免「显示 12.35% 实际按 12.3456% 算」。
      */
     private BigDecimal normalizedRate() {
