@@ -16,7 +16,7 @@ function logout() {
 <template>
   <header class="admin-header">
     <div class="admin-header-inner">
-      <router-link to="/admin/refunds" class="brand admin-brand">
+      <router-link to="/admin/dashboard" class="brand admin-brand">
         <span class="brand-mark"></span>
         <span class="brand-name">本地生活</span>
         <span class="admin-brand-sep">·</span>

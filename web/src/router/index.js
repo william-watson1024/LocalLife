@@ -21,8 +21,10 @@ const routes = [
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
   // 管理端独立入口：登录页不挂 AdminHeader，也不要求 C 端 token（public）。
   // adminLogin 只用于 App.vue / 守卫识别「这是管理端登录页」，不标记 admin 业务权限。
-  { path: '/admin', redirect: '/admin/refunds' },
+  { path: '/admin', redirect: '/admin/dashboard' },
   { path: '/admin/login', component: () => import('../views/AdminLogin.vue'), meta: { public: true, adminLogin: true, title: '管理端登录' } },
+  { path: '/admin/dashboard', component: () => import('../views/AdminDashboard.vue'), meta: { title: '运营看板', admin: true } },
+  { path: '/admin/orders', component: () => import('../views/AdminOrders.vue'), meta: { title: '订单管理', admin: true } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/admin/coupon-task-fails', component: () => import('../views/AdminCouponTaskFails.vue'), meta: { title: '发券失败', admin: true } },
   { path: '/admin/coupon-task-fails/:id', component: () => import('../views/AdminCouponTaskFailDetail.vue'), meta: { title: '发券失败详情', admin: true } },
@@ -60,12 +62,12 @@ router.beforeEach((to) => {
 
   // 管理端与用户端分离的前端闸门（后端接口还会再校验一次）：
   // ① 已登录管理员访问 /admin/login → 直接进管理台
-  if (isAdminLogin && isAdmin) return { path: '/admin/refunds' }
+  if (isAdminLogin && isAdmin) return { path: '/admin/dashboard' }
   // ② 非管理员（含未登录、普通用户）访问 /admin/** → 管理端登录页；
   //    普通用户可以停在 /admin/login 尝试，提交时由后端拒绝。
   if (isAdminRoute && !isAdmin) return { path: '/admin/login' }
   // ③ 管理员访问 C 端页面 → 管理台。商户端是独立身份（meta.merchant），不在此列。
-  if (isAdmin && !isAdminArea && !to.meta.merchant) return { path: '/admin/refunds' }
+  if (isAdmin && !isAdminArea && !to.meta.merchant) return { path: '/admin/dashboard' }
 
   if (!to.meta.public && !auth.token) {
     return { path: '/login', query: { redirect: to.fullPath } }

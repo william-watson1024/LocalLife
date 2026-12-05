@@ -44,7 +44,7 @@ async function submit(loginPassToken) {
     }
     auth.login(data)
     ElMessage.success('欢迎回来')
-    router.replace('/admin/refunds')
+    router.replace('/admin/dashboard')
   } catch (e) {
     // 428：账号异常，要求先过滑块
     if (e.code === 428) {

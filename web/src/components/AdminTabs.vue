@@ -3,6 +3,8 @@ import { useRoute } from 'vue-router'
 
 const route = useRoute()
 const tabs = [
+  { path: '/admin/dashboard', label: '看板' },
+  { path: '/admin/orders', label: '订单' },
   { path: '/admin/refunds', label: '退款处理' },
   { path: '/admin/coupon-task-fails', label: '发券失败' },
   { path: '/admin/merchants', label: '商家' },
