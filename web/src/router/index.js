@@ -25,6 +25,7 @@ const routes = [
   { path: '/admin/login', component: () => import('../views/AdminLogin.vue'), meta: { public: true, adminLogin: true, title: '管理端登录' } },
   { path: '/admin/dashboard', component: () => import('../views/AdminDashboard.vue'), meta: { title: '运营看板', admin: true } },
   { path: '/admin/orders', component: () => import('../views/AdminOrders.vue'), meta: { title: '订单管理', admin: true } },
+  { path: '/admin/users', component: () => import('../views/AdminUsers.vue'), meta: { title: '用户管理', admin: true } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/admin/coupon-task-fails', component: () => import('../views/AdminCouponTaskFails.vue'), meta: { title: '发券失败', admin: true } },
   { path: '/admin/coupon-task-fails/:id', component: () => import('../views/AdminCouponTaskFailDetail.vue'), meta: { title: '发券失败详情', admin: true } },

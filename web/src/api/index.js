@@ -296,7 +296,15 @@ export const adminApi = {
   dashboard: (params) => request('/admin/dashboard?' + qs(params)),
   // 管理端订单查询：只读列表与详情，不提供退款/关单操作
   orders: (params) => request('/admin/orders?' + qs(params)),
-  orderDetail: (orderNo) => request('/admin/orders/' + encodeURIComponent(orderNo))
+  orderDetail: (orderNo) => request('/admin/orders/' + encodeURIComponent(orderNo)),
+
+  // 管理端用户管理：列表 / 详情 / 启停；管理员账号由后端拒绝禁用
+  users: (params) => request('/admin/users?' + qs(params)),
+  userDetail: (id) => request('/admin/users/' + encodeURIComponent(id)),
+  updateUserStatus: (id, status) => request(
+    '/admin/users/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  )
 }
 
 /**
