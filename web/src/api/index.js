@@ -199,6 +199,18 @@ export const merchantApi = {
     { method: 'PATCH', body: { status } }
   ),
 
+  // 商户菜品管理：merchantId 永远由后端从 token 取；编辑/上下架都带 id + 归属校验
+  products: (params) => merchantRequest('/merchant/products?' + qs(params)),
+  createProduct: (d) => merchantRequest('/merchant/products', { method: 'POST', body: d }),
+  updateProduct: (id, d) => merchantRequest('/merchant/products/' + id, {
+    method: 'PUT',
+    body: d
+  }),
+  updateProductStatus: (id, status) => merchantRequest(
+    '/merchant/products/' + id + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
   // 定向发券：Excel 上传用 FormData，request 不会强行加 JSON 头
   couponTasks: (params) => merchantRequest('/merchant/coupon-tasks?' + qs(params)),
   couponTask: (id) => merchantRequest('/merchant/coupon-tasks/' + id),

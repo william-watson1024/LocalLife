@@ -9,6 +9,7 @@ const route = useRoute()
 const loggedIn = computed(() => !!merchantAuth.token)
 const links = [
   { path: '/merchant/verify', label: '核销台' },
+  { path: '/merchant/products', label: '本店菜品' },
   { path: '/merchant/coupons', label: '券管理' },
   { path: '/merchant/coupon-tasks', label: '定向发券' }
 ]
