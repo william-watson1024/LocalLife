@@ -12,6 +12,7 @@ const passwordVisible = ref(false)
 const links = [
   { path: '/merchant/profile', label: '门店资料' },
   { path: '/merchant/verify', label: '核销台' },
+  { path: '/merchant/orders', label: '订单' },
   { path: '/merchant/dashboard', label: '经营数据' },
   { path: '/merchant/products', label: '本店菜品' },
   { path: '/merchant/coupons', label: '券管理' },

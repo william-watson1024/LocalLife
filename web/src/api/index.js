@@ -216,6 +216,10 @@ export const merchantApi = {
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today'),
 
+  // 商家订单/售后：只读 merchant_order 读模型，merchantId 永远由后端从 token 取
+  orders: (params) => merchantRequest('/merchant/orders?' + qs(params)),
+  order: (orderNo) => merchantRequest('/merchant/orders/' + encodeURIComponent(orderNo)),
+
   // 经营数据（核销口径）：只读核销读模型，merchantId 永远由后端从 token 取
   dashboardOverview: () => merchantRequest('/merchant/dashboard/overview'),
   dashboardVerifications: (params) => merchantRequest(
