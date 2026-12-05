@@ -356,6 +356,21 @@ export const orderApi = {
 }
 
 /**
+ * 售后工单：C 端提交与查看自己的工单，userId 由后端从 token 取。
+ * 列表只提供全局分页（没有按订单查询的接口），页面按 orderNo 在前端过滤。
+ * createTicket 失败要让人看见（订单/原因校验）；myTickets/ticket 失败由页面局部提示，
+ * 不弹全局 toast，避免工单接口异常时打断订单详情里现有的退款/券码区域。
+ */
+export const afterSaleApi = {
+  createTicket: (d) => request('/after-sales/tickets', { method: 'POST', body: d }),
+  myTickets: (params) => request('/after-sales/tickets?' + qs(params), { silent: true }),
+  ticket: (ticketNo) => request(
+    '/after-sales/tickets/' + encodeURIComponent(ticketNo),
+    { silent: true }
+  )
+}
+
+/**
  * 评价：C 端登录接口，user_id 由后端从 token 取。
  * create / merchant 失败要让人看见（「已评价」「核销后才能评价」「商家不存在」）；
  * summary / order 只是列表和详情上的状态回显，失败时静默，由页面自己降级显示。
@@ -455,6 +470,16 @@ export const adminApi = {
   // 管理端订单查询：只读列表与详情，不提供退款/关单操作
   orders: (params) => adminRequest('/admin/orders?' + qs(params)),
   orderDetail: (orderNo) => adminRequest('/admin/orders/' + encodeURIComponent(orderNo)),
+
+  // 管理端售后工单：只处理工单状态与回复，不修改订单/退款状态
+  afterSaleTickets: (params) => adminRequest('/admin/after-sales/tickets?' + qs(params)),
+  afterSaleTicket: (ticketNo) => adminRequest(
+    '/admin/after-sales/tickets/' + encodeURIComponent(ticketNo)
+  ),
+  updateAfterSaleTicket: (ticketNo, d) => adminRequest(
+    '/admin/after-sales/tickets/' + encodeURIComponent(ticketNo),
+    { method: 'PATCH', body: d }
+  ),
 
   // 管理端用户管理：列表 / 详情 / 启停；管理员账号由后端拒绝禁用
   users: (params) => adminRequest('/admin/users?' + qs(params)),

@@ -7,12 +7,13 @@ const route = useRoute()
 const nav = ref(null)
 
 // roles 与管理端路由 meta.roles 保持同一口径：
-// 所有角色看板/订单；运营（2）管用户/评价/商家/发券失败；
+// 所有角色看板/订单；运营（2）管用户/售后工单/评价/商家/发券失败；
 // 财务（3）管退款/对账/结算；超级管理员（1）全部 + 管理员账号。
 const tabs = [
   { path: '/admin/dashboard', label: '看板', roles: [1, 2, 3] },
   { path: '/admin/orders', label: '订单', roles: [1, 2, 3] },
   { path: '/admin/users', label: '用户', roles: [1, 2] },
+  { path: '/admin/after-sales', label: '售后工单', roles: [1, 2] },
   { path: '/admin/reviews', label: '评价', roles: [1, 2] },
   { path: '/admin/merchants', label: '商家', roles: [1, 2] },
   { path: '/admin/coupon-task-fails', label: '发券失败', roles: [1, 2] },

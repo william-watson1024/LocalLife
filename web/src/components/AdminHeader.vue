@@ -60,7 +60,7 @@ function logout() {
   gap: 8px 16px;
 }
 
-/* 管理端 tab 已有 14 个，单行会挤掉右侧管理员/退出；tab 独占第二行并允许换行。 */
+/* 管理端 tab 已有 15 个，单行会挤掉右侧管理员/退出；tab 独占第二行并允许换行。 */
 .admin-tabs {
   order: 3;
   flex: 1 1 100%;
