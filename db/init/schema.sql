@@ -304,7 +304,8 @@ CREATE TABLE IF NOT EXISTS `merchant_verification` (
   `paid_at`       DATETIME      NULL,
   `synced_at`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`order_no`),
-  KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
+  KEY `idx_merchant_time` (`merchant_id`, `verified_at`),
+  KEY `idx_verified_at` (`verified_at`) COMMENT '看板按 DATE(verified_at) 做全局区间/分组，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家核销读模型';
 
 -- 商家订单/售后读模型：按 merchant_id 组织的订单展示副本，只读不判定。
@@ -332,7 +333,9 @@ CREATE TABLE IF NOT EXISTS `merchant_order` (
   PRIMARY KEY (`order_no`),
   KEY `idx_merchant_paid` (`merchant_id`, `paid_at`),
   KEY `idx_merchant_status` (`merchant_id`, `order_status`),
-  KEY `idx_merchant_refund` (`merchant_id`, `refund_status`)
+  KEY `idx_merchant_refund` (`merchant_id`, `refund_status`),
+  KEY `idx_paid_at` (`paid_at`) COMMENT '看板按 paid_at 全局区间/分组，迁移 032',
+  KEY `idx_refunded_at` (`refunded_at`) COMMENT '看板退款趋势按 refunded_at 全局区间，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家订单售后读模型';
 
 -- 管理端全状态订单索引：按 order_no 一单一条，覆盖 10 待支付 … 80 已退款。
@@ -379,7 +382,8 @@ CREATE TABLE IF NOT EXISTS `merchant_settlement` (
   `updated_at`        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_merchant_period` (`merchant_id`, `period_date`),
-  KEY `idx_status_period` (`status`, `period_date`)
+  KEY `idx_status_period` (`status`, `period_date`),
+  KEY `idx_period_date` (`period_date`) COMMENT '结算列表/导出按结算日过滤，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家结算账单';
 
 -- 商户站内通知：支付/退款/发券/核销异常等事件的旁路消息，只写默认库。
@@ -706,3 +710,28 @@ CREATE TABLE IF NOT EXISTS `after_sale_ticket` (
   KEY `idx_status_created` (`status`, `created_at`),
   KEY `idx_order` (`order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='售后工单';
+
+-- 结算导出异步任务：接口只创建任务，后台 worker 分页读库、流式写 xlsx，完成后前端下载。
+-- 状态机：0待处理 → 1处理中 → 2完成 / 3失败；领取与完成都用带前置状态的条件 UPDATE，
+-- 多实例并发时只有一个能把同一条任务推进到「处理中」。
+-- 表在默认库 locallife（ds_default），不参与分片；file_path 只在服务端使用，接口不返回。
+-- 已有库由 db/migrate/033-settlement-export-task.sql 建表。
+CREATE TABLE IF NOT EXISTS `settlement_export_task` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `task_no`       VARCHAR(32)  NOT NULL COMMENT '任务号，SE + 雪花 id',
+  `admin_id`      BIGINT       NOT NULL COMMENT '创建人 admin_user.id',
+  `merchant_id`   BIGINT       NULL COMMENT '过滤：商家 id，NULL 表示全部商家',
+  `status_filter` TINYINT      NULL COMMENT '过滤：账单状态 0待打款 1已打款，NULL 表示全部',
+  `period_date`   DATE         NULL COMMENT '过滤：结算日，NULL 表示全部日期',
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0待处理 1处理中 2完成 3失败',
+  `file_name`     VARCHAR(255) NULL COMMENT '下载时展示的文件名',
+  `file_path`     VARCHAR(500) NULL COMMENT '服务端绝对路径，接口不返回',
+  `row_count`     INT          NULL COMMENT '导出行数，成功后写入',
+  `error_message` VARCHAR(500) NULL COMMENT '失败原因，应用层截断 500',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `finished_at`   DATETIME     NULL COMMENT '完成/失败时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_task_no` (`task_no`),
+  KEY `idx_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='结算导出异步任务';

@@ -151,6 +151,7 @@ rules:
       - ds_default.merchant_order
       - ds_default.admin_order_index
       - ds_default.merchant_settlement
+      - ds_default.settlement_export_task
       - ds_default.merchant_notification
       - ds_default.user_favorite
       - ds_default.cart_item

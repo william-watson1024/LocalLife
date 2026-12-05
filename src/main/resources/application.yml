@@ -222,6 +222,17 @@ settlement:
   # 平台佣金率：结算金额按核销实付金额抽成，取值 0-1。
   # 例：0.10 表示抽 10%，commission = gross × 0.10，net = gross − commission。
   commission-rate: 0.10
+  # 异步导出目录：任务生成的 xlsx 写在这里，下载接口按任务记录回读。
+  # 默认落在系统临时目录，会被系统/容器清理；清理后旧任务下载返回 404，需要重新创建任务。
+  export-dir: ${java.io.tmpdir}/locallife-settlement-exports
+  # 结算导出 worker：每 5 秒领一条待处理任务，分页读库、追加写同一个 ExcelWriter。
+  # 启动时会把处理中超时（stale-minutes 分钟没有更新）的任务重置为待处理。
+  export-task:
+    enabled: true
+    interval-ms: 5000
+    initial-delay-ms: 10000
+    batch-size: 2000
+    stale-minutes: 30
   # 每天定时生成前一天的结算账单；同一商家+结算日唯一，已存在（含已打款）不覆盖。
   job:
     enabled: true
