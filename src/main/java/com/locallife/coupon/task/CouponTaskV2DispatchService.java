@@ -9,6 +9,7 @@ import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
 import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
 import com.locallife.merchant.notification.MerchantNotificationService;
+import com.locallife.notification.UserNotificationService;
 import com.locallife.user.entity.User;
 import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +47,7 @@ public class CouponTaskV2DispatchService {
     private final CouponTaskCouponWriter couponWriter;
     private final CouponTaskService taskService;
     private final MerchantNotificationService notificationService;
+    private final UserNotificationService userNotifications;
 
     private record StageUser(int rowNo, long userId) {}
 
@@ -214,20 +216,33 @@ public class CouponTaskV2DispatchService {
             coupons.add(build(task, tpl, user.userId(), batchNo));
         }
 
+        int inserted = 0;
+        boolean batchCommitted = false;
         try {
             // 64 个分片组放在一个事务里，只提交两次（两个库），避免 64 次 autocommit
-            return new InsertResult(couponWriter.insertAll(coupons), fails);
+            inserted = couponWriter.insertAll(coupons);
+            batchCommitted = true;
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 批量入库失败，回退单条 taskId={} batch={}",
                     task.getId(), batchNo, e);
         }
 
+        if (batchCommitted) {
+            // writer 的事务已经在返回前提交：这时写用户「券到账」通知才是安全的。
+            // 整批一条多行 INSERT（服务端切块），不在这里逐人往返默认库。
+            notifyCouponReceived(tpl, coupons);
+            return new InsertResult(inserted, fails);
+        }
+
         int issued = 0;
+        List<UserCoupon> issuedCoupons = new ArrayList<>();
         for (UserCoupon coupon : coupons) {
             try {
                 userCouponMapper.insert(coupon);
                 issued++;
+                issuedCoupons.add(coupon);
             } catch (DuplicateKeyException dup) {
+                // 重试/续传时这张券本来就在，通知也已经写过，不重复写
                 issued++;
             } catch (RuntimeException one) {
                 StageUser user = byUser.get(coupon.getUserId());
@@ -237,7 +252,28 @@ public class CouponTaskV2DispatchService {
                         task.getId(), coupon.getUserId(), one);
             }
         }
+        notifyCouponReceived(tpl, issuedCoupons);
         return new InsertResult(issued, fails);
+    }
+
+    /**
+     * 定向发券的「券到账」站内通知。
+     * <p>
+     * 通知是旁路：{@link UserNotificationService#pushCouponReceivedBatch} 内部吞异常，
+     * 写失败只记日志，不会让已经入库的券回滚或让本批次重试。
+     */
+    private void notifyCouponReceived(CouponTemplate tpl, List<UserCoupon> coupons) {
+        if (coupons.isEmpty()) return;
+        List<UserNotificationService.CouponReceipt> receipts = new ArrayList<>(coupons.size());
+        for (UserCoupon coupon : coupons) {
+            receipts.add(new UserNotificationService.CouponReceipt(coupon.getUserId(), coupon.getId()));
+        }
+        try {
+            userNotifications.pushCouponReceivedBatch(tpl.getId(), tpl.getTitle(), receipts);
+        } catch (Exception e) {
+            log.error("[定向发券V2] 写用户券到账通知失败 templateId={} size={}，不影响发券",
+                    tpl.getId(), receipts.size(), e);
+        }
     }
 
     private Map<Long, Integer> templateCounts(Long templateId, List<Long> userIds) {

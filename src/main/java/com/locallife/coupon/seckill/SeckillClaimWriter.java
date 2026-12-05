@@ -4,11 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.coupon.entity.CouponClaim;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
+import com.locallife.coupon.event.CouponIssuedEvent;
 import com.locallife.coupon.mapper.CouponClaimMapper;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
@@ -38,6 +40,7 @@ public class SeckillClaimWriter {
     private final CouponTemplateMapper templateMapper;
     private final UserCouponMapper userCouponMapper;
     private final CouponClaimMapper claimMapper;
+    private final ApplicationEventPublisher events;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CouponClaim persist(SeckillClaimMessage msg) {
@@ -83,6 +86,9 @@ public class SeckillClaimWriter {
         uc.setStatus(UserCoupon.UNUSED);
         uc.setExpireAt(expireAt(msg));
         userCouponMapper.insert(uc);
+        // 券和 claim 在同一个事务：只有整笔提交成功，AFTER_COMMIT 监听器才会写「券到账」通知。
+        // 撞 uk_claim_id 回滚时（别人已经先抢到终态）不会留下一条用户收不到的券的通知。
+        events.publishEvent(new CouponIssuedEvent(msg.userId(), uc.getId(), tpl.getId(), tpl.getTitle()));
 
         CouponClaim claim = base(msg);
         claim.setStatus(CouponClaim.SUCCESS);
