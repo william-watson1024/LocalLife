@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.order.aftersale.OrderAfterSale;
 import com.locallife.order.entity.Order;
+import com.locallife.order.event.AfterSaleSubmittedEvent;
 import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRecord;
@@ -16,9 +18,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Locale;
 
 /**
  * 用户主动退款申请。
@@ -50,8 +54,24 @@ public class UserRefundService {
             LocalDateTime refundedAt,
             String lastError) {}
 
+    /**
+     * 旧调用：不带退款原因。委托给四参重载并落到默认原因「其他」，
+     * 保证老客户端、Agent 旧调用和已有测试不需要改就能继续用。
+     */
     @Transactional
     public RefundState apply(Long userId, String orderNo) {
+        return apply(userId, orderNo, OrderAfterSale.DEFAULT_REASON_CODE, null);
+    }
+
+    /**
+     * 带售后原因的退款申请。原因只做轻量校验和归一化，不参与退款状态判定；
+     * 校验失败在锁订单之前抛出，不会留下半条状态。
+     */
+    @Transactional
+    public RefundState apply(Long userId, String orderNo, String reasonCode, String reasonText) {
+        String code = normalizeReasonCode(reasonCode);
+        String text = normalizeReasonText(reasonText);
+
         Order order = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
         if (order == null || order.getUserId() == null || !order.getUserId().equals(userId)) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
@@ -123,8 +143,14 @@ public class UserRefundService {
         order.setStatus(Order.REFUNDING);
         events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
 
-        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={}",
-                orderNo, refund.getId(), refund.getAmount());
+        // 售后原因写在默认库的 order_after_sale：同事务发布，提交后才落库。
+        // 只在新建退款单时发布；幂等回放不重复发布，避免覆盖用户第一次填的原因。
+        events.publishEvent(new AfterSaleSubmittedEvent(
+                orderNo, order.getUserId(), order.getMerchantId(),
+                refund.getId(), code, text));
+
+        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={} reasonCode={}",
+                orderNo, refund.getId(), refund.getAmount(), code);
         return toState(refund);
     }
 
@@ -167,6 +193,34 @@ public class UserRefundService {
             log.error("[用户退款] 订单退款中但退款单已完成 orderNo={}", order.getOrderNo());
             throw new BizException(ResultCode.BIZ_ERROR, "退款状态异常，请联系客服");
         }
+    }
+
+    /**
+     * 原因归一化：允许大小写差异和首尾空格；空值落到默认「其他」。
+     * 四个枚举之外一律 400，避免脏数据写进默认库。
+     */
+    private static String normalizeReasonCode(String reasonCode) {
+        if (!StringUtils.hasText(reasonCode)) {
+            return OrderAfterSale.DEFAULT_REASON_CODE;
+        }
+        String code = reasonCode.trim().toUpperCase(Locale.ROOT);
+        if (!OrderAfterSale.REASON_CODES.contains(code)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "退款原因不正确");
+        }
+        return code;
+    }
+
+    /** 补充说明：空白按未填写存 null，避免把无意义的空格写进表里。 */
+    private static String normalizeReasonText(String reasonText) {
+        if (!StringUtils.hasText(reasonText)) {
+            return null;
+        }
+        String text = reasonText.trim();
+        if (text.length() > OrderAfterSale.MAX_REASON_TEXT) {
+            throw new BizException(ResultCode.PARAM_ERROR,
+                    "退款说明不能超过 " + OrderAfterSale.MAX_REASON_TEXT + " 字");
+        }
+        return text;
     }
 
     private RefundState toState(PaymentRefund refund) {
