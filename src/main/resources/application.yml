@@ -209,6 +209,14 @@ merchant:
       # 对账往前看几天：跨零点时"昨天 23:59 失败、今天 00:00 启动"也能补到
       lookback-days: 2
       batch-size: 200
+  order:
+    # 商家订单读模型：支付/核销/退款事件提交后写入 merchant_order（默认库）。
+    # 这里只做核销侧的启动/定时补偿，不扫 orders 分片。
+    sync:
+      enabled: true
+      check-ms: 60000
+      initial-delay-ms: 90000
+      batch-size: 200
 
 mybatis-plus:
   configuration:

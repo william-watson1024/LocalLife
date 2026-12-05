@@ -3,6 +3,7 @@ package com.locallife.payment.service;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
+import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
@@ -10,6 +11,7 @@ import com.locallife.order.service.InventoryService;
 import com.locallife.order.service.OrderUserIndex;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +45,7 @@ public class RefundSettlementService {
     private final UserCouponMapper userCouponMapper;
     private final InventoryService inventoryService;
     private final OrderUserIndex orderUserIndex;
+    private final ApplicationEventPublisher events;
 
     @Transactional
     public Result settle(Long refundId, String orderNo) {
@@ -60,12 +63,13 @@ public class RefundSettlementService {
                     + " status=" + refund.getStatus());
         }
 
+        LocalDateTime refundedAt = LocalDateTime.now();
         int refundRows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
                 .eq(PaymentRefund::getOrderNo, orderNo)
                 .eq(PaymentRefund::getId, refundId)
                 .eq(PaymentRefund::getStatus, PaymentRefund.PROCESSING)
                 .set(PaymentRefund::getStatus, PaymentRefund.DONE)
-                .set(PaymentRefund::getRefundedAt, LocalDateTime.now())
+                .set(PaymentRefund::getRefundedAt, refundedAt)
                 .set(PaymentRefund::getLastError, null)
                 .set(PaymentRefund::getSettleFailCount, 0)
                 .set(PaymentRefund::getNextCheckAt, null));
@@ -73,18 +77,25 @@ public class RefundSettlementService {
             throw new IllegalStateException("退款单状态变更失败 refundId=" + refundId
                     + " rows=" + refundRows);
         }
+        // 条件更新不会回填实体，事件要带上结算后的状态与时间
+        refund.setStatus(PaymentRefund.DONE);
+        refund.setRefundedAt(refundedAt);
 
-        // 只有用户主动退款才回补库存、退券；系统退款（关单/重复支付）不动物流
+        // 只有用户主动退款才回补库存、退券；系统退款（关单/重复支付）不动物流。
+        // 用户退款返回订单快照，用于提交后把 merchant_order 推到 80；
+        // 系统退款没有订单状态变更，监听器只刷新退款字段。
+        Order settledOrder = null;
         if (PaymentRefund.REASON_USER_CANCEL.equals(refund.getReason())) {
-            settleUserCancel(refund);
+            settledOrder = settleUserCancel(refund);
         }
+        events.publishEvent(MerchantOrderEvent.refundSettled(settledOrder, refund));
 
         log.info("[退款结算] 成功 refundId={} orderNo={} amount={} reason={}",
                 refundId, refund.getOrderNo(), refund.getAmount(), refund.getReason());
         return Result.SETTLED;
     }
 
-    private void settleUserCancel(PaymentRefund refund) {
+    private Order settleUserCancel(PaymentRefund refund) {
         Long userId = orderUserIndex.userIdOf(refund.getOrderNo());
         if (userId == null) {
             throw new IllegalStateException("退款订单不存在 orderNo=" + refund.getOrderNo());
@@ -120,5 +131,9 @@ public class RefundSettlementService {
                         + " couponId=" + order.getUserCouponId() + " rows=" + couponRows);
             }
         }
+
+        // 条件更新不回填实体；返回带 80 状态的快照给读模型事件
+        order.setStatus(Order.REFUNDED);
+        return order;
     }
 }

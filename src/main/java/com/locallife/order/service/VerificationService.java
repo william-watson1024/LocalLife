@@ -6,6 +6,7 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderVerification;
+import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.event.VerificationCompletedEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mapper.OrderVerificationMapper;
@@ -107,7 +108,7 @@ public class VerificationService {
         if (order.getStatus() != null && order.getStatus() == Order.VERIFIED) {
             log.info("[核销] 重复核销，幂等返回 orderNo={} merchantId={} staffId={}",
                     order.getOrderNo(), merchantId, staffId);
-            publishCompleted(order.getOrderNo());
+            publishCompleted(order);
             return toResult(order, true);
         }
         requireVerifiableStatus(order.getStatus());
@@ -150,8 +151,10 @@ public class VerificationService {
 
         order.setStatus(Order.VERIFIED);
         order.setVerifiedAt(now);
-        // 提交之后（AFTER_COMMIT）写商家读模型；写失败只记脏，不影响本次核销结果
+        // 提交之后（AFTER_COMMIT）写商家读模型；写失败只记脏，不影响本次核销结果。
+        // 订单读模型和核销读模型用同一个快照，两个监听器互不依赖。
         events.publishEvent(new VerificationCompletedEvent(record));
+        events.publishEvent(MerchantOrderEvent.verified(order));
         log.info("[核销] 成功 orderNo={} merchantId={} staffId={}", order.getOrderNo(), merchantId, staffId);
         return toResult(order, false);
     }
@@ -256,11 +259,13 @@ public class VerificationService {
      * 幂等分支顺手补一次读模型：如果上一次提交后进程死在了"写读模型"之前，
      * 店员重复扫一次就能自愈，不必等对账。读不到记录说明数据不一致，交给对账日志。
      */
-    private void publishCompleted(String orderNo) {
+    private void publishCompleted(Order order) {
         OrderVerification existing = verificationMapper.selectOne(
-                new LambdaQueryWrapper<OrderVerification>().eq(OrderVerification::getOrderNo, orderNo));
+                new LambdaQueryWrapper<OrderVerification>().eq(OrderVerification::getOrderNo, order.getOrderNo()));
         if (existing != null) {
             events.publishEvent(new VerificationCompletedEvent(existing));
+            // 订单行可能也漏了；order 仍是核销后的快照（status=60、verifiedAt 已有）
+            events.publishEvent(MerchantOrderEvent.verified(order));
         }
     }
 }

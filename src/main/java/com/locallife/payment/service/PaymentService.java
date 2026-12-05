@@ -6,6 +6,7 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
+import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.MockPaymentGateway;
@@ -15,7 +16,9 @@ import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -36,6 +39,7 @@ public class PaymentService {
     private final OrderMapper orderMapper;
     private final PaymentRefundMapper refundMapper;
     private final PaymentCallbackService callbackService;
+    private final ApplicationEventPublisher events;
 
     @Value("${payment.default-channel:MOCK}")
     private String defaultChannel;
@@ -93,11 +97,14 @@ public class PaymentService {
      * <p>
      * 只改状态、不碰 refunded_at：5 表示人已处理过，不代表渠道确认退款成功。
      */
+    @Transactional
     public void resolveManual(String orderNo) {
         int updated = refundMapper.markManualDone(orderNo);
         if (updated == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "退款单不存在或不在需人工状态");
         }
+        // 提交后把商户侧的 refund_status 也推到 5；写失败只记日志，不影响人工处理结果
+        events.publishEvent(MerchantOrderEvent.refundManualDone(orderNo));
     }
 
     private Order requireOwnOrder(Long userId, String orderNo) {

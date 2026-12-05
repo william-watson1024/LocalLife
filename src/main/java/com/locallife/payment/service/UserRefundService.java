@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
+import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
@@ -12,6 +13,7 @@ import com.locallife.payment.mapper.PaymentRecordMapper;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +38,7 @@ public class UserRefundService {
     private final OrderMapper orderMapper;
     private final PaymentRecordMapper paymentRecordMapper;
     private final PaymentRefundMapper refundMapper;
+    private final ApplicationEventPublisher events;
 
     public record RefundState(
             Long id,
@@ -114,6 +117,11 @@ public class UserRefundService {
         refund.setReason(PaymentRefund.REASON_USER_CANCEL);
         refund.setStatus(PaymentRefund.WAIT);
         refundMapper.insert(refund);
+
+        // 条件更新不回填实体：给读模型事件补上 70 和退款单快照。
+        // AFTER_COMMIT 写默认库的 merchant_order；写失败只记日志，不影响退款申请。
+        order.setStatus(Order.REFUNDING);
+        events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
 
         log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={}",
                 orderNo, refund.getId(), refund.getAmount());
