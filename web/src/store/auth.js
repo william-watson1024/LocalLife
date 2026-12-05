@@ -16,6 +16,13 @@ export const auth = reactive({
     localStorage.setItem(USER_KEY, JSON.stringify(this.user))
   },
 
+  // 个人中心改昵称后同步顶部导航缓存，避免刷新前还显示旧名字
+  updateNickname(nickname) {
+    if (!this.user) return
+    this.user = { ...this.user, nickname }
+    localStorage.setItem(USER_KEY, JSON.stringify(this.user))
+  },
+
   logout() {
     this.token = ''
     this.user = null

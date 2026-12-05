@@ -5,6 +5,8 @@ import { merchantAuth } from '../store/merchantAuth'
 const routes = [
   { path: '/', redirect: '/merchants' },
   { path: '/login', component: () => import('../views/Login.vue'), meta: { public: true, title: '登录' } },
+  // 找回密码是公开页：未登录也要能进来；页面内发短信仍需滑块验证
+  { path: '/reset-password', component: () => import('../views/ResetPassword.vue'), meta: { public: true, title: '找回密码' } },
   { path: '/merchants', component: () => import('../views/Merchants.vue'), meta: { title: '商家' } },
   { path: '/merchants/:id', component: () => import('../views/MerchantDetail.vue'), meta: { title: '商家详情' } },
   { path: '/products', component: () => import('../views/Products.vue'), meta: { title: '套餐' } },
@@ -12,6 +14,7 @@ const routes = [
   { path: '/coupons', component: () => import('../views/Coupons.vue'), meta: { title: '优惠券' } },
   { path: '/coupons/:id', name: 'coupon-detail', component: () => import('../views/CouponDetail.vue'), meta: { title: '秒杀券活动' } },
   { path: '/orders', component: () => import('../views/Orders.vue'), meta: { title: '我的订单' } },
+  { path: '/profile', component: () => import('../views/Profile.vue'), meta: { title: '我的' } },
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/admin/coupon-task-fails', component: () => import('../views/AdminCouponTaskFails.vue'), meta: { title: '发券失败', admin: true } },

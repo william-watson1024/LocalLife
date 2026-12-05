@@ -8,13 +8,15 @@ const route = useRoute()
 const router = useRouter()
 // 商户核销台是独立身份，不显示 C 端导航。
 // 用路由元信息而不是 path.startsWith('/merchant')：后者会误伤 /merchants、/merchants/1。
-const showNav = computed(() => route.path !== '/login' && !route.meta.merchant)
+// 登录/找回密码是未登录也能进的整屏页面，同样不显示导航。
+const showNav = computed(() => !['/login', '/reset-password'].includes(route.path) && !route.meta.merchant)
 
 const links = [
   { path: '/merchants', label: '商家' },
   { path: '/products', label: '套餐' },
   { path: '/coupons', label: '优惠券' },
-  { path: '/orders', label: '订单' }
+  { path: '/orders', label: '订单' },
+  { path: '/profile', label: '我的' }
 ]
 
 function logout() {
@@ -48,7 +50,7 @@ function logout() {
       </nav>
 
       <div class="nav-user">
-        <span class="dim">{{ auth.user?.nickname || '' }}</span>
+        <router-link to="/profile" class="nav-user-name">{{ auth.user?.nickname || '我的' }}</router-link>
         <button class="btn-ghost" @click="logout">退出</button>
       </div>
     </div>
@@ -67,4 +69,12 @@ function logout() {
 .fade-enter-active, .fade-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .fade-enter-from { opacity: 0; transform: translateY(6px); }
 .fade-leave-to { opacity: 0; }
+
+.nav-user-name {
+  font-size: 12px;
+  color: var(--text-3);
+  text-decoration: none;
+  transition: color .2s ease;
+}
+.nav-user-name:hover { color: var(--gold-4); }
 </style>

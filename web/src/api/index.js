@@ -198,6 +198,18 @@ export const api = {
   })
 }
 
+/**
+ * 个人中心接口：/api/users/** 由 AuthInterceptor 保护，必须带 C 端 token。
+ * resetPassword 是公开的找回密码接口（/api/auth/** 已放行），不需要 token。
+ * 改密成功不会让其它设备上的旧 token 立即失效，和商户改密一致。
+ */
+export const userApi = {
+  me: () => request('/users/me'),
+  updateMe: (d) => request('/users/me', { method: 'PUT', body: d }),
+  changePassword: (d) => request('/users/password', { method: 'PUT', body: d }),
+  resetPassword: (d) => request('/auth/password/reset', { method: 'POST', body: d })
+}
+
 /** 商户接口：带商户 token；401 只清商户登录态 */
 function merchantRequest(path, opts = {}) {
   return request(path, {

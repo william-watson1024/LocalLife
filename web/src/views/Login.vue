@@ -198,6 +198,10 @@ onMounted(() => {
                       size="large" @keyup.enter="submit" />
           </el-form-item>
 
+          <div v-if="mode === 'login'" class="login-aux">
+            <router-link to="/reset-password" class="login-aux-link">忘记密码？</router-link>
+          </div>
+
           <el-form-item v-if="mode === 'register'" label="昵称（选填）">
             <el-input v-model="form.nickname" placeholder="最多 8 个字" maxlength="8" size="large" />
           </el-form-item>
@@ -239,4 +243,18 @@ onMounted(() => {
   color: var(--text-3); letter-spacing: .12em; cursor: pointer;
 }
 .cap-foot:hover { color: var(--gold-3); }
+
+.login-aux {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 2px 14px;
+}
+.login-aux-link {
+  font-size: 12px;
+  letter-spacing: .08em;
+  color: var(--text-3);
+  text-decoration: none;
+  transition: color .2s ease;
+}
+.login-aux-link:hover { color: var(--gold-4); }
 </style>
