@@ -65,6 +65,34 @@ public class MerchantAuthService {
     }
 
     /**
+     * 修改当前员工密码。
+     * <p>
+     * 只认 token 里的 staffId：入参没有 id，避免改到别人。旧密码用 {@code matches} 校验，
+     * 错误给一句可读提示而不是抛 500，也不复用登录失败提示（这里已经通过 token 认证）。
+     * <p>
+     * 项目 JWT 无状态、不带版本号，也没有黑名单：改密后旧 token 在过期前仍然有效，
+     * 其他设备不会被踢下线。本期不做 token 版本号，这里只落新的 password_hash。
+     */
+    public void changePassword(Long staffId, String oldPassword, String newPassword) {
+        if (staffId == null) {
+            throw new BizException(ResultCode.UNAUTHORIZED, "登录状态已失效，请重新登录");
+        }
+        MerchantStaff staff = staffMapper.selectById(staffId);
+        if (staff == null) {
+            throw new BizException(ResultCode.UNAUTHORIZED, "登录状态已失效，请重新登录");
+        }
+        if (!passwordEncoder.matches(oldPassword, staff.getPasswordHash())) {
+            throw new BizException(ResultCode.BIZ_ERROR, "原密码不正确");
+        }
+
+        // MyBatis-Plus updateById 默认忽略 null 字段，只会 SET password_hash + updated_at
+        MerchantStaff update = new MerchantStaff();
+        update.setId(staffId);
+        update.setPasswordHash(passwordEncoder.encode(newPassword));
+        staffMapper.updateById(update);
+    }
+
+    /**
      * 商家自助注册：不领 C 端账号、不经管理员审核，建完店铺即生效并直接签发商户 token。
      * <p>
      * 顺序是先验码、再查重：验证码一次性，没拿到码的人没法从「手机号已注册」这个提示里
