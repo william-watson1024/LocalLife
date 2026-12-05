@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
@@ -138,8 +137,6 @@ onMounted(load)
       </h1>
       <p class="hero-sub">渠道账单与本地流水比对后落库的差异；这里只做人工标记，不自动修数据。</p>
     </section>
-
-    <AdminTabs />
 
     <div class="filters panel">
       <el-select v-model="status" class="f-status" placeholder="全部状态">

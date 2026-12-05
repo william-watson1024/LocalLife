@@ -3,7 +3,6 @@ import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const TABS = [
   { value: 4, label: '需人工' },
@@ -96,8 +95,6 @@ onMounted(load)
       </h1>
       <p class="hero-sub">查了很多次渠道都没结论的单会落到「需人工」，这里能看全。</p>
     </section>
-
-    <AdminTabs />
 
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px">
       <span v-for="t in TABS" :key="t.value" class="chip"

@@ -19,6 +19,10 @@ const routes = [
   { path: '/favorites', component: () => import('../views/Favorites.vue'), meta: { title: '我的收藏' } },
   { path: '/profile', component: () => import('../views/Profile.vue'), meta: { title: '我的' } },
   { path: '/pay/:orderNo', component: () => import('../views/Pay.vue'), meta: { title: '支付' } },
+  // 管理端独立入口：登录页不挂 AdminHeader，也不要求 C 端 token（public）。
+  // adminLogin 只用于 App.vue / 守卫识别「这是管理端登录页」，不标记 admin 业务权限。
+  { path: '/admin', redirect: '/admin/refunds' },
+  { path: '/admin/login', component: () => import('../views/AdminLogin.vue'), meta: { public: true, adminLogin: true, title: '管理端登录' } },
   { path: '/admin/refunds', component: () => import('../views/AdminRefunds.vue'), meta: { title: '退款处理', admin: true } },
   { path: '/admin/coupon-task-fails', component: () => import('../views/AdminCouponTaskFails.vue'), meta: { title: '发券失败', admin: true } },
   { path: '/admin/coupon-task-fails/:id', component: () => import('../views/AdminCouponTaskFailDetail.vue'), meta: { title: '发券失败详情', admin: true } },
@@ -44,12 +48,28 @@ const routes = [
 const router = createRouter({ history: createWebHistory(), routes })
 
 router.beforeEach((to) => {
-  document.title = (to.meta.title ? to.meta.title + ' · ' : '') + '本地生活'
+  const isAdminRoute = to.meta.admin === true
+  const isAdminLogin = to.meta.adminLogin === true
+  const isAdminArea = isAdminRoute || isAdminLogin
+  // 管理端身份以「有 token + 缓存里的 isAdmin」为准：只有 isAdmin 没 token 是脏缓存，
+  // 不能当成已登录管理员，否则会在 /admin/** 和 /login 之间来回重定向。
+  const isAdmin = !!auth.token && auth.user?.isAdmin === true
+  // 管理端页面标题与 C 端区分
+  document.title = (to.meta.title ? to.meta.title + ' · ' : '')
+    + (isAdminRoute ? '本地生活 · 管理端' : '本地生活')
+
+  // 管理端与用户端分离的前端闸门（后端接口还会再校验一次）：
+  // ① 已登录管理员访问 /admin/login → 直接进管理台
+  if (isAdminLogin && isAdmin) return { path: '/admin/refunds' }
+  // ② 非管理员（含未登录、普通用户）访问 /admin/** → 管理端登录页；
+  //    普通用户可以停在 /admin/login 尝试，提交时由后端拒绝。
+  if (isAdminRoute && !isAdmin) return { path: '/admin/login' }
+  // ③ 管理员访问 C 端页面 → 管理台。商户端是独立身份（meta.merchant），不在此列。
+  if (isAdmin && !isAdminArea && !to.meta.merchant) return { path: '/admin/refunds' }
+
   if (!to.meta.public && !auth.token) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
-  // 后台页面只对管理员开放（前端拦一层，后端接口还会再校验一次）
-  if (to.meta.admin && !auth.user?.isAdmin) return { path: '/merchants' }
   // 店长专属页面：店员（或本地缓存里还没有 role 的旧登录态）退回核销台。
   // 和 MerchantShell 的导航过滤保持一致，后端 MerchantPermissionInterceptor 还会再校验。
   if (to.meta.owner && merchantAuth.staff?.role !== 1) return { path: '/merchant/verify' }

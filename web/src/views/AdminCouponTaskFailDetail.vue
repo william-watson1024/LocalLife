@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -158,7 +157,6 @@ onMounted(() => {
 <template>
   <div class="page">
     <button class="btn-ghost btn-sm back" @click="back">← 返回失败任务</button>
-    <AdminTabs />
 
     <PageState :loading="loading" :empty="!detail" :empty-text="loadError || '任务不存在或已删除'">
       <template v-if="detail">

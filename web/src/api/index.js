@@ -284,7 +284,18 @@ export const notificationApi = {
   readAll: () => request('/notifications/read-all', { method: 'POST' })
 }
 
-/** 商户接口：带商户 token；401 只清商户登录态 */
+/**
+ * 管理端独立登录：账号仍是 user 表（is_admin=1），但入口与 C 端 api.login 分开。
+ * 后端只给管理员签发 token；密码错误、非管理员、限流错误都由登录页内联展示，
+ * 所以 silent 关掉全局 toast，避免和页面里的错误提示重复。
+ */
+export const adminApi = {
+  login: (d) => request('/admin/auth/login', { method: 'POST', body: d, silent: true })
+}
+
+/**
+ * 商户接口：带商户 token；401 只清商户登录态
+ */
 function merchantRequest(path, opts = {}) {
   return request(path, {
     ...opts,

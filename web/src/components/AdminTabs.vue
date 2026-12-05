@@ -28,8 +28,11 @@ function active(path) {
 .admin-tabs {
   display: flex;
   gap: 8px;
-  margin: 0 0 22px;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.admin-tabs::-webkit-scrollbar { display: none; }
 .admin-tab {
   padding: 7px 16px;
   border-radius: 999px;
@@ -37,6 +40,7 @@ function active(path) {
   letter-spacing: .08em;
   color: var(--text-2);
   border: 1px solid var(--line);
+  white-space: nowrap;
   transition: color .2s ease, border-color .2s ease, background .2s ease;
 }
 .admin-tab:hover { color: var(--gold-4); border-color: var(--line-2); }

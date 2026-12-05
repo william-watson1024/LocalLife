@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
@@ -203,8 +202,6 @@ onMounted(() => {
         按核销日归集的商家结算账单；这里只记录账单与打款状态，不做真实分账或资金划转。
       </p>
     </section>
-
-    <AdminTabs />
 
     <div class="filters panel">
       <el-select v-model="merchantId" class="f-merchant" filterable remote clearable

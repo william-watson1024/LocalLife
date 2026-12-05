@@ -3,7 +3,6 @@ import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const router = useRouter()
 
@@ -157,8 +156,6 @@ onMounted(() => {
       </h1>
       <p class="hero-sub">全平台定向发券的失败任务；点进任务看失败明细。</p>
     </section>
-
-    <AdminTabs />
 
     <div class="kpi-row">
       <div class="kpi panel">

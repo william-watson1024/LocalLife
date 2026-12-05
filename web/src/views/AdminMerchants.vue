@@ -3,7 +3,6 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import AdminTabs from '../components/AdminTabs.vue'
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
@@ -133,8 +132,6 @@ onMounted(load)
       </h1>
       <p class="hero-sub">停用后立即从 C 端下架，并拒绝该商家的商户端登录与操作；不做删除。</p>
     </section>
-
-    <AdminTabs />
 
     <div class="filters panel">
       <el-input v-model="keyword" class="f-keyword" placeholder="搜店名 / 地址"

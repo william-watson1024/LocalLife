@@ -199,6 +199,7 @@ onMounted(() => {
           </el-form-item>
 
           <div v-if="mode === 'login'" class="login-aux">
+            <router-link to="/admin/login" class="login-aux-link">管理员登录</router-link>
             <router-link to="/reset-password" class="login-aux-link">忘记密码？</router-link>
           </div>
 
@@ -246,7 +247,7 @@ onMounted(() => {
 
 .login-aux {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   margin: -4px 2px 14px;
 }
 .login-aux-link {
