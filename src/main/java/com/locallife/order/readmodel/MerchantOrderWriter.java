@@ -57,6 +57,7 @@ public class MerchantOrderWriter {
         row.setUserId(order.getUserId());
         row.setProductTitle(order.getProductTitle());
         row.setQuantity(order.getQuantity());
+        row.setItemsJson(order.getItemsJson());
         row.setOriginalAmount(order.getOriginalAmount());
         row.setDiscountAmount(order.getDiscountAmount());
         row.setPayAmount(order.getPayAmount());

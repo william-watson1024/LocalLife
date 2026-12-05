@@ -35,16 +35,18 @@ public interface MerchantOrderMapper extends BaseMapper<MerchantOrder> {
      * </ul>
      */
     @Insert("INSERT INTO merchant_order " +
-            "(order_no, merchant_id, user_id, product_title, quantity, original_amount, discount_amount, " +
-            "pay_amount, order_status, refund_status, refund_reason, created_at, paid_at, verified_at, refunded_at) " +
-            "VALUES (#{orderNo}, #{merchantId}, #{userId}, #{productTitle}, #{quantity}, #{originalAmount}, " +
-            "#{discountAmount}, #{payAmount}, #{orderStatus}, #{refundStatus}, #{refundReason}, #{createdAt}, " +
-            "#{paidAt}, #{verifiedAt}, #{refundedAt}) " +
+            "(order_no, merchant_id, user_id, product_title, quantity, items_json, original_amount, " +
+            "discount_amount, pay_amount, order_status, refund_status, refund_reason, created_at, " +
+            "paid_at, verified_at, refunded_at) " +
+            "VALUES (#{orderNo}, #{merchantId}, #{userId}, #{productTitle}, #{quantity}, #{itemsJson}, " +
+            "#{originalAmount}, #{discountAmount}, #{payAmount}, #{orderStatus}, #{refundStatus}, " +
+            "#{refundReason}, #{createdAt}, #{paidAt}, #{verifiedAt}, #{refundedAt}) " +
             "ON DUPLICATE KEY UPDATE " +
             "merchant_id = VALUES(merchant_id), " +
             "user_id = COALESCE(VALUES(user_id), user_id), " +
             "product_title = VALUES(product_title), " +
             "quantity = VALUES(quantity), " +
+            "items_json = COALESCE(VALUES(items_json), items_json), " +
             "original_amount = COALESCE(VALUES(original_amount), original_amount), " +
             "discount_amount = COALESCE(VALUES(discount_amount), discount_amount), " +
             "pay_amount = VALUES(pay_amount), " +

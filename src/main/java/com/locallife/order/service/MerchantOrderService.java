@@ -9,12 +9,15 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.readmodel.MerchantOrder;
 import com.locallife.order.readmodel.MerchantOrderMapper;
+import com.locallife.order.entity.OrderItem;
+import com.locallife.order.support.OrderItemJson;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -34,6 +37,7 @@ public class MerchantOrderService {
     private static final int KEYWORD_MAX_LENGTH = 64;
 
     private final MerchantOrderMapper merchantOrderMapper;
+    private final OrderItemJson orderItemJson;
 
     /** 列表行：只带商户展示需要的字段，不返回 user_id 等内部标识。 */
     public record OrderRow(
@@ -49,7 +53,7 @@ public class MerchantOrderService {
             LocalDateTime refundedAt,
             LocalDateTime createdAt) {}
 
-    /** 详情比列表多原价/优惠，供抽屉展示金额构成。 */
+    /** 详情比列表多原价/优惠，供抽屉展示金额构成；items 为多菜品明细。 */
     public record OrderDetail(
             String orderNo,
             String productTitle,
@@ -63,7 +67,8 @@ public class MerchantOrderService {
             LocalDateTime createdAt,
             LocalDateTime paidAt,
             LocalDateTime verifiedAt,
-            LocalDateTime refundedAt) {}
+            LocalDateTime refundedAt,
+            List<OrderItem> items) {}
 
     /**
      * 商家订单分页。
@@ -118,7 +123,21 @@ public class MerchantOrderService {
                 row.getCreatedAt(),
                 row.getPaidAt(),
                 row.getVerifiedAt(),
-                row.getRefundedAt());
+                row.getRefundedAt(),
+                resolveItems(row));
+    }
+
+    /**
+     * 商家侧明细：优先 items_json；核销补偿出来的旧行没有明细，回退成一行摘要，
+     * 金额取原价（没有原价时取实付），至少让详情页能展示「买了什么、几件」。
+     */
+    private List<OrderItem> resolveItems(MerchantOrder row) {
+        List<OrderItem> items = orderItemJson.read(row.getItemsJson());
+        if (!items.isEmpty()) {
+            return items;
+        }
+        BigDecimal total = row.getOriginalAmount() != null ? row.getOriginalAmount() : row.getPayAmount();
+        return OrderItemJson.legacy(null, row.getProductTitle(), row.getQuantity(), total);
     }
 
     private OrderRow toRow(MerchantOrder row) {

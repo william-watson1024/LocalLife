@@ -3,6 +3,7 @@ package com.locallife.order.readmodel;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -26,6 +27,9 @@ public class MerchantOrder {
     private Long userId;
     private String productTitle;
     private Integer quantity;
+    /** 多菜品明细 JSON，从订单复制；核销补偿行可为空，展示时回退摘要字段。 */
+    @JsonIgnore
+    private String itemsJson;
     private BigDecimal originalAmount;
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
