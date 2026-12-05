@@ -142,6 +142,14 @@ export const api = {
     body: { status }
   }),
 
+  // 平台后台：商家结算账单（列表 + 手动补生成 + 标记已打款，只记账不划款）
+  adminSettlements: (params) => request('/admin/settlements?' + qs(params)),
+  generateSettlements: (date) => request(
+    '/admin/settlements/generate?date=' + encodeURIComponent(date),
+    { method: 'POST' }
+  ),
+  paySettlement: (id) => request('/admin/settlements/' + id + '/pay', { method: 'POST' }),
+
   // 平台后台：对账差异（列表 + 人工标记为已处理/忽略）
   adminReconDiffs: (params) => request('/admin/recon-diffs?' + qs(params)),
   adminUpdateReconDiffStatus: (id, status) => request('/admin/recon-diffs/' + id + '/status', {
@@ -225,6 +233,10 @@ export const merchantApi = {
   dashboardVerifications: (params) => merchantRequest(
     '/merchant/dashboard/verifications?' + qs(params)
   ),
+
+  // 结算账单：店长专属（后端 MerchantPermissionInterceptor 按路径兜底），merchantId 由后端从 token 取
+  settlements: (params) => merchantRequest('/merchant/settlements?' + qs(params)),
+  settlementSummary: () => merchantRequest('/merchant/settlements/summary'),
   // 修改密码：需要商户 token；后端校验旧密码，改完旧 token 在过期前仍有效
   changePassword: (d) => merchantRequest('/merchant/auth/password', { method: 'PUT', body: d }),
 

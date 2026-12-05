@@ -18,6 +18,7 @@ const links = [
   { path: '/merchant/verify', label: '核销台' },
   { path: '/merchant/orders', label: '订单' },
   { path: '/merchant/dashboard', label: '经营数据' },
+  { path: '/merchant/settlements', label: '结算', ownerOnly: true },
   { path: '/merchant/products', label: '本店菜品' },
   { path: '/merchant/coupons', label: '券管理' },
   { path: '/merchant/coupon-tasks', label: '定向发券', ownerOnly: true },

@@ -18,11 +18,13 @@ const routes = [
   { path: '/admin/coupon-task-fails/:id', component: () => import('../views/AdminCouponTaskFailDetail.vue'), meta: { title: '发券失败详情', admin: true } },
   { path: '/admin/merchants', component: () => import('../views/AdminMerchants.vue'), meta: { title: '商家管理', admin: true } },
   { path: '/admin/recon-diffs', component: () => import('../views/AdminReconDiffs.vue'), meta: { title: '对账差异', admin: true } },
+  { path: '/admin/settlements', component: () => import('../views/AdminSettlements.vue'), meta: { title: '平台结算', admin: true } },
   // 商户端独立登录：public 只表示不要求 C 端 token，页面自己判断商户登录态。
   // merchant: true 让 App.vue 隐藏 C 端导航；新增商户页时记得带上这个标记。
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },
   { path: '/merchant/orders', component: () => import('../views/MerchantOrders.vue'), meta: { public: true, merchant: true, title: '商户订单' } },
   { path: '/merchant/dashboard', component: () => import('../views/MerchantDashboard.vue'), meta: { public: true, merchant: true, title: '商户经营数据' } },
+  { path: '/merchant/settlements', component: () => import('../views/MerchantSettlements.vue'), meta: { public: true, merchant: true, owner: true, title: '商户结算' } },
   { path: '/merchant/register', component: () => import('../views/MerchantRegister.vue'), meta: { public: true, merchant: true, title: '商家入驻' } },
   { path: '/merchant/products', component: () => import('../views/MerchantProducts.vue'), meta: { public: true, merchant: true, title: '本店菜品' } },
   { path: '/merchant/profile', component: () => import('../views/MerchantProfile.vue'), meta: { public: true, merchant: true, owner: true, title: '门店资料' } },
