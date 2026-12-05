@@ -9,6 +9,8 @@ import MerchantShell from '../components/MerchantShell.vue'
 import MerchantLogin from '../components/MerchantLogin.vue'
 
 const loggedIn = computed(() => !!merchantAuth.token && !!merchantAuth.staff)
+// 店员只读券列表：新建券、上下架、定向发券都是店长专属，后端也会按角色拒绝
+const isOwner = computed(() => merchantAuth.staff?.role === 1)
 const tab = ref('all')
 
 const {
@@ -190,14 +192,15 @@ onMounted(() => {
             <span class="chip" :class="{ 'chip-plain': tab !== '1' }" @click="pickTab('1')">上架中</span>
             <span class="chip" :class="{ 'chip-plain': tab !== '0' }" @click="pickTab('0')">已下架</span>
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div v-if="isOwner" style="display:flex;gap:10px;flex-wrap:wrap">
             <router-link class="btn-ghost mc-create" to="/merchant/coupon-tasks">定向发券</router-link>
             <button class="btn-gold mc-create" @click="openCreate">新建优惠券</button>
           </div>
         </div>
       </section>
 
-      <PageState :loading="loading" :empty="!list.length" empty-text="还没有优惠券，创建一张开始">
+      <PageState :loading="loading" :empty="!list.length"
+                 :empty-text="isOwner ? '还没有优惠券，创建一张开始' : '还没有优惠券'">
         <div class="mc-table-wrap">
           <table class="mc-table">
             <thead>
@@ -207,7 +210,7 @@ onMounted(() => {
                 <th>发行进度</th>
                 <th>时间 / 限领</th>
                 <th>状态</th>
-                <th style="text-align:right">操作</th>
+                <th v-if="isOwner" style="text-align:right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -235,7 +238,7 @@ onMounted(() => {
                     {{ statusText(row) }}
                   </span>
                 </td>
-                <td style="text-align:right">
+                <td v-if="isOwner" style="text-align:right">
                   <button class="btn-ghost btn-sm"
                           :disabled="row.status !== 1 && isEnded(row)"
                           @click="toggleStatus(row)">

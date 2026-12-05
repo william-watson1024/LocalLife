@@ -224,6 +224,15 @@ export const merchantApi = {
   // 修改密码：需要商户 token；后端校验旧密码，改完旧 token 在过期前仍有效
   changePassword: (d) => merchantRequest('/merchant/auth/password', { method: 'PUT', body: d }),
 
+  // 店员管理：店长专属（后端 MerchantPermissionInterceptor 按路径兜底）
+  staffList: () => merchantRequest('/merchant/staff'),
+  createStaff: (d) => merchantRequest('/merchant/staff', { method: 'POST', body: d }),
+  updateStaff: (id, d) => merchantRequest('/merchant/staff/' + id, { method: 'PATCH', body: d }),
+  resetStaffPassword: (id, d) => merchantRequest(
+    '/merchant/staff/' + id + '/reset-password',
+    { method: 'POST', body: d }
+  ),
+
   // 商户券管理：merchantId 永远由后端从 token 取
   coupons: (params) => merchantRequest('/merchant/coupons?' + qs(params)),
   createCoupon: (d) => merchantRequest('/merchant/coupons', { method: 'POST', body: d }),

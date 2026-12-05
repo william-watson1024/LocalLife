@@ -9,6 +9,8 @@ import MerchantShell from '../components/MerchantShell.vue'
 import MerchantLogin from '../components/MerchantLogin.vue'
 
 const loggedIn = computed(() => !!merchantAuth.token && !!merchantAuth.staff)
+// 店员只能上下架（售罄），新增/编辑菜品是店长专属；后端也会按角色拒绝
+const isOwner = computed(() => merchantAuth.staff?.role === 1)
 const tab = ref('all')
 
 const {
@@ -165,11 +167,12 @@ onMounted(() => {
             <span class="chip" :class="{ 'chip-plain': tab !== '1' }" @click="pickTab('1')">在售</span>
             <span class="chip" :class="{ 'chip-plain': tab !== '0' }" @click="pickTab('0')">已下架</span>
           </div>
-          <button class="btn-gold mp-create" @click="openCreate">新增菜品</button>
+          <button v-if="isOwner" class="btn-gold mp-create" @click="openCreate">新增菜品</button>
         </div>
       </section>
 
-      <PageState :loading="loading" :empty="!list.length" empty-text="还没有菜品，新增一道开始">
+      <PageState :loading="loading" :empty="!list.length"
+                 :empty-text="isOwner ? '还没有菜品，新增一道开始' : '还没有菜品'">
         <div class="mp-table-wrap">
           <table class="mp-table">
             <thead>
@@ -207,7 +210,7 @@ onMounted(() => {
                     <button class="btn-ghost btn-sm" @click="toggleStatus(row)">
                       {{ row.status === 1 ? '下架' : '上架' }}
                     </button>
-                    <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+                    <button v-if="isOwner" class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
                   </div>
                 </td>
               </tr>

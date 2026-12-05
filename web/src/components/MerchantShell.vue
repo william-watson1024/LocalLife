@@ -8,15 +8,21 @@ defineProps({ wide: Boolean })
 
 const route = useRoute()
 const loggedIn = computed(() => !!merchantAuth.token)
+const isOwner = computed(() => merchantAuth.staff?.role === 1)
 const passwordVisible = ref(false)
+
+// 保留扁平 links 结构，方便其他分支继续加「订单」等入口；
+// ownerOnly 的链接只对店长展示（后端接口还会再校验一次角色）。
 const links = [
-  { path: '/merchant/profile', label: '门店资料' },
+  { path: '/merchant/profile', label: '门店资料', ownerOnly: true },
   { path: '/merchant/verify', label: '核销台' },
   { path: '/merchant/dashboard', label: '经营数据' },
   { path: '/merchant/products', label: '本店菜品' },
   { path: '/merchant/coupons', label: '券管理' },
-  { path: '/merchant/coupon-tasks', label: '定向发券' }
+  { path: '/merchant/coupon-tasks', label: '定向发券', ownerOnly: true },
+  { path: '/merchant/staff', label: '店员', ownerOnly: true }
 ]
+const visibleLinks = computed(() => links.filter((l) => !l.ownerOnly || isOwner.value))
 
 function logout() {
   merchantAuth.logout()
@@ -32,7 +38,7 @@ function logout() {
 
       <nav v-if="loggedIn" class="mv-nav">
         <router-link
-          v-for="l in links"
+          v-for="l in visibleLinks"
           :key="l.path"
           :to="l.path"
           class="mv-nav-link"

@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { auth } from '../store/auth'
+import { merchantAuth } from '../store/merchantAuth'
 
 const routes = [
   { path: '/', redirect: '/merchants' },
@@ -23,10 +24,11 @@ const routes = [
   { path: '/merchant/dashboard', component: () => import('../views/MerchantDashboard.vue'), meta: { public: true, merchant: true, title: '商户经营数据' } },
   { path: '/merchant/register', component: () => import('../views/MerchantRegister.vue'), meta: { public: true, merchant: true, title: '商家入驻' } },
   { path: '/merchant/products', component: () => import('../views/MerchantProducts.vue'), meta: { public: true, merchant: true, title: '本店菜品' } },
-  { path: '/merchant/profile', component: () => import('../views/MerchantProfile.vue'), meta: { public: true, merchant: true, title: '门店资料' } },
+  { path: '/merchant/profile', component: () => import('../views/MerchantProfile.vue'), meta: { public: true, merchant: true, owner: true, title: '门店资料' } },
   { path: '/merchant/coupons', component: () => import('../views/MerchantCoupons.vue'), meta: { public: true, merchant: true, title: '商户券管理' } },
-  { path: '/merchant/coupon-tasks', component: () => import('../views/MerchantCouponTasks.vue'), meta: { public: true, merchant: true, title: '定向发券' } },
-  { path: '/merchant/coupon-tasks/:id', component: () => import('../views/MerchantCouponTaskDetail.vue'), meta: { public: true, merchant: true, title: '定向发券详情' } },
+  { path: '/merchant/coupon-tasks', component: () => import('../views/MerchantCouponTasks.vue'), meta: { public: true, merchant: true, owner: true, title: '定向发券' } },
+  { path: '/merchant/coupon-tasks/:id', component: () => import('../views/MerchantCouponTaskDetail.vue'), meta: { public: true, merchant: true, owner: true, title: '定向发券详情' } },
+  { path: '/merchant/staff', component: () => import('../views/MerchantStaff.vue'), meta: { public: true, merchant: true, owner: true, title: '店员管理' } },
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 
@@ -39,6 +41,9 @@ router.beforeEach((to) => {
   }
   // 后台页面只对管理员开放（前端拦一层，后端接口还会再校验一次）
   if (to.meta.admin && !auth.user?.isAdmin) return { path: '/merchants' }
+  // 店长专属页面：店员（或本地缓存里还没有 role 的旧登录态）退回核销台。
+  // 和 MerchantShell 的导航过滤保持一致，后端 MerchantPermissionInterceptor 还会再校验。
+  if (to.meta.owner && merchantAuth.staff?.role !== 1) return { path: '/merchant/verify' }
   if (to.path === '/login' && auth.token) return { path: '/' }
   return true
 })

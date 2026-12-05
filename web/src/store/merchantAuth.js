@@ -25,7 +25,9 @@ export const merchantAuth = reactive({
       staffId: data.staffId,
       merchantId: data.merchantId,
       merchantName: data.merchantName,
-      name: data.name
+      name: data.name,
+      // 1 店长 / 2 店员：后端每次请求都会回库校验，前端只用来收敛入口
+      role: data.role
     }
     localStorage.setItem(KEY, data.token)
     localStorage.setItem(USER_KEY, JSON.stringify(this.staff))
