@@ -229,6 +229,18 @@ export const favoriteApi = {
   )
 }
 
+/**
+ * 评价：C 端登录接口，user_id 由后端从 token 取。
+ * create / merchant 失败要让人看见（「已评价」「核销后才能评价」「商家不存在」）；
+ * summary / order 只是列表和详情上的状态回显，失败时静默，由页面自己降级显示。
+ */
+export const reviewApi = {
+  create: (d) => request('/reviews', { method: 'POST', body: d }),
+  merchant: (id, params) => request('/reviews/merchant/' + id + '?' + qs(params)),
+  summary: (id) => request('/reviews/merchant/' + id + '/summary', { silent: true }),
+  order: (orderNo) => request('/reviews/order/' + encodeURIComponent(orderNo), { silent: true })
+}
+
 /** 商户接口：带商户 token；401 只清商户登录态 */
 function merchantRequest(path, opts = {}) {
   return request(path, {

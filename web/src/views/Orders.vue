@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../api'
+import { api, reviewApi } from '../api'
 import PageState from '../components/PageState.vue'
 import VoucherCard from '../components/VoucherCard.vue'
 import { usePagedList } from '../composables/usePagedList'
@@ -21,11 +21,25 @@ const refundDialog = ref(false)
 const refundTarget = ref(null)
 const refundSubmitting = ref(false)
 const refundForm = ref({ reasonCode: 'NOT_WANT', reasonText: '' })
+const reviewDialog = ref(false)
+const reviewTarget = ref(null)
+// true = 查看已提交的评价，false = 填写评价
+const reviewView = ref(false)
+const reviewSubmitting = ref(false)
+const reviewForm = ref({ rating: 5, content: '' })
+// orderNo -> 评价行；null 表示「查过了，这单还没评价」。只有一个评价查询接口，
+// 列表里已核销的订单在每页加载后并发查一次，不按行渲染时再逐个发请求。
+const reviews = ref({})
 let detailSeq = 0
 
 // 每页 10 笔；切 tab 一律回到第一页，不能带着旧页码查
 const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
-  (page, size) => api.myOrders({ status: status.value, page, size }),
+  async (page, size) => {
+    const res = await api.myOrders({ status: status.value, page, size })
+    // 评价状态只决定按钮文案，失败不能挡住订单列表（内部已吞掉错误）
+    loadReviewStates(res.records)
+    return res
+  },
   10
 )
 
@@ -113,6 +127,8 @@ async function openDetail(o) {
   detail.value = d
   drawer.value = true
   loadAfterSale(d.orderNo, seq)
+  // 抽屉底部的「评价 / 查看我的评价」要读这条状态；没有缓存的单调一次
+  if (d.status === 60) loadReviewStates([d])
 
   // 已支付看待用券，已核销看用过的券（核销时间由后端带回来）
   if (d.status !== 20 && d.status !== 60) return
@@ -240,6 +256,63 @@ function contactSupport() {
   window.dispatchEvent(new CustomEvent('ll:open-agent'))
 }
 
+/**
+ * 列表里的「已核销」订单要区分「评价 / 已评价」：只查还没有缓存的单。
+ * 一页最多 10 笔，用 allSettled 并发查完；任何一单失败都不影响其它单和列表本身。
+ */
+async function loadReviewStates(records) {
+  const targets = (records || [])
+    .filter((o) => o?.orderNo && o.status === 60 && !(o.orderNo in reviews.value))
+  if (!targets.length) return
+
+  const results = await Promise.allSettled(targets.map((o) => reviewApi.order(o.orderNo)))
+  const next = { ...reviews.value }
+  results.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return
+    next[targets[i].orderNo] = r.value || null
+  })
+  reviews.value = next
+}
+
+const reviewOf = (orderNo) => (orderNo ? reviews.value[orderNo] || null : null)
+
+/** 打开评价弹窗：已评价的只读回显，未评价的进入填写 */
+function openReview(o) {
+  if (!o?.orderNo) return
+  reviewTarget.value = o
+  reviewView.value = !!reviewOf(o.orderNo)
+  reviewForm.value = { rating: 5, content: '' }
+  reviewDialog.value = true
+}
+
+async function submitReview() {
+  if (!reviewTarget.value || reviewSubmitting.value) return
+  const rating = Number(reviewForm.value.rating) || 0
+  if (rating < 1 || rating > 5) {
+    ElMessage.warning('请先选择 1-5 星')
+    return
+  }
+
+  const orderNo = reviewTarget.value.orderNo
+  const content = (reviewForm.value.content || '').trim()
+  const body = { orderNo, rating }
+  if (content) body.content = content
+
+  reviewSubmitting.value = true
+  try {
+    const created = await reviewApi.create(body)
+    reviews.value = { ...reviews.value, [orderNo]: created }
+    reviewDialog.value = false
+    ElMessage.success('评价已提交')
+  } catch {
+    // 失败原因（该订单已评价 / 核销后才能评价 / 参数错误）已由 request 统一提示；
+    // 顺手回查一次，避免按钮停在错误的状态上
+    loadReviewStates([{ orderNo, status: 60 }])
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
+
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '—')
 
@@ -286,6 +359,12 @@ onMounted(() => load(true))
 
             <div class="order-card-actions">
               <button class="btn-text" @click="openDetail(o)">详情</button>
+              <template v-if="o.status === 60">
+                <button v-if="reviewOf(o.orderNo)" class="btn-text" @click="openReview(o)">
+                  已评价
+                </button>
+                <button v-else class="btn-gold btn-sm" @click="openReview(o)">评价</button>
+              </template>
               <template v-if="o.status === 10">
                 <button class="btn-text danger" @click="cancel(o)">取消</button>
                 <button class="btn-gold btn-sm" @click="goPay(o)">去支付</button>
@@ -381,6 +460,12 @@ onMounted(() => load(true))
         <button class="btn-text danger" @click="applyRefund(detail)">申请退款</button>
       </div>
 
+      <div v-if="detail && detail.status === 60" class="review-action">
+        <button class="btn-gold btn-sm" @click="openReview(detail)">
+          {{ reviewOf(detail.orderNo) ? '查看我的评价' : '评价本单' }}
+        </button>
+      </div>
+
       <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
         <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
         <button class="btn-ghost" style="flex:1" @click="cancel(detail)">取消订单</button>
@@ -408,6 +493,42 @@ onMounted(() => load(true))
         <el-button type="primary" :loading="refundSubmitting" @click="submitRefund">
           确认申请
         </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="reviewDialog" :title="reviewView ? '我的评价' : '评价本单'"
+               width="min(420px, 92vw)" :close-on-click-modal="false" append-to-body>
+      <template v-if="reviewView">
+        <div class="review-view">
+          <el-rate :model-value="reviewOf(reviewTarget?.orderNo)?.rating || 0" disabled />
+          <p v-if="reviewOf(reviewTarget?.orderNo)?.content" class="review-view-text">
+            {{ reviewOf(reviewTarget?.orderNo)?.content }}
+          </p>
+          <p v-else class="review-view-text is-empty">只打了星，没有写文字</p>
+          <p class="review-view-time">{{ fmt(reviewOf(reviewTarget?.orderNo)?.createdAt) }}</p>
+        </div>
+      </template>
+      <template v-else>
+        <el-form label-position="top">
+          <el-form-item label="评分">
+            <el-rate v-model="reviewForm.rating" />
+          </el-form-item>
+          <el-form-item label="评价内容（选填）">
+            <el-input v-model="reviewForm.content" type="textarea" :rows="4"
+                      maxlength="500" show-word-limit
+                      placeholder="说说这次到店体验，最多 500 字" />
+          </el-form-item>
+        </el-form>
+        <p class="review-hint">核销后才能评价，一单只能评价一次，提交后不可修改。</p>
+      </template>
+      <template #footer>
+        <el-button v-if="reviewView" @click="reviewDialog = false">关闭</el-button>
+        <template v-else>
+          <el-button :disabled="reviewSubmitting" @click="reviewDialog = false">取消</el-button>
+          <el-button type="primary" :loading="reviewSubmitting" @click="submitReview">
+            提交评价
+          </el-button>
+        </template>
       </template>
     </el-dialog>
   </div>
@@ -522,5 +643,32 @@ onMounted(() => load(true))
 .refund-action {
   margin-top: 18px;
   text-align: right;
+}
+.review-action {
+  margin-top: 18px;
+  text-align: right;
+}
+.review-view-text {
+  margin: 12px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.review-view-text.is-empty {
+  color: var(--text-3);
+}
+.review-view-time {
+  margin: 14px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  letter-spacing: .04em;
+}
+.review-hint {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.7;
 }
 </style>
