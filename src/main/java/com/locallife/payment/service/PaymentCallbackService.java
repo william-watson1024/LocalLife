@@ -3,6 +3,7 @@ package com.locallife.payment.service;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
+import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.service.OrderUserIndex;
 import com.locallife.order.service.OrderVoucherService;
@@ -14,6 +15,7 @@ import com.locallife.payment.mapper.PaymentRecordMapper;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +46,7 @@ public class PaymentCallbackService {
     private final UserCouponMapper userCouponMapper;
     private final OrderUserIndex orderUserIndex;
     private final OrderVoucherService voucherService;
+    private final ApplicationEventPublisher events;
 
     /**
      * @return true 表示可以让渠道停止重试；false 表示让它稍后再发（验签失败、系统异常）
@@ -130,13 +133,20 @@ public class PaymentCallbackService {
             // 钱到了，订单却已经不能收货了（用户取消 / 超时关单 / 已经付过）
             Order current = orderMapper.selectByOrderNoForUpdate(userId, order.getOrderNo());
             handleNotPayable(current, record);
-        } else if (userCouponMapper.markUsed(order.getOrderNo(), order.getUserId()) == 0
-                && order.getUserCouponId() != null) {
-            // 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。
-            // 和改订单同一个事务，不会留下「订单已支付、券还锁着」的半截状态。
-            // 返回 0 又确实带了券，说明券不在锁定态（被别的东西改过），值得留一条痕迹。
-            log.warn("[支付回调] 订单已支付但券没能转成已使用 orderNo={} couponId={}",
-                    order.getOrderNo(), order.getUserCouponId());
+        } else {
+            if (userCouponMapper.markUsed(order.getOrderNo(), order.getUserId()) == 0
+                    && order.getUserCouponId() != null) {
+                // 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。
+                // 和改订单同一个事务，不会留下「订单已支付、券还锁着」的半截状态。
+                // 返回 0 又确实带了券，说明券不在锁定态（被别的东西改过），值得留一条痕迹。
+                log.warn("[支付回调] 订单已支付但券没能转成已使用 orderNo={} couponId={}",
+                        order.getOrderNo(), order.getUserCouponId());
+            }
+            // 条件更新不会回填实体，给读模型事件补上提交后的状态与支付时间。
+            // AFTER_COMMIT 监听器在事务提交后写默认库，失败只记日志，不影响本次入账。
+            order.setStatus(Order.PAID);
+            order.setPaidAt(paidAt);
+            events.publishEvent(MerchantOrderEvent.paid(order));
         }
         return true;
     }

@@ -289,6 +289,33 @@ CREATE TABLE IF NOT EXISTS `merchant_verification` (
   KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家核销读模型';
 
+-- 商家订单/售后读模型：按 merchant_id 组织的订单展示副本，只读不判定。
+-- 主键就是订单号（一单一条），重复支付回调/重复核销/重复补偿都走 upsert。
+-- user_id、金额、下单时间允许为空：核销补偿只拿得到核销快照。
+CREATE TABLE IF NOT EXISTS `merchant_order` (
+  `order_no`        VARCHAR(32)   NOT NULL,
+  `merchant_id`     BIGINT        NOT NULL,
+  `user_id`         BIGINT        NULL,
+  `product_title`   VARCHAR(64)   NOT NULL,
+  `quantity`        INT           NOT NULL,
+  `original_amount` DECIMAL(10,2) NULL,
+  `discount_amount` DECIMAL(10,2) NULL,
+  `pay_amount`      DECIMAL(10,2) NOT NULL,
+  `order_status`    TINYINT       NOT NULL COMMENT '10待支付 20已支付 30已取消 40已超时 50异常 60已核销 70退款中 80已退款',
+  `refund_status`   TINYINT       NULL COMMENT '0待退款 1已退款 2退款失败 3退款中 4需人工 5已人工处理',
+  `refund_reason`   VARCHAR(32)   NULL COMMENT 'USER_CANCEL / DUPLICATE_PAY / ORDER_CLOSED',
+  `created_at`      DATETIME      NULL,
+  `paid_at`         DATETIME      NULL,
+  `verified_at`     DATETIME      NULL,
+  `refunded_at`     DATETIME      NULL,
+  `synced_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_merchant_paid` (`merchant_id`, `paid_at`),
+  KEY `idx_merchant_status` (`merchant_id`, `order_status`),
+  KEY `idx_merchant_refund` (`merchant_id`, `refund_status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家订单售后读模型';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,
