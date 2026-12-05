@@ -407,6 +407,18 @@ export const adminApi = {
     { method: 'POST', body: d }
   ),
 
+  // 平台券：全平台通用券（merchantId 为空），只有管理端能创建/维护
+  platformCoupons: (params) => adminRequest('/admin/coupons?' + qs(params)),
+  createPlatformCoupon: (d) => adminRequest('/admin/coupons', { method: 'POST', body: d }),
+  updatePlatformCoupon: (id, d) => adminRequest('/admin/coupons/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: d
+  }),
+  updatePlatformCouponStatus: (id, status) => adminRequest(
+    '/admin/coupons/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
   // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
   dashboard: (params) => adminRequest('/admin/dashboard?' + qs(params)),
   // 管理端订单查询：只读列表与详情，不提供退款/关单操作

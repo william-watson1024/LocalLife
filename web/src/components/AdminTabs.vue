@@ -16,6 +16,7 @@ const tabs = [
   { path: '/admin/reviews', label: '评价', roles: [1, 2] },
   { path: '/admin/merchants', label: '商家', roles: [1, 2] },
   { path: '/admin/coupon-task-fails', label: '发券失败', roles: [1, 2] },
+  { path: '/admin/platform-coupons', label: '平台券', roles: [1, 2] },
   { path: '/admin/refunds', label: '退款处理', roles: [1, 3] },
   { path: '/admin/recon-diffs', label: '对账差异', roles: [1, 3] },
   { path: '/admin/settlements', label: '结算', roles: [1, 3] },
