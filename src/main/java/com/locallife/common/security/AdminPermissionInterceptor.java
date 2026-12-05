@@ -25,7 +25,7 @@ import java.util.List;
  *   <li>运营（2）：{@code /api/admin/users}、{@code /api/admin/reviews}、
  *       {@code /api/admin/merchants}、{@code /api/admin/coupon-tasks}、
  *       {@code /api/admin/coupons}、{@code /api/admin/activities}、
- *       {@code /api/admin/announcements}；</li>
+ *       {@code /api/admin/announcements}、{@code /api/admin/after-sales}；</li>
  *   <li>财务（3）：{@code /api/admin/refunds}、{@code /api/admin/recon-diffs}、
  *       {@code /api/admin/settlements}；</li>
  *   <li>未知的 {@code /api/admin/**}：仅超级管理员。</li>
@@ -46,7 +46,7 @@ public class AdminPermissionInterceptor implements HandlerInterceptor {
             "/api/admin/dashboard",
             "/api/admin/orders");
 
-    /** 运营：用户、评价、商家、定向发券、平台券、平台活动与公告。 */
+    /** 运营：用户、评价、商家、定向发券、平台券、平台活动与公告、售后工单。 */
     private static final List<String> OPERATOR_PREFIXES = List.of(
             "/api/admin/users",
             "/api/admin/reviews",
@@ -54,7 +54,8 @@ public class AdminPermissionInterceptor implements HandlerInterceptor {
             "/api/admin/coupon-tasks",
             "/api/admin/coupons",
             "/api/admin/activities",
-            "/api/admin/announcements");
+            "/api/admin/announcements",
+            "/api/admin/after-sales");
 
     /** 财务：退款、对账差异、结算。 */
     private static final List<String> FINANCE_PREFIXES = List.of(
