@@ -131,6 +131,20 @@ export const api = {
 
   refunds: (params) => request('/payments/refunds?' + qs(params)),
 
+  // 平台后台：商家管理（列表 + 启停）
+  adminMerchants: (params) => request('/admin/merchants?' + qs(params)),
+  adminUpdateMerchantStatus: (id, status) => request('/admin/merchants/' + id + '/status', {
+    method: 'PATCH',
+    body: { status }
+  }),
+
+  // 平台后台：对账差异（列表 + 人工标记为已处理/忽略）
+  adminReconDiffs: (params) => request('/admin/recon-diffs?' + qs(params)),
+  adminUpdateReconDiffStatus: (id, status) => request('/admin/recon-diffs/' + id + '/status', {
+    method: 'PATCH',
+    body: { status }
+  }),
+
   // 后台发券失败：列表、KPI、任务详情、失败明细分页与导出
   adminCouponTasks: (params) => request('/admin/coupon-tasks?' + qs(params)),
   adminCouponTaskStats: (params) => request('/admin/coupon-tasks/stats?' + qs(params)),

@@ -1,0 +1,255 @@
+<script setup>
+import { onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { api } from '../api'
+import PageState from '../components/PageState.vue'
+import AdminTabs from '../components/AdminTabs.vue'
+
+const STATUS_OPTIONS = [
+  { value: '', label: '全部状态' },
+  { value: 1, label: '正常' },
+  { value: 0, label: '已停用' }
+]
+
+const keyword = ref('')
+const status = ref('')
+const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const loading = ref(true)
+const updatingId = ref(null)
+let loadSeq = 0
+
+function currentParams() {
+  return {
+    keyword: keyword.value.trim() || undefined,
+    status: status.value === '' ? undefined : status.value,
+    page: page.value,
+    size: size.value
+  }
+}
+
+async function load() {
+  const seq = ++loadSeq
+  loading.value = true
+  try {
+    const res = await api.adminMerchants(currentParams())
+    // 快速切筛选 / 翻页时，只让最后一次请求的结果落地
+    if (seq !== loadSeq) return
+    list.value = res.records
+    total.value = res.total
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+function search() {
+  page.value = 1
+  load()
+}
+
+function reset() {
+  keyword.value = ''
+  status.value = ''
+  page.value = 1
+  load()
+}
+
+function refresh() {
+  load()
+}
+
+/** 状态筛选下最后一行被改走后，当前页可能越界，回退一页再拉 */
+async function reloadAfterChange() {
+  if (status.value !== '' && list.value.length === 1 && page.value > 1) page.value -= 1
+  await load()
+}
+
+function onPage(p) {
+  if (p === page.value) return
+  page.value = p
+  load()
+}
+
+function onSize(s) {
+  if (s === size.value) return
+  size.value = s
+  page.value = 1
+  load()
+}
+
+async function toggleStatus(row) {
+  const target = row.status === 1 ? 0 : 1
+  const action = target === 1 ? '启用' : '停用'
+  try {
+    await ElMessageBox.confirm(
+      target === 1
+        ? `启用后「${row.name}」会重新出现在 C 端列表和详情，商户可正常登录。确定启用？`
+        : `停用后「${row.name}」会从 C 端列表和详情消失，商户登录与商户端操作也会被拒绝。确定停用？`,
+      action + '商家',
+      { confirmButtonText: '确定' + action, cancelButtonText: '再想想', type: 'warning' }
+    )
+  } catch { return }
+
+  if (updatingId.value !== null) return
+  updatingId.value = row.id
+  try {
+    await api.adminUpdateMerchantStatus(row.id, target)
+    ElMessage.success('已' + action)
+    await reloadAfterChange()
+  } catch { /* 已提示 */ } finally {
+    updatingId.value = null
+  }
+}
+
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const rating = (v) => (v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(1))
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <section class="head">
+      <p class="eyebrow">Admin</p>
+      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
+        平台<span class="gold-text">商家</span>
+      </h1>
+      <p class="hero-sub">停用后立即从 C 端下架，并拒绝该商家的商户端登录与操作；不做删除。</p>
+    </section>
+
+    <AdminTabs />
+
+    <div class="filters panel">
+      <el-input v-model="keyword" class="f-keyword" placeholder="搜店名 / 地址"
+                clearable @keyup.enter="search" />
+      <el-select v-model="status" class="f-status" placeholder="全部状态">
+        <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
+                   :label="s.label" :value="s.value" />
+      </el-select>
+
+      <div class="filter-actions">
+        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-ghost" @click="reset">重置</button>
+        <button class="btn-ghost" @click="refresh">刷新</button>
+      </div>
+    </div>
+
+    <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的商家">
+      <div class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="ID" prop="id" width="70" />
+
+          <el-table-column label="店名" min-width="160">
+            <template #default="{ row }"><span class="merchant-name">{{ row.name }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="品类" width="100">
+            <template #default="{ row }"><span class="dim">{{ row.category || '—' }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="地址" min-width="210">
+            <template #default="{ row }">{{ row.address || '—' }}</template>
+          </el-table-column>
+
+          <el-table-column label="电话" width="130">
+            <template #default="{ row }"><span class="dim">{{ row.phone || '—' }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="评分" width="80">
+            <template #default="{ row }">
+              <span class="rating">{{ rating(row.rating) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <span class="status-pill" :class="row.status === 1 ? 'is-on' : 'is-off'">
+                {{ row.status === 1 ? '正常' : '已停用' }}
+              </span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="创建时间" width="170">
+            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status === 1 }"
+                      :disabled="updatingId !== null" @click="toggleStatus(row)">
+                {{ row.status === 1 ? '停用' : '启用' }}
+              </button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </PageState>
+
+    <div v-if="total > 0" class="pager">
+      <el-pagination background layout="total, sizes, prev, pager, next"
+                     :total="total" :current-page="page" :page-size="size"
+                     :page-sizes="[10, 20, 50]"
+                     @current-change="onPage" @size-change="onSize" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.head { padding: 10px 0 22px; }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+}
+.f-keyword { flex: 0 0 220px; width: 220px; }
+.f-status { flex: 0 0 140px; width: 140px; }
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+.table-wrap { overflow: hidden; }
+.table-wrap .btn-ghost { white-space: nowrap; }
+.merchant-name {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  letter-spacing: .02em;
+}
+.rating { color: var(--gold-4); font-family: var(--font-serif); }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  border: 1px solid var(--line-2);
+}
+.status-pill.is-on {
+  color: var(--ok);
+  background: rgba(127, 174, 106, .1);
+  border-color: rgba(127, 174, 106, .3);
+}
+.status-pill.is-off {
+  color: var(--text-3);
+  background: rgba(255, 255, 255, .03);
+  border-color: rgba(255, 255, 255, .08);
+}
+.btn-ghost.is-danger { color: var(--danger); border-color: rgba(217, 83, 79, .35); }
+.btn-ghost.is-danger:hover { background: rgba(217, 83, 79, .08); border-color: var(--danger); }
+.btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 760px) {
+  .f-keyword, .f-status { flex: 1 1 100%; width: 100%; }
+  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
+  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+}
+</style>

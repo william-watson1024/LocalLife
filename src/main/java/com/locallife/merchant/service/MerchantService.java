@@ -1,6 +1,7 @@
 package com.locallife.merchant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -80,5 +81,46 @@ public class MerchantService {
                         .eq(Product::getStatus, 1)
                         .orderByAsc(Product::getSalePrice)
                         .orderByAsc(Product::getId)));
+    }
+
+    /**
+     * 平台后台商家列表：与 C 端不同，这里包含已停用商家，也不强制 status = 1。
+     * keyword 只匹配店名 / 地址；status 为空表示全部。按 id DESC，分页前先过滤。
+     */
+    public PageResult<Merchant> adminList(String keyword, Integer status, PageQuery query) {
+        if (status != null && status != 0 && status != 1) {
+            throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
+        }
+        String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
+        LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
+                .eq(status != null, Merchant::getStatus, status)
+                .orderByDesc(Merchant::getId);
+        if (kw != null) {
+            w.and(x -> x.like(Merchant::getName, kw)
+                    .or().like(Merchant::getAddress, kw));
+        }
+        return PageResult.of(merchantMapper.selectPage(query.toPage(), w));
+    }
+
+    /**
+     * 平台后台启停商家：只按 id 做条件更新，id 不存在时受影响行数为 0。
+     * <p>
+     * 停用不删数据、不清缓存：C 端列表/详情与分类接口都按 status=1 过滤，
+     * 商户登录和 {@code MerchantGuard} 每次请求都回库校验 {@code merchant.status}，
+     * 因此下一次请求就会生效。
+     */
+    public Merchant adminUpdateStatus(Long id, int status) {
+        Merchant patch = new Merchant();
+        patch.setStatus(status);
+        int affected = merchantMapper.update(patch,
+                new LambdaUpdateWrapper<Merchant>().eq(Merchant::getId, id));
+        if (affected == 0) {
+            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
+        }
+        Merchant updated = merchantMapper.selectById(id);
+        if (updated == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
+        }
+        return updated;
     }
 }
