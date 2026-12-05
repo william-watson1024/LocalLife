@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../api'
+import { api, adminApi } from '../api'
 import PageState from '../components/PageState.vue'
 
 const STATUS_OPTIONS = [
@@ -26,6 +26,9 @@ const page = ref(1)
 const size = ref(20)
 const loading = ref(true)
 const payingId = ref(null)
+const selectedRows = ref([])
+const batchPaying = ref(false)
+const exporting = ref(false)
 let loadSeq = 0
 
 const pad = (n) => String(n).padStart(2, '0')
@@ -42,6 +45,11 @@ const generating = ref(false)
 const money = (v) => Number(v || 0).toFixed(2)
 const dayText = (v) => (v ? String(v).slice(0, 10) : '—')
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+
+const selectedTotal = computed(() => selectedRows.value.reduce(
+  (sum, row) => sum + Number(row.netAmount || 0),
+  0
+))
 
 function percent(v) {
   if (v === null || v === undefined || v === '') return '—'
@@ -155,7 +163,111 @@ async function pay(row) {
 
 async function reloadAfterPay() {
   if (status.value === 0 && list.value.length === 1 && page.value > 1) page.value -= 1
+  selectedRows.value = []
   await load()
+}
+
+/** 导出参数不带分页：导出的是当前筛选下的全部账单 */
+function exportParams() {
+  return {
+    merchantId: merchantId.value === '' || merchantId.value === null
+      ? undefined
+      : merchantId.value,
+    status: status.value === '' ? undefined : status.value,
+    date: periodDate.value || undefined
+  }
+}
+
+function downloadName() {
+  const parts = ['平台结算']
+  if (periodDate.value) parts.push(periodDate.value)
+  if (status.value !== '') parts.push(status.value === 0 ? '待打款' : '已打款')
+  if (merchantId.value !== '' && merchantId.value !== null) parts.push('商家' + merchantId.value)
+  const d = new Date()
+  parts.push(`${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`)
+  return parts.join('-') + '.xlsx'
+}
+
+/** 导出 xlsx：带当前筛选和 Bearer token，文件名优先用后端 Content-Disposition */
+async function exportList() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const res = await adminApi.exportSettlements(exportParams())
+    if (!res?.blob) throw new Error('导出内容为空')
+    const url = URL.createObjectURL(res.blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = res.filename || downloadName()
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (e) {
+    if (!e?.unauthorized) ElMessage.warning(e?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+function onSelectionChange(rows) {
+  selectedRows.value = Array.isArray(rows) ? rows : []
+}
+
+const canSelect = (row) => row?.status === 0
+
+/** 批量打款：只勾选待打款账单，二次确认后调用 pay-batch 并展示 paid/skipped */
+async function payBatch() {
+  if (batchPaying.value) return
+  const rows = selectedRows.value.filter((row) => row.status === 0)
+  if (!rows.length) {
+    ElMessage.warning('请先勾选待打款的结算账单')
+    return
+  }
+  const ids = rows.map((row) => row.id).filter((id) => id !== null && id !== undefined)
+  if (!ids.length) {
+    ElMessage.warning('选中的账单缺少有效 ID')
+    return
+  }
+  const total = rows.reduce((sum, row) => sum + Number(row.netAmount || 0), 0)
+  try {
+    await ElMessageBox.confirm(
+      `确认将选中的 ${ids.length} 条待打款账单（合计应结 ¥${money(total)}）标记为已打款？`
+        + '这里只记录打款状态，不会发起真实资金划转。',
+      '批量打款',
+      { confirmButtonText: '确认打款', cancelButtonText: '再想想', type: 'warning' }
+    )
+  } catch { return }
+
+  batchPaying.value = true
+  try {
+    const res = await adminApi.paySettlementsBatch(ids)
+    const paid = Number(res?.paid || 0)
+    const skipped = Number(res?.skipped || 0)
+    if (paid > 0 && skipped > 0) {
+      ElMessage.success(`已标记 ${paid} 条已打款，跳过 ${skipped} 条`)
+    } else if (paid > 0) {
+      ElMessage.success(`已标记 ${paid} 条已打款`)
+    } else {
+      ElMessage.info(`没有账单被打款，跳过 ${skipped} 条（可能已被其他管理员处理）`)
+    }
+    selectedRows.value = []
+    await reloadAfterBatch()
+  } catch {
+    // 可能已被别人打款：清空选择并刷新，让页面回到真实状态
+    selectedRows.value = []
+    await reloadAfterBatch()
+  } finally {
+    batchPaying.value = false
+  }
+}
+
+async function reloadAfterBatch() {
+  await load()
+  // 批量打款后当前页可能整体越界，回退到最后一个有数据的页
+  const maxPage = Math.max(1, Math.ceil(total.value / size.value))
+  if (page.value > maxPage) {
+    page.value = maxPage
+    await load()
+  }
 }
 
 function openGenerate() {
@@ -220,6 +332,9 @@ onMounted(() => {
                       value-format="YYYY-MM-DD" placeholder="结算日" clearable />
 
       <div class="filter-actions">
+        <button class="btn-ghost" :disabled="exporting" @click="exportList">
+          {{ exporting ? '导出中…' : '导出' }}
+        </button>
         <button class="btn-ghost" @click="openGenerate">补生成账单</button>
         <button class="btn-gold" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
@@ -228,8 +343,22 @@ onMounted(() => {
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的结算账单">
+      <div class="list-toolbar">
+        <span class="selection-hint">
+          已选 <strong>{{ selectedRows.length }}</strong> 条待打款
+          <template v-if="selectedRows.length"> · 合计应结 ¥{{ money(selectedTotal) }}</template>
+        </span>
+        <button class="btn-ghost btn-sm" :disabled="batchPaying || payingId !== null"
+                @click="payBatch">
+          {{ batchPaying ? '批量打款中…' : '批量打款' + (selectedRows.length ? `（${selectedRows.length}）` : '') }}
+        </button>
+      </div>
+
       <div class="table-wrap panel">
-        <el-table :data="list" style="width:100%">
+        <el-table :data="list" row-key="id" style="width:100%"
+                  @selection-change="onSelectionChange">
+          <el-table-column type="selection" width="46" :selectable="canSelect" />
+
           <el-table-column label="商家" min-width="160">
             <template #default="{ row }">
               <div class="merchant-name">{{ merchantText(row) }}</div>
@@ -275,7 +404,7 @@ onMounted(() => {
           <el-table-column label="操作" width="110" fixed="right">
             <template #default="{ row }">
               <button v-if="row.status === 0" class="btn-ghost btn-sm"
-                      :disabled="payingId !== null" @click="pay(row)">标记已打款</button>
+                      :disabled="payingId !== null || batchPaying" @click="pay(row)">标记已打款</button>
               <span v-else class="dim">已打款</span>
             </template>
           </el-table-column>
@@ -331,6 +460,22 @@ onMounted(() => {
 }
 .table-wrap { overflow: hidden; }
 .table-wrap .btn-ghost { white-space: nowrap; }
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.selection-hint {
+  font-size: 12px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+.selection-hint strong { color: var(--gold-4); font-weight: 600; }
+.filter-actions .btn-ghost[disabled],
+.list-toolbar .btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
 .merchant-name {
   font-family: var(--font-serif);
   font-size: 15px;

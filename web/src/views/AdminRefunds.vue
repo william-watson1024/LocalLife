@@ -10,7 +10,7 @@ const TABS = [
   { value: 3, label: '退款中' },
   { value: 2, label: '失败' },
   { value: 1, label: '已完成' },
-  { value: 5, label: '已人工处理' }
+  { value: 5, label: '已确认退款' }
 ]
 
 const REASON = {
@@ -63,22 +63,24 @@ function onSize(s) {
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
 /**
- * 人工处理：二次确认后把这些「需人工」单标记成 5（已人工处理）。
- * 后端是条件更新，重复点击/别人已经处理过会返回业务错误，这里统一提示后刷新列表。
+ * 人工处理：二次确认后调用 resolve，语义是「确认已线下退款」。
+ * 后端会把订单 70→80、回补库存/券并把退款单标记为 5（已确认）；
+ * 重复点击/别人已经处理过会返回业务错误，这里统一提示后刷新列表。
  */
 async function resolve(row) {
   try {
     await ElMessageBox.confirm(
-      `确认已线下核对并处理订单 ${row.orderNo} 的退款？标记后不再进入自动流程。`,
-      '标记已处理',
-      { confirmButtonText: '确认标记', cancelButtonText: '取消', type: 'warning' }
+      `确认订单 ${row.orderNo}（¥${row.amount}）已完成线下退款？`
+        + '确认已线下退款，将回补库存/券并关闭订单（订单 70→80、退款单标记已处理），此操作不可撤销。',
+      '确认已线下退款',
+      { confirmButtonText: '确认已退款', cancelButtonText: '再想想', type: 'warning' }
     )
   } catch {
     return
   }
   try {
     await api.resolveRefund(row.orderNo)
-    ElMessage.success('已标记为人工处理')
+    ElMessage.success('已确认线下退款，库存/券已回补，订单已关闭')
     await load()
   } catch { /* 请求层已提示 */ }
 }
@@ -93,7 +95,9 @@ onMounted(load)
       <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
         退款<span class="gold-text">处理</span>
       </h1>
-      <p class="hero-sub">查了很多次渠道都没结论的单会落到「需人工」，这里能看全。</p>
+      <p class="hero-sub">
+        渠道多次查询无结论的单会落到「需人工」；线下退款完成后在这里确认，系统会回补库存/券并关闭订单。
+      </p>
     </section>
 
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px">
@@ -135,7 +139,7 @@ onMounted(load)
             <template #default="{ row }">
               <!-- 只有「需人工」tab 才需要人工处理入口，其他状态不显示 -->
               <button v-if="status === 4" class="btn-ghost btn-sm" @click="resolve(row)">
-                标记已处理
+                确认已退款
               </button>
             </template>
           </el-table-column>
