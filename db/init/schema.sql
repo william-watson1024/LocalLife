@@ -304,7 +304,8 @@ CREATE TABLE IF NOT EXISTS `merchant_verification` (
   `paid_at`       DATETIME      NULL,
   `synced_at`     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`order_no`),
-  KEY `idx_merchant_time` (`merchant_id`, `verified_at`)
+  KEY `idx_merchant_time` (`merchant_id`, `verified_at`),
+  KEY `idx_verified_at` (`verified_at`) COMMENT '看板按 DATE(verified_at) 做全局区间/分组，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家核销读模型';
 
 -- 商家订单/售后读模型：按 merchant_id 组织的订单展示副本，只读不判定。
@@ -332,7 +333,9 @@ CREATE TABLE IF NOT EXISTS `merchant_order` (
   PRIMARY KEY (`order_no`),
   KEY `idx_merchant_paid` (`merchant_id`, `paid_at`),
   KEY `idx_merchant_status` (`merchant_id`, `order_status`),
-  KEY `idx_merchant_refund` (`merchant_id`, `refund_status`)
+  KEY `idx_merchant_refund` (`merchant_id`, `refund_status`),
+  KEY `idx_paid_at` (`paid_at`) COMMENT '看板按 paid_at 全局区间/分组，迁移 032',
+  KEY `idx_refunded_at` (`refunded_at`) COMMENT '看板退款趋势按 refunded_at 全局区间，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家订单售后读模型';
 
 -- 商家结算账单：按核销日把一个商家当天的已核销订单归集成一条。
@@ -352,7 +355,8 @@ CREATE TABLE IF NOT EXISTS `merchant_settlement` (
   `updated_at`        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_merchant_period` (`merchant_id`, `period_date`),
-  KEY `idx_status_period` (`status`, `period_date`)
+  KEY `idx_status_period` (`status`, `period_date`),
+  KEY `idx_period_date` (`period_date`) COMMENT '结算列表/导出按结算日过滤，迁移 032'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家结算账单';
 
 -- 商户站内通知：支付/退款/发券/核销异常等事件的旁路消息，只写默认库。
@@ -655,3 +659,4 @@ CREATE TABLE IF NOT EXISTS `platform_announcement` (
   PRIMARY KEY (`id`),
   KEY `idx_status_published` (`status`, `published_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台公告';
+
