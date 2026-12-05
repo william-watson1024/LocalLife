@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 平台运营：退款人工处理。
  * <p>
  * 查询仍在 {@code GET /api/payments/refunds}（默认列「需人工」），
- * 这里只补一个写操作：把已核对过的「需人工」单标记成「已人工处理」。
+ * 这里只补一个写操作：运营线下核对并确认已退款后，把「需人工」退款单推成终态。
  * 单独一个 controller 是为了让路径落在 {@code /api/admin/**} 上，
  * 和用户侧的 {@code /api/payments/**} 分开，方便以后按前缀做权限或审计。
  */
@@ -26,10 +26,11 @@ public class AdminRefundController {
     private final PaymentService paymentService;
 
     /**
-     * 标记「需人工」退款单已人工处理。
+     * 确认「需人工」退款单已线下退款。
      * <p>
-     * 只改该 order_no 下 status = 4 的行（条件更新）：不存在或已被别人处理过时
-     * 受影响行数为 0，回一句可读业务错误，避免重复点击把状态从 5 改回去。
+     * 语义是终态，不只是改退款单：退款单 4 → 5（写 refunded_at），订单 70 → 80，
+     * 复用用户退款的库存/券回补逻辑，提交后同步商家订单读模型。订单或退款单状态不对
+     * （含重复点击）时返回业务错误，不会二次回补。
      */
     @PostMapping("/{orderNo}/resolve")
     public R<Void> resolve(@PathVariable String orderNo) {

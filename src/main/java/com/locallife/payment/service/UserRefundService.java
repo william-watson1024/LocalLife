@@ -183,7 +183,10 @@ public class UserRefundService {
                     order.getOrderNo(), refund.getId(), refund.getOrderNo(), refund.getReason());
             throw new BizException(ResultCode.BIZ_ERROR, "退款状态异常，请联系客服");
         }
-        boolean done = refund.getStatus() != null && refund.getStatus() == PaymentRefund.DONE;
+        // 1 渠道已退款、5 运营已确认线下退款，都是「订单到 80」对应的退款单终态
+        boolean done = refund.getStatus() != null
+                && (refund.getStatus() == PaymentRefund.DONE
+                || refund.getStatus() == PaymentRefund.MANUAL_DONE);
         if (order.getStatus() == Order.REFUNDED && !done) {
             log.error("[用户退款] 订单已退款但退款单未完成 orderNo={} refundStatus={}",
                     order.getOrderNo(), refund.getStatus());

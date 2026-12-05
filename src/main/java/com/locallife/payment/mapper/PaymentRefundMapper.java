@@ -56,7 +56,8 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
     PaymentRefund selectLatestUserRefund(@Param("orderNo") String orderNo);
 
     /**
-     * 人工处理「需人工」退款单：把该订单下 status = 4 的记录改成 5（已人工处理）。
+     * 运营确认已线下退款：把该订单下 status = 4 的记录推进到 5，同时写 {@code refunded_at}
+     * 并清掉自动流程留下的错误/排期（5 是终态，不该再被任务捞起来）。
      * <p>
      * {@code order_no} 是 {@code payment_refund} 的分片键：按 id 更新会广播到 64 张表，
      * 按 order_no 只落到这一单所在的表。条件里带 {@code status = 4} 做乐观判断，
@@ -64,9 +65,12 @@ public interface PaymentRefundMapper extends BaseMapper<PaymentRefund> {
      *
      * @return 受影响行数；0 表示没有可标记的单（不存在、已处理，或状态已不在 4）
      */
-    @Update("UPDATE payment_refund SET status = 5, updated_at = NOW() " +
-            "WHERE order_no = #{orderNo} AND status = 4")
-    int markManualDone(@Param("orderNo") String orderNo);
+    @Update("UPDATE payment_refund SET status = 5, refunded_at = #{refundedAt}, last_error = NULL, " +
+            "settle_fail_count = 0, next_check_at = NULL, updated_at = NOW() " +
+            "WHERE order_no = #{orderNo} AND id = #{id} AND status = 4")
+    int markManualRefunded(@Param("orderNo") String orderNo,
+                           @Param("id") Long id,
+                           @Param("refundedAt") LocalDateTime refundedAt);
 
     /** 发起路径的候选：待退款 / 失败重试，且已经安静了 before 以上 */
     @Select("SELECT * FROM payment_refund " +
