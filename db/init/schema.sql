@@ -402,6 +402,24 @@ CREATE TABLE IF NOT EXISTS `review` (
   KEY `idx_product_created` (`product_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户评价';
 
+-- 用户站内通知：支付/核销/退款/券到账等事件的旁路消息，只写默认库。
+-- uk_ref 保证重复支付回调、重复退款结算、重复发券不会重复通知；
+-- idx_unread 服务未读数与未读列表。
+CREATE TABLE IF NOT EXISTS `user_notification` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `user_id`     BIGINT       NOT NULL,
+  `type`        VARCHAR(32)  NOT NULL COMMENT 'COUPON_RECEIVED / ORDER_PAID / ORDER_VERIFIED / REFUND_APPLIED / REFUND_SETTLED',
+  `title`       VARCHAR(64)  NOT NULL,
+  `content`     VARCHAR(255) NOT NULL,
+  `ref_type`    VARCHAR(16)  NULL COMMENT 'COUPON / ORDER / REFUND',
+  `ref_id`      VARCHAR(64)  NULL,
+  `read_at`     DATETIME     NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ref` (`user_id`, `type`, `ref_type`, `ref_id`),
+  KEY `idx_unread` (`user_id`, `read_at`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户站内通知';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,

@@ -153,6 +153,7 @@ rules:
       - ds_default.user_favorite
       - ds_default.order_after_sale
       - ds_default.review
+      - ds_default.user_notification
       - ds_default.agent_conversation
       - ds_default.agent_message
       - ds_default.agent_message_ui

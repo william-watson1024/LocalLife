@@ -7,6 +7,7 @@ import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
+import com.locallife.notification.UserNotificationService;
 import com.locallife.user.entity.User;
 import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,7 @@ public class CouponTaskV1Service {
     private final CouponTaskExcelService excelService;
     private final CouponTaskStockService stockService;
     private final CouponTaskService taskService;
+    private final UserNotificationService userNotifications;
 
     public void execute(Long taskId) {
         CouponTask task = taskMapper.selectById(taskId);
@@ -113,8 +115,12 @@ public class CouponTaskV1Service {
                 }
 
                 t = System.nanoTime();
+                UserCoupon coupon = buildCoupon(task, tpl, userId);
                 try {
-                    userCouponMapper.insert(buildCoupon(task, tpl, userId));
+                    userCouponMapper.insert(coupon);
+                    // V1 是逐条 autocommit，上一条已经落库；通知失败只记日志，不影响计数
+                    userNotifications.pushCouponReceived(userId, coupon.getId(),
+                            tpl.getId(), tpl.getTitle());
                     counters[0]++;
                 } catch (DuplicateKeyException e) {
                     // 同一 root 已经发过：把刚预扣的库存退回去，按成功处理

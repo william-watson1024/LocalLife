@@ -8,11 +8,13 @@ import com.locallife.common.exception.BizException;
 import com.locallife.common.security.AbuseGuard;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
+import com.locallife.coupon.event.CouponIssuedEvent;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.merchant.entity.Merchant;
 import com.locallife.merchant.mapper.MerchantMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,6 +36,7 @@ public class CouponService {
     private final UserCouponMapper userCouponMapper;
     private final AbuseGuard abuseGuard;
     private final MerchantMapper merchantMapper;
+    private final ApplicationEventPublisher events;
 
     public PageResult<CouponTemplate> listTemplates(PageQuery query) {
         LocalDateTime now = LocalDateTime.now();
@@ -155,6 +158,9 @@ public class CouponService {
         uc.setStatus(0);
         uc.setExpireAt(LocalDateTime.now().plusDays(tpl.getValidDays()));
         userCouponMapper.insert(uc);
+        // 提交之后（AFTER_COMMIT）给用户写「券到账」站内通知；回滚则不会有通知。
+        // 通知是旁路：监听器内部吞异常，不影响本次领券。
+        events.publishEvent(new CouponIssuedEvent(userId, uc.getId(), templateId, tpl.getTitle()));
         return uc;
     }
 }
