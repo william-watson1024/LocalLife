@@ -62,6 +62,8 @@ public class MerchantSettlementService {
     private static final int AMOUNT_SCALE = 2;
     /** 批量打款一次最多处理的账单数，避免一条 SQL 的 IN 列表过长。 */
     private static final int MAX_BATCH_PAY = 200;
+    /** 异步导出单页上限：配置写成很大的值也不会一次把内存打满。 */
+    private static final int MAX_EXPORT_BATCH = 5000;
 
     private final MerchantSettlementMapper settlementMapper;
     private final MerchantVerificationMapper verificationMapper;
@@ -170,12 +172,49 @@ public class MerchantSettlementService {
     /**
      * 导出用的全量查询：过滤条件与排序和 {@link #adminList} 共用 {@link #adminFilter}，
      * 但不分页，返回全部匹配行。商家名同样批量回填，不逐行回表。
+     * <p>
+     * 同步导出接口用它；数据量大的导出应走 {@code settlement_export_task} 异步任务，
+     * 那条路径用 {@link #adminExportBatch} 分页读，不会把全部行一次性加载进内存。
      */
     public List<AdminSettlementRow> adminExportRows(Long merchantId, Integer status,
                                                     LocalDate periodDate) {
         requireStatus(status);
         List<MerchantSettlement> rows = settlementMapper.selectList(
                 adminFilter(merchantId, status, periodDate));
+        Map<Long, String> merchantNames = merchantNames(rows);
+        return rows.stream()
+                .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
+                .toList();
+    }
+
+    /**
+     * 异步导出专用的单页查询：过滤条件与排序和 {@link #adminList} 共用 {@link #adminFilter}，
+     * 按 {@code (period_date, id)} 的 keyset 从上一页最后一行继续往后取。
+     * <p>
+     * 为什么不用 {@code selectPage}：分页插件的 {@code maxLimit=100} 会把请求的 2000 悄悄压成 100，
+     * 调用方按「返回行数小于每页大小」判断结束时会把导出截断；keyset 也不受 OFFSET 漂移影响
+     * （导出期间新写入的账单只会排在游标之前，不会重复或跳行）。
+     *
+     * @param beforePeriodDate 上一页最后一行的 period_date；首页传 null
+     * @param beforeId         上一页最后一行的 id；首页传 null
+     * @param limit            每页行数，内部钳制到 1..5000
+     */
+    public List<AdminSettlementRow> adminExportBatch(Long merchantId, Integer status,
+                                                     LocalDate periodDate,
+                                                     LocalDate beforePeriodDate, Long beforeId,
+                                                     int limit) {
+        requireStatus(status);
+        int size = Math.max(1, Math.min(limit, MAX_EXPORT_BATCH));
+        LambdaQueryWrapper<MerchantSettlement> wrapper = adminFilter(merchantId, status, periodDate);
+        if (beforePeriodDate != null && beforeId != null) {
+            wrapper.and(w -> w.lt(MerchantSettlement::getPeriodDate, beforePeriodDate)
+                    .or(x -> x.eq(MerchantSettlement::getPeriodDate, beforePeriodDate)
+                            .lt(MerchantSettlement::getId, beforeId)));
+        }
+        // 拼接进 SQL 的只有上面钳制过的 int，其余条件仍走预编译参数
+        wrapper.last("LIMIT " + size);
+
+        List<MerchantSettlement> rows = settlementMapper.selectList(wrapper);
         Map<Long, String> merchantNames = merchantNames(rows);
         return rows.stream()
                 .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))

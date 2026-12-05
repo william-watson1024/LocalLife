@@ -1,12 +1,15 @@
 package com.locallife.settlement.controller;
 
 import com.alibaba.excel.EasyExcel;
+import com.locallife.auth.AdminContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.common.security.AdminGuard;
 import com.locallife.settlement.entity.MerchantSettlement;
+import com.locallife.settlement.export.SettlementExportSheet;
 import com.locallife.settlement.service.MerchantSettlementService;
+import com.locallife.settlement.service.SettlementExportTaskService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -19,21 +22,26 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 平台后台结算账单：全平台列表、导出、手动补生成、人工标记已打款（单条/批量）。
+ * 平台后台结算账单：全平台列表、导出（同步 + 异步任务）、手动补生成、人工标记已打款（单条/批量）。
  * <p>
  * 只做记账，不接真实分账/打款：标「已打款」只改 status 和 paid_at，
  * 不调用支付渠道、不产生资金流水。
+ * <p>
+ * 导出有两条路径：
+ * <ul>
+ *   <li>{@code GET /export}：同步导出，保留兼容；请求线程里查全部行再写 Excel，账单多时慢；</li>
+ *   <li>{@code POST /export-tasks} + {@code GET /export-tasks/{taskNo}} + {@code /download}：
+ *       异步任务，创建后由后台 worker 分页导出，前端轮询再下载。</li>
+ * </ul>
  */
 @RestController
 @RequestMapping("/api/admin/settlements")
@@ -41,12 +49,15 @@ import java.util.List;
 public class AdminSettlementController {
 
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
-    private static final DateTimeFormatter CELL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** 异步导出任务的创建参数：三个过滤条件与列表接口一致，都可选。 */
+    public record ExportTaskReq(Long merchantId, Integer status, LocalDate date) {}
 
     public record PayBatchReq(List<Long> ids) {}
 
     private final AdminGuard adminGuard;
     private final MerchantSettlementService settlementService;
+    private final SettlementExportTaskService exportTaskService;
 
     /** 账单列表：merchantId / status（0待打款 1已打款）/ date（结算日 yyyy-MM-dd）均可选。 */
     @GetMapping
@@ -61,10 +72,10 @@ public class AdminSettlementController {
     }
 
     /**
-     * 导出结算账单：过滤条件与列表接口完全一致，导出全部匹配行（不分页）。
+     * 同步导出结算账单：过滤条件与列表接口完全一致，导出全部匹配行（不分页）。
      * <p>
-     * 列依次为商家ID、商家名、结算日、核销笔数、核销金额、佣金率、佣金、应结金额、状态、打款时间；
-     * 佣金率按百分比展示，状态用中文，打款时间空表示尚未打款。
+     * 保留是为了兼容现有前端；账单量大的场景请改用异步任务。列定义与异步任务共用
+     * {@link SettlementExportSheet}，两边导出的文件口径一致。
      */
     @GetMapping("/export")
     public void export(
@@ -83,26 +94,57 @@ public class AdminSettlementController {
                 StandardCharsets.UTF_8).replace("+", "%20");
         response.setHeader("Content-Disposition", "attachment;filename*=UTF-8''" + filename);
 
-        List<List<String>> head = List.of(
-                List.of("商家ID"), List.of("商家名"), List.of("结算日"), List.of("核销笔数"),
-                List.of("核销金额"), List.of("佣金率"), List.of("佣金"), List.of("应结金额"),
-                List.of("状态"), List.of("打款时间"));
-        List<List<Object>> data = new ArrayList<>(rows.size());
-        for (MerchantSettlementService.AdminSettlementRow row : rows) {
-            data.add(List.<Object>of(
-                    row.merchantId() == null ? "" : row.merchantId(),
-                    row.merchantName() == null ? "" : row.merchantName(),
-                    row.periodDate() == null ? "" : row.periodDate().toString(),
-                    row.orderCount() == null ? 0 : row.orderCount(),
-                    row.grossAmount() == null ? BigDecimal.ZERO : row.grossAmount(),
-                    percent(row.commissionRate()),
-                    row.commissionAmount() == null ? BigDecimal.ZERO : row.commissionAmount(),
-                    row.netAmount() == null ? BigDecimal.ZERO : row.netAmount(),
-                    row.status() != null && row.status() == MerchantSettlement.STATUS_PAID
-                            ? "已打款" : "待打款",
-                    row.paidAt() == null ? "" : row.paidAt().format(CELL_TIME)));
-        }
-        EasyExcel.write(response.getOutputStream()).head(head).sheet("settlements").doWrite(data);
+        EasyExcel.write(response.getOutputStream())
+                .head(SettlementExportSheet.HEAD)
+                .sheet(SettlementExportSheet.SHEET_NAME)
+                .doWrite(rows.stream().map(SettlementExportSheet::row).toList());
+    }
+
+    /**
+     * 创建异步导出任务：立即返回 {@code {taskNo, status}}，实际导出在后台 worker 里做。
+     * <p>
+     * body {@code {"merchantId":1,"status":0,"date":"2026-12-01"}}，三个字段都可选，
+     * 口径与列表接口一致。任务状态：0待处理 1处理中 2完成 3失败。
+     */
+    @PostMapping("/export-tasks")
+    public R<SettlementExportTaskService.CreateResult> createExportTask(
+            @RequestBody(required = false) ExportTaskReq req) {
+        adminGuard.require();
+        ExportTaskReq body = req == null ? new ExportTaskReq(null, null, null) : req;
+        return R.ok(exportTaskService.create(AdminContext.adminId(),
+                body.merchantId(), body.status(), body.date()));
+    }
+
+    /** 任务状态：返回 status / rowCount / errorMessage / fileName，不返回服务端 file_path。 */
+    @GetMapping("/export-tasks/{taskNo}")
+    public R<SettlementExportTaskService.TaskView> exportTask(@PathVariable String taskNo) {
+        adminGuard.require();
+        return R.ok(exportTaskService.view(taskNo));
+    }
+
+    /** 任务列表：超管看全部，其他管理员只看自己创建的；按创建时间倒序。 */
+    @GetMapping("/export-tasks")
+    public R<PageResult<SettlementExportTaskService.TaskView>> exportTasks(PageQuery page) {
+        adminGuard.require();
+        return R.ok(exportTaskService.page(AdminContext.adminId(), AdminContext.isSuper(), page));
+    }
+
+    /**
+     * 下载导出文件：只有 status=2（完成）且文件还在导出目录内时才返回 xlsx；
+     * 文件被系统/容器清理后返回 404 业务错误，前端应提示重新创建任务。
+     */
+    @GetMapping("/export-tasks/{taskNo}/download")
+    public void downloadExportTask(@PathVariable String taskNo, HttpServletResponse response)
+            throws IOException {
+        adminGuard.require();
+        SettlementExportTaskService.DownloadFile file = exportTaskService.download(taskNo);
+
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        response.setCharacterEncoding("utf-8");
+        String filename = URLEncoder.encode(file.fileName(), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        response.setHeader("Content-Disposition", "attachment;filename*=UTF-8''" + filename);
+        Files.copy(file.path(), response.getOutputStream());
     }
 
     /**
@@ -139,15 +181,5 @@ public class AdminSettlementController {
             @RequestBody(required = false) PayBatchReq req) {
         adminGuard.require();
         return R.ok(settlementService.payBatch(req == null ? null : req.ids()));
-    }
-
-    /** 佣金率库内是 0-1 的小数，导出按页面口径展示成两位小数的百分比。 */
-    private static String percent(BigDecimal rate) {
-        if (rate == null) {
-            return "";
-        }
-        return rate.multiply(BigDecimal.valueOf(100))
-                .setScale(2, RoundingMode.HALF_UP)
-                .toPlainString() + "%";
     }
 }

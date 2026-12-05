@@ -660,3 +660,28 @@ CREATE TABLE IF NOT EXISTS `platform_announcement` (
   KEY `idx_status_published` (`status`, `published_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='平台公告';
 
+-- 结算导出异步任务：接口只创建任务，后台 worker 分页读库、流式写 xlsx，完成后前端下载。
+-- 状态机：0待处理 → 1处理中 → 2完成 / 3失败；领取与完成都用带前置状态的条件 UPDATE，
+-- 多实例并发时只有一个能把同一条任务推进到「处理中」。
+-- 表在默认库 locallife（ds_default），不参与分片；file_path 只在服务端使用，接口不返回。
+-- 已有库由 db/migrate/033-settlement-export-task.sql 建表。
+CREATE TABLE IF NOT EXISTS `settlement_export_task` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `task_no`       VARCHAR(32)  NOT NULL COMMENT '任务号，SE + 雪花 id',
+  `admin_id`      BIGINT       NOT NULL COMMENT '创建人 admin_user.id',
+  `merchant_id`   BIGINT       NULL COMMENT '过滤：商家 id，NULL 表示全部商家',
+  `status_filter` TINYINT      NULL COMMENT '过滤：账单状态 0待打款 1已打款，NULL 表示全部',
+  `period_date`   DATE         NULL COMMENT '过滤：结算日，NULL 表示全部日期',
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0待处理 1处理中 2完成 3失败',
+  `file_name`     VARCHAR(255) NULL COMMENT '下载时展示的文件名',
+  `file_path`     VARCHAR(500) NULL COMMENT '服务端绝对路径，接口不返回',
+  `row_count`     INT          NULL COMMENT '导出行数，成功后写入',
+  `error_message` VARCHAR(500) NULL COMMENT '失败原因，应用层截断 500',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `finished_at`   DATETIME     NULL COMMENT '完成/失败时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_task_no` (`task_no`),
+  KEY `idx_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='结算导出异步任务';
+
