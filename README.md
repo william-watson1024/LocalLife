@@ -72,6 +72,13 @@ docker cp db\migrate\014-merchant-demo-data.sql ll-mysql:/tmp/014.sql
 docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/014.sql"
 ```
 
+商家门店开业状态（`merchant.open_status`）需要跑 `db/migrate/015-merchant-open-status.sql`；已有数据卷**必须先执行再加新后端**，否则查询 `open_status` 会报 `Unknown column`。脚本幂等，只补列和回填，不会把已停业的店改回营业：
+
+```powershell
+docker cp db\migrate\015-merchant-open-status.sql ll-mysql:/tmp/015.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/015.sql"
+```
+
 ID 规则见 `docs/300-系统架构/310-外部ID与幂等键规范.md`；存量 Redis 里旧大小写 key
 需要等 TTL 或按该文档清理。
 
@@ -115,7 +122,7 @@ Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**对账**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**商家门店资料与开业状态**、**商家经营数据（核销流水/营收，核销口径）**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**退款人工处理**、**对账与差异处理**、**平台商家管理**、**商户登录限流/改密**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
