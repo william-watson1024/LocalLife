@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS `merchant` (
   `spicy_level`      TINYINT       NOT NULL DEFAULT 0,
   `status`           TINYINT       NOT NULL DEFAULT 1 COMMENT '平台账号状态：0停用 1正常',
   `open_status`      TINYINT       NOT NULL DEFAULT 1 COMMENT '开业状态：0待开业 1营业中 2停业',
+  `commission_rate`  DECIMAL(5,4)  NULL COMMENT '单店佣金率；NULL 用全局 settlement.commission-rate',
   `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
