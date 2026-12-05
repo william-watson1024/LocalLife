@@ -32,6 +32,7 @@ function logout() {
       <div class="admin-header-user">
         <span class="admin-user-name">{{ displayName }}</span>
         <span class="admin-role-tag">{{ roleText }}</span>
+        <router-link to="/admin/profile" class="admin-user-link">修改密码</router-link>
         <button type="button" class="btn-ghost admin-logout" @click="logout">退出</button>
       </div>
     </div>

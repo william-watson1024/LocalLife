@@ -25,6 +25,8 @@ const routes = [
   // 管理端身份只看 adminAuth（ll_admin_token），与 C 端 auth 完全分离。
   { path: '/admin', redirect: '/admin/dashboard' },
   { path: '/admin/login', component: () => import('../views/AdminLogin.vue'), meta: { public: true, adminLogin: true, title: '管理端登录' } },
+  // 账号设置：所有管理员都能改自己的密码，不依赖超级管理员权限。
+  { path: '/admin/profile', component: () => import('../views/AdminProfile.vue'), meta: { title: '账号设置', admin: true, roles: [1, 2, 3] } },
   // roles：1 超级管理员、2 运营、3 财务；不写 roles 的管理页对三种角色都开放。
   // 具体可见 tab 由 AdminTabs 按同一套角色过滤，守卫负责挡住直接输 URL 的越权访问。
   { path: '/admin/dashboard', component: () => import('../views/AdminDashboard.vue'), meta: { title: '运营看板', admin: true, roles: [1, 2, 3] } },
