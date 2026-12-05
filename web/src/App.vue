@@ -14,7 +14,8 @@ const links = [
   { path: '/merchants', label: '商家' },
   { path: '/products', label: '套餐' },
   { path: '/coupons', label: '优惠券' },
-  { path: '/orders', label: '订单' }
+  { path: '/orders', label: '订单' },
+  { path: '/favorites', label: '收藏' }
 ]
 
 function logout() {

@@ -198,6 +198,20 @@ export const api = {
   })
 }
 
+/**
+ * 收藏：C 端登录接口，user_id 由后端从 token 取。
+ * status 用于列表心形批量回显，失败时不弹全局提示（心形只是装饰状态，不能挡住列表）。
+ */
+export const favoriteApi = {
+  list: (params) => request('/favorites?' + qs(params)),
+  status: (params) => request('/favorites/status?' + qs(params), { silent: true }),
+  add: (d) => request('/favorites', { method: 'POST', body: d }),
+  remove: (targetType, targetId) => request(
+    '/favorites/' + encodeURIComponent(targetType) + '/' + encodeURIComponent(targetId),
+    { method: 'DELETE' }
+  )
+}
+
 /** 商户接口：带商户 token；401 只清商户登录态 */
 function merchantRequest(path, opts = {}) {
   return request(path, {

@@ -1,8 +1,10 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
+import FavoriteButton from '../components/FavoriteButton.vue'
 import PageState from '../components/PageState.vue'
+import { useFavoriteState } from '../composables/useFavorites'
 import { usePagedList } from '../composables/usePagedList'
 
 const router = useRouter()
@@ -16,6 +18,10 @@ const { list, total, hasMore, loading, loadingMore, load } = usePagedList(
   (page, size) => api.products({ keyword: applied.value.keyword, sort: applied.value.sort, page, size }),
   20
 )
+
+// 心形状态按当前页批量拉取；切搜索/排序后 watch 会按新列表重新拉
+const favorites = useFavoriteState('PRODUCT')
+watch(list, (rows) => favorites.loadStatus(rows.map((p) => p.id)), { immediate: true })
 
 function search() {
   applied.value = { keyword: keyword.value.trim(), sort: sort.value }
@@ -57,7 +63,14 @@ onMounted(() => load(true))
                  @click="router.push('/merchants/' + p.merchantId)">
           <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
             <h3 class="p-title">{{ p.title }}</h3>
-            <span class="chip" :class="{ 'chip-plain': p.stock <= 0 }">{{ p.stock > 0 ? '有货' : '售罄' }}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto">
+              <FavoriteButton
+                :active="favorites.isFavorite(p.id)"
+                :busy="!!favorites.busy[p.id]"
+                @toggle="favorites.toggle(p.id)"
+              />
+              <span class="chip" :class="{ 'chip-plain': p.stock <= 0 }">{{ p.stock > 0 ? '有货' : '售罄' }}</span>
+            </div>
           </div>
           <p class="p-desc">{{ p.description }}</p>
           <div class="p-foot">
