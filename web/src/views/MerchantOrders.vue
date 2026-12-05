@@ -181,7 +181,6 @@ onMounted(() => {
                 <th>实付</th>
                 <th>订单状态</th>
                 <th>支付时间</th>
-                <th>核销时间</th>
                 <th>退款状态</th>
                 <th style="text-align:right">操作</th>
               </tr>
@@ -198,7 +197,6 @@ onMounted(() => {
                   </span>
                 </td>
                 <td class="mo-time">{{ fmt(row.paidAt) }}</td>
-                <td class="mo-time">{{ fmt(row.verifiedAt) }}</td>
                 <td>
                   <span v-if="row.refundStatus != null" class="status-pill" :class="refundStatusCls(row)">
                     {{ refundStatusText(row) }}
@@ -307,6 +305,9 @@ onMounted(() => {
   border-bottom: 1px solid rgba(255, 255, 255, .05);
   font-size: 13px;
 }
+.mo-table td:last-child,
+.mo-table th:last-child,
+.mo-table .status-pill { white-space: nowrap; }
 .mo-table tr:last-child td { border-bottom: none; }
 .mo-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
 
