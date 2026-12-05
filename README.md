@@ -79,6 +79,19 @@ docker cp db\migrate\015-merchant-open-status.sql ll-mysql:/tmp/015.sql
 docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/015.sql"
 ```
 
+商家侧新增能力（店员角色 / 订单售后读模型 / 结算账单 / 站内通知）对应 `016`–`019`，建议按顺序执行；016 加 `merchant_staff.role`，**必须先于新后端执行**，017–019 都是幂等建表：
+
+```powershell
+docker cp db\migrate\016-merchant-staff-role.sql ll-mysql:/tmp/016.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/016.sql"
+docker cp db\migrate\017-merchant-order-read-model.sql ll-mysql:/tmp/017.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/017.sql"
+docker cp db\migrate\018-merchant-settlement.sql ll-mysql:/tmp/018.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/018.sql"
+docker cp db\migrate\019-merchant-notification.sql ll-mysql:/tmp/019.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/019.sql"
+```
+
 ID 规则见 `docs/300-系统架构/310-外部ID与幂等键规范.md`；存量 Redis 里旧大小写 key
 需要等 TTL 或按该文档清理。
 
@@ -122,7 +135,7 @@ Agent 路由按真实 HTTP 状态码返回（401/400/404/409/429/502）；其余
 
 ## 已完成
 
-注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**商家门店资料与开业状态**、**商家经营数据（核销流水/营收，核销口径）**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**退款人工处理**、**对账与差异处理**、**平台商家管理**、**商户登录限流/改密**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
+注册登录、商家、套餐、领券列表/我的券、**商家建券**、**商家自助注册**、**商家菜品上下架（含新增/编辑）**、**商家门店资料与开业状态**、**商家经营数据（核销流水/营收，核销口径）**、**店员角色与权限（店长/店员）**、**商家订单/售后读模型**、**商家结算账单与打款记录**、**商户站内通知（铃铛/未读/已读）**、**限时秒杀券（Redis 预扣 + RocketMQ 异步 + DB 兜底）**、多张领取、**商家定向发券（Excel + V1/V2 批量分发 + 失败重试/继续发放）**、订单查询、取消订单、**下单**、**超时关单**、**支付回调（mock 渠道）**、**退款任务**、**退款人工处理**、**对账与差异处理**、**平台商家管理**、**商户登录限流/改密**、**Agent 对话（Python/FastAPI + DeepSeek Flash + SSE）**、Vue 单页。
 
 ## 剩下的（TODO 在代码里标了）
 
