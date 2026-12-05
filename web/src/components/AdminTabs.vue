@@ -1,19 +1,28 @@
 <script setup>
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { adminAuth, normalizeAdminRole } from '../store/adminAuth'
 
 const route = useRoute()
+
+// roles 与管理端路由 meta.roles 保持同一口径：
+// 所有角色看板/订单；运营（2）管用户/评价/商家/发券失败；
+// 财务（3）管退款/对账/结算；超级管理员（1）全部 + 管理员账号。
 const tabs = [
-  { path: '/admin/dashboard', label: '看板' },
-  { path: '/admin/orders', label: '订单' },
-  { path: '/admin/users', label: '用户' },
-  { path: '/admin/reviews', label: '评价' },
-  { path: '/admin/refunds', label: '退款处理' },
-  { path: '/admin/coupon-task-fails', label: '发券失败' },
-  { path: '/admin/merchants', label: '商家' },
-  { path: '/admin/recon-diffs', label: '对账差异' },
-  { path: '/admin/settlements', label: '结算' },
-  { path: '/admin/audit-logs', label: '审计日志' }
+  { path: '/admin/dashboard', label: '看板', roles: [1, 2, 3] },
+  { path: '/admin/orders', label: '订单', roles: [1, 2, 3] },
+  { path: '/admin/users', label: '用户', roles: [1, 2] },
+  { path: '/admin/reviews', label: '评价', roles: [1, 2] },
+  { path: '/admin/merchants', label: '商家', roles: [1, 2] },
+  { path: '/admin/coupon-task-fails', label: '发券失败', roles: [1, 2] },
+  { path: '/admin/refunds', label: '退款处理', roles: [1, 3] },
+  { path: '/admin/recon-diffs', label: '对账差异', roles: [1, 3] },
+  { path: '/admin/settlements', label: '结算', roles: [1, 3] },
+  { path: '/admin/audit-logs', label: '审计日志', roles: [1] }
 ]
+
+const role = computed(() => normalizeAdminRole(adminAuth.admin?.role))
+const visibleTabs = computed(() => tabs.filter((tab) => tab.roles.includes(role.value)))
 
 function active(path) {
   return route.path === path || route.path.startsWith(path + '/')
@@ -22,7 +31,7 @@ function active(path) {
 
 <template>
   <nav class="admin-tabs">
-    <router-link v-for="tab in tabs" :key="tab.path" :to="tab.path"
+    <router-link v-for="tab in visibleTabs" :key="tab.path" :to="tab.path"
                  class="admin-tab" :class="{ active: active(tab.path) }">
       {{ tab.label }}
     </router-link>

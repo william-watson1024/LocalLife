@@ -12,6 +12,7 @@ const router = useRouter()
 
 // 管理端是独立外壳：/admin/** 不渲染 C 端导航、购物车角标、通知和助手。
 // /admin/login 也属于管理端（adminLogin），但它不是业务页，不套 AdminHeader。
+// 管理端昵称/角色/退出全部由 AdminHeader 读 adminAuth 负责，这里不碰 C 端 auth.user。
 const isAdminArea = computed(() => !!(route.meta.admin || route.meta.adminLogin))
 const showAdminHeader = computed(() => !!route.meta.admin && !route.meta.adminLogin)
 
