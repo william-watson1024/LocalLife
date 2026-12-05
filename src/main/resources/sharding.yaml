@@ -140,6 +140,7 @@ rules:
       - ds_default.merchant
       - ds_default.merchant_staff
       - ds_default.user
+      - ds_default.admin_user
       - ds_default.coupon_template
       - ds_default.coupon_detail_index
       - ds_default.coupon_task

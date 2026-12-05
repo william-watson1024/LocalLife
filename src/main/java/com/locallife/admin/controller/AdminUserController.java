@@ -1,7 +1,6 @@
 package com.locallife.admin.controller;
 
 import com.locallife.admin.service.AdminUserService;
-import com.locallife.auth.UserContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
@@ -78,6 +77,8 @@ public class AdminUserController {
             @PathVariable Long id,
             @RequestBody @Valid UpdateStatusRequest req) {
         adminGuard.require();
-        return R.ok(adminUserService.updateStatus(UserContext.userId(), id, req.status()));
+        // 管理端身份已迁到 admin_user，不再对应 user 行：这里不存在「操作人==目标用户」，
+        // 传 null 关闭旧的自禁用判断，避免 admin_user.id 与 user.id 撞号误伤普通用户。
+        return R.ok(adminUserService.updateStatus(null, id, req.status()));
     }
 }

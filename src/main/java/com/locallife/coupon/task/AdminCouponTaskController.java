@@ -1,7 +1,7 @@
 package com.locallife.coupon.task;
 
 import com.alibaba.excel.EasyExcel;
-import com.locallife.auth.UserContext;
+import com.locallife.auth.AdminContext;
 import com.locallife.common.api.CursorPageResult;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
@@ -130,6 +130,7 @@ public class AdminCouponTaskController {
         adminGuard.require();
         Integer row = req == null ? null : req.resumeFromRow();
         Integer batch = req == null ? null : req.resumeFromBatch();
-        return R.ok(followUpService.adminResume(id, row, batch, UserContext.userId()));
+        // 续传子任务的 created_by 记录管理端 admin_user.id（运营/超管都会落审计）
+        return R.ok(followUpService.adminResume(id, row, batch, AdminContext.adminId()));
     }
 }

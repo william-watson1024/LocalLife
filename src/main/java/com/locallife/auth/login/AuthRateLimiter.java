@@ -74,6 +74,33 @@ public class AuthRateLimiter {
         record("login:ipfail:h:" + ip, 3600);
     }
 
+    // ------------------------------------------------------------------
+    // 管理端登录限流：和 C 端完全独立的 key 前缀（login:admin:*），
+    // 避免 C 端攻击者的失败计数把管理端账号/同一 IP 的运营登录顶掉。
+    // 规则与 C 端一致：IP 只读检查、失败才计数；账号维度只提高门槛（滑块），不锁定。
+    // ------------------------------------------------------------------
+
+    public void assertAdminLoginIpAllowed(String ip) {
+        assertBelow("login:admin:ipfail:" + ip, ipWindow, ipLimit,
+                "登录尝试过于频繁，请 %d 秒后再试");
+        assertBelow("login:admin:ipfail:h:" + ip, 3600, ipHourLimit,
+                "本网络登录尝试过于频繁，请 %d 秒后再试");
+    }
+
+    public boolean adminCaptchaRequired(String username) {
+        return parse(redis.opsForValue().get("login:admin:fail:" + username)) >= captchaThreshold;
+    }
+
+    public void onAdminLoginSuccess(String username) {
+        redis.delete("login:admin:fail:" + username);
+    }
+
+    public void onAdminLoginFailure(String username, String ip) {
+        record("login:admin:fail:" + username, accountWindow);
+        record("login:admin:ipfail:" + ip, ipWindow);
+        record("login:admin:ipfail:h:" + ip, 3600);
+    }
+
     /** 注册前检查该 IP 本小时的注册数；成功注册才会增加，失败的尝试不占额度。 */
     public void assertRegisterIpAllowed(String ip) {
         assertBelow("reg:ip:" + ip, 3600, registerIpLimit,

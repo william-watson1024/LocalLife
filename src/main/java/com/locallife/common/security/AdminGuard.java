@@ -1,30 +1,25 @@
 package com.locallife.common.security;
 
-import com.locallife.auth.UserContext;
+import com.locallife.auth.AdminContext;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.user.entity.User;
-import com.locallife.user.mapper.UserMapper;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * 管理员校验。
+ * 管理端身份的兜底校验。
  * <p>
- * 现在只有一个布尔位（{@code user.is_admin}），够用且不引入 RBAC 的复杂度：
- * 退款、对账这类运维数据不该让普通用户看到。
- * 以后要细分权限（商家、运营、财务），再换成角色表。
+ * 真正的认证在 {@link AdminAuthInterceptor}：它校验 admin token 并把身份放进 {@link AdminContext}；
+ * 角色权限在 {@code AdminPermissionInterceptor}：它按角色 + 路径前缀决定能不能进来。
+ * 这里只确认「当前请求确实有一个管理端身份」，不查库、不再看 {@code user.is_admin}。
+ * <p>
+ * 保留 {@code adminGuard.require()} 调用是为了纵深防御：以后某个 controller 被挪到
+ * {@code /api/admin/**} 之外、或拦截器排除规则误配时，至少不会把管理接口裸奔出去。
  */
 @Component
-@RequiredArgsConstructor
 public class AdminGuard {
 
-    private final UserMapper userMapper;
-
     public void require() {
-        Long userId = UserContext.userId();
-        User user = userId == null ? null : userMapper.selectById(userId);
-        if (user == null || user.getIsAdmin() == null || user.getIsAdmin() != 1) {
+        if (AdminContext.adminId() == null) {
             throw new BizException(ResultCode.FORBIDDEN, "需要管理员权限");
         }
     }

@@ -11,11 +11,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 /**
- * 两套身份共用一把签名密钥，靠 claim {@code type} 区分。
+ * 三套身份共用一把签名密钥，靠 claim {@code type} 区分：user（C 端）/ merchant（商户）/ admin（管理端）。
  * <p>
  * 旧 token 没有 {@code type}（上线时只有 C 端用户），一律当 user 处理，不能让它失效。
- * 商户 token 带 {@code type=merchant}，{@link #parse} 直接拒绝，
- * 这样商户 token 进不了 C 端接口；反过来 {@link #parseMerchant} 也只认商户 token。
+ * 商户、管理端 token 都带各自的 {@code type}，{@link #parse} 直接拒绝，
+ * 这样它们进不了 C 端接口；反过来 {@link #parseMerchant} / {@link #parseAdmin} 也只认自己的 type。
+ * <p>
+ * 管理端是独立账号体系（admin_user），token 里只放 adminId + username，角色每次请求回库读取，
+ * 因此调整角色/禁用账号对已签发的 token 立即生效。
  */
 @Component
 public class JwtUtil {
@@ -23,8 +26,10 @@ public class JwtUtil {
     private static final String CLAIM_TYPE = "type";
     private static final String TYPE_USER = "user";
     private static final String TYPE_MERCHANT = "merchant";
+    private static final String TYPE_ADMIN = "admin";
     private static final String CLAIM_PHONE = "phone";
     private static final String CLAIM_MERCHANT_ID = "merchantId";
+    private static final String CLAIM_USERNAME = "username";
 
     private final SecretKey key;
     private final long expireMillis;
@@ -43,11 +48,25 @@ public class JwtUtil {
         return build(String.valueOf(staffId), phone, TYPE_MERCHANT, merchantId);
     }
 
+    /** 管理端 token：subject=adminId，额外带 username；角色不进 token，避免角色变更后还要等 token 过期。 */
+    public String generateAdmin(Long adminId, String username) {
+        Date now = new Date();
+        return Jwts.builder()
+                .subject(String.valueOf(adminId))
+                .claim(CLAIM_USERNAME, username)
+                .claim(CLAIM_TYPE, TYPE_ADMIN)
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + expireMillis))
+                .signWith(key)
+                .compact();
+    }
+
     public LoginUser parse(String token) {
         Claims c = claims(token);
-        if (TYPE_MERCHANT.equals(c.get(CLAIM_TYPE, String.class))) {
-            // 商户和用户是两套身份，不能互相借道
-            throw new IllegalArgumentException("merchant token cannot access user api");
+        String type = c.get(CLAIM_TYPE, String.class);
+        if (type != null && !TYPE_USER.equals(type)) {
+            // 商户、管理端是独立身份，不能借 C 端 token 互相通行；旧 token 没有 type，仍按 user 处理
+            throw new IllegalArgumentException("not a user token");
         }
         return new LoginUser(Long.valueOf(c.getSubject()), c.get(CLAIM_PHONE, String.class));
     }
@@ -66,6 +85,19 @@ public class JwtUtil {
         return new MerchantLogin(Long.valueOf(c.getSubject()),
                 Long.valueOf(merchantId.toString()),
                 c.get(CLAIM_PHONE, String.class));
+    }
+
+    public AdminLogin parseAdmin(String token) {
+        Claims c = claims(token);
+        if (!TYPE_ADMIN.equals(c.get(CLAIM_TYPE, String.class))) {
+            // C 端 / 商户 token 一律拒绝，管理端只能从 /api/admin/auth/login 拿 token
+            throw new IllegalArgumentException("not an admin token");
+        }
+        String username = c.get(CLAIM_USERNAME, String.class);
+        if (username == null || username.isBlank()) {
+            throw new IllegalArgumentException("username missing");
+        }
+        return new AdminLogin(Long.valueOf(c.getSubject()), username);
     }
 
     private String build(String subject, String phone, String type, Long merchantId) {

@@ -227,3 +227,9 @@ INSERT INTO merchant_staff (id,merchant_id,phone,name,password_hash,status) VALU
 INSERT INTO `user` (phone, nickname, password_hash, status, is_admin)
 VALUES ('admin', '调试账号', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0, 1)
 ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), is_admin = 1;
+
+-- 管理端独立账号：新装库直接给 admin/admin（hash 与上面的旧 user 记录相同，明文不入库）。
+-- 已有库由 db/migrate/028 从 user.phone='admin' 复制；这里冲突时不改密码，避免重跑 seed 覆盖已修改的管理端密码。
+INSERT INTO `admin_user` (username, password_hash, name, role, status)
+VALUES ('admin', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', '调试账号', 1, 0)
+ON DUPLICATE KEY UPDATE username = username;

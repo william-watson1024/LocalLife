@@ -2,6 +2,7 @@ package com.locallife.common.config;
 
 import com.locallife.auth.AuthInterceptor;
 import com.locallife.common.security.AdminAuditInterceptor;
+import com.locallife.common.security.AdminAuthInterceptor;
 import com.locallife.merchant.auth.MerchantAuthInterceptor;
 import com.locallife.merchant.auth.MerchantPermissionInterceptor;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +16,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
 
     private final AuthInterceptor authInterceptor;
+    private final AdminAuthInterceptor adminAuthInterceptor;
     private final AdminAuditInterceptor adminAuditInterceptor;
     private final MerchantAuthInterceptor merchantAuthInterceptor;
     private final MerchantPermissionInterceptor merchantPermissionInterceptor;
@@ -23,14 +25,19 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                // 商户端是独立身份：C 端拦截器不进 /api/merchant，由商户拦截器接管。
-                // 管理端登录没有 token，必须放行；其余 /api/admin/** 仍由 AuthInterceptor + AdminGuard 保护。
-                .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/admin/auth/login",
+                // 商户端、管理端都是独立身份：C 端拦截器整段不进，分别由商户/管理端拦截器接管。
+                // 这样 C 端 token 不会参与管理端请求，旧 admin token（type=user/is_admin）也不会被误认。
+                .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/admin/**",
                         "/api/payments/callback/**", "/api/health",
                         "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
 
-        // 审计必须注册在 AuthInterceptor 之后：preHandle 依赖它写入的 UserContext 取管理员身份，
-        // 而 afterCompletion 里上下文已经被清掉。管理端登录没有身份，排除。
+        // 管理端身份：只认 admin_user 签发的 type=admin token，登录接口本身没有 token。
+        // 必须注册在审计/权限拦截器之前，后两者都依赖它写入的 AdminContext。
+        registry.addInterceptor(adminAuthInterceptor)
+                .addPathPatterns("/api/admin/**")
+                .excludePathPatterns("/api/admin/auth/login");
+
+        // 审计注册在管理端身份之后：preHandle 依赖 AdminContext 取操作人，管理端登录没有身份，排除。
         registry.addInterceptor(adminAuditInterceptor)
                 .addPathPatterns("/api/admin/**")
                 .excludePathPatterns("/api/admin/auth/login");

@@ -14,6 +14,22 @@ CREATE TABLE IF NOT EXISTS `user` (
   UNIQUE KEY `uk_phone` (`phone`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户';
 
+-- 管理端独立账号：与 C 端 user 表完全分离，登录走 /api/admin/auth/login 并签发 type=admin 的 JWT。
+-- 旧 user.is_admin 只保留给历史数据，管理端不再读取；迁移 028 会把 phone='admin' 的旧管理员复制过来。
+-- role：1 超级管理员（全部权限） 2 运营 3 财务；status：0 正常 1 禁用。
+CREATE TABLE IF NOT EXISTS `admin_user` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `username`      VARCHAR(32)  NOT NULL,
+  `password_hash` VARCHAR(100) NOT NULL,
+  `name`          VARCHAR(32)  NOT NULL,
+  `role`          TINYINT      NOT NULL COMMENT '1超级管理员 2运营 3财务',
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0正常 1禁用',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端账号';
+
 CREATE TABLE IF NOT EXISTS `merchant` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `name`             VARCHAR(64)   NOT NULL,
@@ -586,7 +602,7 @@ CREATE TABLE IF NOT EXISTS `agent_pending_action` (
 
 -- 管理端操作审计日志：只记写操作（POST/PUT/PATCH/DELETE），不记录请求体。
 -- 表在默认库 locallife（ds_default），不跟着订单分片；两条索引分别服务「按管理员倒序」和「全局倒序」。
--- success = 1 仅当请求没有抛异常且 HTTP 状态 < 400；query / error_message 由应用层截断。
+-- success = 1 仅当请求没有抛异常、HTTP 状态 < 400 且业务码为 0；query / error_message 由应用层截断。
 CREATE TABLE IF NOT EXISTS `admin_operation_log` (
   `id`            BIGINT        NOT NULL AUTO_INCREMENT,
   `admin_id`      BIGINT        NOT NULL COMMENT '操作人 user.id（is_admin = 1）',
