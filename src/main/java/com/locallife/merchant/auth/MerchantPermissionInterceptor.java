@@ -36,7 +36,7 @@ public class MerchantPermissionInterceptor implements HandlerInterceptor {
     private static final AntPathMatcher MATCHER = new AntPathMatcher();
     private static final UrlPathHelper PATH_HELPER = UrlPathHelper.defaultInstance;
 
-    /** 店长专属（含 GET）。结算接口由后续分支补，这里先按路径占位。 */
+    /** 店长专属（含 GET）：定向发券、店员管理、结算账单。 */
     private static final List<String> OWNER_ONLY = List.of(
             "/api/merchant/coupon-tasks/**",
             "/api/merchant/staff/**",

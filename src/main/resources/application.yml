@@ -218,6 +218,15 @@ merchant:
       initial-delay-ms: 90000
       batch-size: 200
 
+settlement:
+  # 平台佣金率：结算金额按核销实付金额抽成，取值 0-1。
+  # 例：0.10 表示抽 10%，commission = gross × 0.10，net = gross − commission。
+  commission-rate: 0.10
+  # 每天定时生成前一天的结算账单；同一商家+结算日唯一，已存在（含已打款）不覆盖。
+  job:
+    enabled: true
+    cron: "0 10 2 * * ?"       # 每天 02:10 生成前一天的账单
+
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true

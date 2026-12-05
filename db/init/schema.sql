@@ -316,6 +316,26 @@ CREATE TABLE IF NOT EXISTS `merchant_order` (
   KEY `idx_merchant_refund` (`merchant_id`, `refund_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家订单售后读模型';
 
+-- 商家结算账单：按核销日把一个商家当天的已核销订单归集成一条。
+-- 只记账，不做真实分账/打款；(merchant_id, period_date) 唯一，重跑不覆盖已生成的账单。
+CREATE TABLE IF NOT EXISTS `merchant_settlement` (
+  `id`                BIGINT        NOT NULL AUTO_INCREMENT,
+  `merchant_id`       BIGINT        NOT NULL,
+  `period_date`       DATE          NOT NULL COMMENT '结算日（按核销日期归集）',
+  `order_count`       INT           NOT NULL,
+  `gross_amount`      DECIMAL(10,2) NOT NULL,
+  `commission_rate`   DECIMAL(5,4)  NOT NULL,
+  `commission_amount` DECIMAL(10,2) NOT NULL,
+  `net_amount`        DECIMAL(10,2) NOT NULL,
+  `status`            TINYINT       NOT NULL DEFAULT 0 COMMENT '0待打款 1已打款',
+  `paid_at`           DATETIME      NULL,
+  `created_at`        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_merchant_period` (`merchant_id`, `period_date`),
+  KEY `idx_status_period` (`status`, `period_date`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家结算账单';
+
 CREATE TABLE IF NOT EXISTS `payment_record` (
   `id`               BIGINT        NOT NULL AUTO_INCREMENT,
   `order_no`         VARCHAR(32)   NOT NULL,

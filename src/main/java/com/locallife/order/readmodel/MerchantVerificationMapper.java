@@ -64,6 +64,27 @@ public interface MerchantVerificationMapper extends BaseMapper<MerchantVerificat
                                                @Param("todayStart") LocalDateTime todayStart,
                                                @Param("weekStart") LocalDateTime weekStart);
 
+    /**
+     * 结算归集：某一天（{@code [from, to)}）各商家的已核销笔数与实付金额合计。
+     * <p>
+     * 只扫 {@code merchant_verification} 单表，按 verified_at 时间范围过滤后 GROUP BY merchant_id；
+     * 没有核销记录的商家不会出现在结果里，结算生成时自然跳过（order_count = 0）。
+     */
+    @Select("SELECT merchant_id, COUNT(*) AS order_count, COALESCE(SUM(pay_amount), 0) AS gross_amount " +
+            "FROM merchant_verification WHERE verified_at >= #{from} AND verified_at < #{to} " +
+            "GROUP BY merchant_id")
+    List<MerchantVerificationDaily> selectDailyAggregate(@Param("from") LocalDateTime from,
+                                                         @Param("to") LocalDateTime to);
+
+    /**
+     * 某商家从 since 起的核销笔数与金额合计。结算页「本月核销」统计卡用，
+     * 和账单生成解耦：即使当天账单还没生成，也能看到本月已核销的量。
+     */
+    @Select("SELECT COUNT(*) AS order_count, COALESCE(SUM(pay_amount), 0) AS gross_amount " +
+            "FROM merchant_verification WHERE merchant_id = #{merchantId} AND verified_at >= #{since}")
+    MerchantVerificationDaily selectTotalsSince(@Param("merchantId") Long merchantId,
+                                                @Param("since") LocalDateTime since);
+
     /** 对账用：这一批单号里，读模型已经有了哪些。按主键点查，最多 batch 条。 */
     @Select("<script>SELECT order_no FROM merchant_verification WHERE order_no IN " +
             "<foreach collection='orderNos' item='no' open='(' separator=',' close=')'>#{no}</foreach>" +

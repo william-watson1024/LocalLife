@@ -148,6 +148,7 @@ rules:
       - ds_default.order_voucher_route
       - ds_default.merchant_verification
       - ds_default.merchant_order
+      - ds_default.merchant_settlement
       - ds_default.agent_conversation
       - ds_default.agent_message
       - ds_default.agent_message_ui
