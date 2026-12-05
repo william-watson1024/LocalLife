@@ -7,6 +7,8 @@ import PageState from '../components/PageState.vue'
 
 const route = useRoute()
 
+// 管理端订单已切到全状态索引：10-80 全部可查，这里只做只读展示。
+// 10/30/40 也会出现在列表里，详情同样按 orderNo 打开，不单独提供关单/退款操作。
 const ORDER_STATUS = {
   10: { text: '待支付', cls: 'status-10' },
   20: { text: '待核销', cls: 'status-20' },
@@ -277,7 +279,8 @@ onMounted(() => {
         平台<span class="gold-text">订单</span>
       </h1>
       <p class="hero-sub">
-        全平台订单只读查询：按商家、状态、支付时间和关键词定位订单，点「详情」查看金额构成与菜品明细。
+        全状态订单只读查询：待支付、待核销、已取消、已超时、异常、已核销、退款中与已退款都能查到；
+        按商家、状态、支付时间和关键词定位订单，点「详情」查看金额构成与菜品明细。
       </p>
     </section>
 
