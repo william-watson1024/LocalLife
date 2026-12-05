@@ -22,7 +22,8 @@ import java.util.List;
  * 口径与常量：
  * <ul>
  *   <li>GMV / 已支付订单：{@code merchant_order.paid_at}，只计已支付的行；</li>
- *   <li>退款单：{@code refund_status} 非空；退款金额只计 {@link PaymentRefund#DONE}（退款完成）；</li>
+ *   <li>退款单：{@code refund_status} 非空；退款金额只计已退款终态
+ *       （{@link PaymentRefund#DONE} 渠道退款 / {@link PaymentRefund#MANUAL_DONE} 人工确认退款）；</li>
  *   <li>待人工退款：{@link PaymentRefund#MANUAL}，与 {@code payment_refund.status} 同口径；</li>
  *   <li>待打款结算：{@link MerchantSettlement#STATUS_UNPAID}，金额取 {@code net_amount}（平台应结给商家）；</li>
  *   <li>发券失败待处理：{@link CouponTaskFail#OPEN}；对账待处理：{@link ReconDiff#WAIT}。</li>
@@ -43,15 +44,15 @@ public interface AdminDashboardMapper {
             "COALESCE(SUM(CASE WHEN paid_at IS NOT NULL THEN pay_amount ELSE 0 END), 0) AS gmv, " +
             "COUNT(CASE WHEN paid_at IS NOT NULL THEN 1 END) AS paid_orders, " +
             "COUNT(CASE WHEN refund_status IS NOT NULL THEN 1 END) AS refund_orders, " +
-            "COALESCE(SUM(CASE WHEN refund_status = " + PaymentRefund.DONE +
-            " THEN pay_amount ELSE 0 END), 0) AS refund_amount, " +
+            "COALESCE(SUM(CASE WHEN refund_status IN (" + PaymentRefund.DONE + ", " +
+            PaymentRefund.MANUAL_DONE + ") THEN pay_amount ELSE 0 END), 0) AS refund_amount, " +
             "COALESCE(SUM(CASE WHEN paid_at >= #{todayStart} AND paid_at < #{tomorrow} " +
             "THEN pay_amount ELSE 0 END), 0) AS today_gmv, " +
             "COUNT(CASE WHEN paid_at >= #{todayStart} AND paid_at < #{tomorrow} THEN 1 END) " +
             "AS today_paid_orders, " +
-            "COALESCE(SUM(CASE WHEN refund_status = " + PaymentRefund.DONE +
-            " AND refunded_at >= #{todayStart} AND refunded_at < #{tomorrow} " +
-            "THEN pay_amount ELSE 0 END), 0) AS today_refund_amount, " +
+            "COALESCE(SUM(CASE WHEN refund_status IN (" + PaymentRefund.DONE + ", " +
+            PaymentRefund.MANUAL_DONE + ") AND refunded_at >= #{todayStart} " +
+            "AND refunded_at < #{tomorrow} THEN pay_amount ELSE 0 END), 0) AS today_refund_amount, " +
             "COUNT(CASE WHEN refund_status = " + PaymentRefund.MANUAL +
             " THEN 1 END) AS pending_refund_count " +
             "FROM merchant_order")
@@ -111,13 +112,15 @@ public interface AdminDashboardMapper {
                                                  @Param("to") LocalDateTime to);
 
     /**
-     * 退款趋势：只计退款完成（{@link PaymentRefund#DONE}），按 {@code refunded_at} 落日期。
-     * 退款失败/需人工没有 {@code refunded_at}，不应计入「已退金额」。
+     * 退款趋势：只计已退款终态（1 渠道退款 / 5 人工确认退款），按 {@code refunded_at} 落日期。
+     * 退款失败/需人工没有 {@code refunded_at}，不应计入「已退金额」；
+     * 人工确认退款现在也写 {@code refunded_at}，口径必须和 1 一起统计。
      */
     @Select("SELECT DATE(refunded_at) AS stat_date, " +
             "COALESCE(SUM(pay_amount), 0) AS refund_amount " +
-            "FROM merchant_order WHERE refund_status = " + PaymentRefund.DONE +
-            " AND refunded_at >= #{from} AND refunded_at < #{to} " +
+            "FROM merchant_order WHERE refund_status IN (" + PaymentRefund.DONE + ", " +
+            PaymentRefund.MANUAL_DONE + ") " +
+            "AND refunded_at >= #{from} AND refunded_at < #{to} " +
             "GROUP BY DATE(refunded_at)")
     List<AdminDailyStat> selectRefundTrend(@Param("from") LocalDateTime from,
                                            @Param("to") LocalDateTime to);

@@ -93,8 +93,8 @@ public class AfterSaleService {
      * <ul>
      *   <li>支付：paid_at 有值，或订单已进入支付后的状态（历史单缺 paid_at 也不漏掉这一步）；</li>
      *   <li>申请：以退款单 createdAt 为准；</li>
-     *   <li>处理中/失败/需人工/已人工处理没有独立时间字段，time 保持 null；</li>
-     *   <li>完成：以 refunded_at 为准，5 已人工处理不写 refunded_at，因此也不编时间。</li>
+     *   <li>处理中/失败/需人工没有独立时间字段，time 保持 null；</li>
+     *   <li>完成：1 渠道退款、5 运营确认线下退款都以 refunded_at 为准。</li>
      * </ul>
      * 同一时间点按插入顺序稳定，null 时间排在最后。
      */
@@ -121,7 +121,7 @@ public class AfterSaleService {
                         new TimelineItem("REFUND_DONE", "退款已完成", refund.getRefundedAt()));
                 case PaymentRefund.MANUAL_DONE -> items.add(
                         new TimelineItem("REFUND_MANUAL_DONE",
-                                "已人工处理，具体到账结果以平台线下核对为准", null));
+                                "平台已确认退款，具体到账时间以渠道为准", refund.getRefundedAt()));
                 default -> { }
             }
         }

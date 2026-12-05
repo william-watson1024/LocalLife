@@ -6,7 +6,6 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
-import com.locallife.order.event.MerchantOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.MockPaymentGateway;
@@ -16,9 +15,7 @@ import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -39,7 +36,7 @@ public class PaymentService {
     private final OrderMapper orderMapper;
     private final PaymentRefundMapper refundMapper;
     private final PaymentCallbackService callbackService;
-    private final ApplicationEventPublisher events;
+    private final RefundSettlementService refundSettlementService;
 
     @Value("${payment.default-channel:MOCK}")
     private String defaultChannel;
@@ -90,21 +87,16 @@ public class PaymentService {
     }
 
     /**
-     * 人工处理「需人工」退款单：把该订单下 status = 4 的记录标记成 5（已人工处理）。
+     * 运营确认「需人工」退款单已线下退款：委托 {@link RefundSettlementService#settleManualRefund}。
      * <p>
-     * 用 order_no 做条件而不是 id：{@code payment_refund} 按订单号分片，按 id 更新会广播；
-     * 条件更新 + 行数校验让重复点击只有一次生效，其余落到「不在需人工状态」。
-     * <p>
-     * 只改状态、不碰 refunded_at：5 表示人已处理过，不代表渠道确认退款成功。
+     * 终态语义在退款结算服务里：退款单 4 → 5 并写 refunded_at；用户退款还会把订单 70 → 80、
+     * 回补库存/券，系统退款只终结退款单、不动物流。这里保留入口只是为了让管理端 controller
+     * 不直接依赖结算服务。
+     *
+     * @throws BizException 退款单不存在/不在 4、重复点击等状态不符时
      */
-    @Transactional
     public void resolveManual(String orderNo) {
-        int updated = refundMapper.markManualDone(orderNo);
-        if (updated == 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "退款单不存在或不在需人工状态");
-        }
-        // 提交后把商户侧的 refund_status 也推到 5；写失败只记日志，不影响人工处理结果
-        events.publishEvent(MerchantOrderEvent.refundManualDone(orderNo));
+        refundSettlementService.settleManualRefund(orderNo);
     }
 
     private Order requireOwnOrder(Long userId, String orderNo) {
