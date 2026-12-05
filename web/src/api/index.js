@@ -130,6 +130,10 @@ export const api = {
   paymentState: (no) => request('/payments/' + no),
 
   refunds: (params) => request('/payments/refunds?' + qs(params)),
+  // 退款「需人工」单的人工处理：后端只改该 orderNo 下 status=4 的记录
+  resolveRefund: (orderNo) => request('/admin/refunds/' + encodeURIComponent(orderNo) + '/resolve', {
+    method: 'POST'
+  }),
 
   // 后台发券失败：列表、KPI、任务详情、失败明细分页与导出
   adminCouponTasks: (params) => request('/admin/coupon-tasks?' + qs(params)),
@@ -190,6 +194,9 @@ export const merchantApi = {
   preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today'),
+
+  // 修改密码：需要商户 token；后端校验旧密码，改完旧 token 在过期前仍有效
+  changePassword: (d) => merchantRequest('/merchant/auth/password', { method: 'PUT', body: d }),
 
   // 商户券管理：merchantId 永远由后端从 token 取
   coupons: (params) => merchantRequest('/merchant/coupons?' + qs(params)),
