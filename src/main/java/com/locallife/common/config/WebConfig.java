@@ -1,6 +1,7 @@
 package com.locallife.common.config;
 
 import com.locallife.auth.AuthInterceptor;
+import com.locallife.common.security.AdminAuditInterceptor;
 import com.locallife.merchant.auth.MerchantAuthInterceptor;
 import com.locallife.merchant.auth.MerchantPermissionInterceptor;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class WebConfig implements WebMvcConfigurer {
 
     private final AuthInterceptor authInterceptor;
+    private final AdminAuditInterceptor adminAuditInterceptor;
     private final MerchantAuthInterceptor merchantAuthInterceptor;
     private final MerchantPermissionInterceptor merchantPermissionInterceptor;
 
@@ -26,6 +28,12 @@ public class WebConfig implements WebMvcConfigurer {
                 .excludePathPatterns("/api/auth/**", "/api/merchant/**", "/api/admin/auth/login",
                         "/api/payments/callback/**", "/api/health",
                         "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error");
+
+        // 审计必须注册在 AuthInterceptor 之后：preHandle 依赖它写入的 UserContext 取管理员身份，
+        // 而 afterCompletion 里上下文已经被清掉。管理端登录没有身份，排除。
+        registry.addInterceptor(adminAuditInterceptor)
+                .addPathPatterns("/api/admin/**")
+                .excludePathPatterns("/api/admin/auth/login");
 
         // 商户登录、自助注册、注册页品类下拉这三条放行；其它 /api/merchant/** 必须带商户 token
         registry.addInterceptor(merchantAuthInterceptor)

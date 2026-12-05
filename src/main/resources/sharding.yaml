@@ -162,6 +162,7 @@ rules:
       - ds_default.agent_pending_action
       - ds_default.recon_diff
       - ds_default.recon_task
+      - ds_default.admin_operation_log
 
 props:
   # 每条物理 SQL 打一行日志：排查路由时打开，平时关掉。

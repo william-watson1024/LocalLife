@@ -583,3 +583,23 @@ CREATE TABLE IF NOT EXISTS `agent_pending_action` (
   KEY `idx_conversation_status` (`conversation_id`, `status`),
   KEY `idx_status_expires` (`status`, `expires_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 待确认动作';
+
+-- 管理端操作审计日志：只记写操作（POST/PUT/PATCH/DELETE），不记录请求体。
+-- 表在默认库 locallife（ds_default），不跟着订单分片；两条索引分别服务「按管理员倒序」和「全局倒序」。
+-- success = 1 仅当请求没有抛异常且 HTTP 状态 < 400；query / error_message 由应用层截断。
+CREATE TABLE IF NOT EXISTS `admin_operation_log` (
+  `id`            BIGINT        NOT NULL AUTO_INCREMENT,
+  `admin_id`      BIGINT        NOT NULL COMMENT '操作人 user.id（is_admin = 1）',
+  `admin_name`    VARCHAR(64)   NULL COMMENT '操作人展示名快照：昵称 / 脱敏手机号',
+  `method`        VARCHAR(8)    NOT NULL COMMENT 'HTTP 方法：POST/PUT/PATCH/DELETE',
+  `path`          VARCHAR(255)  NOT NULL COMMENT '请求路径，不含 query string',
+  `query`         VARCHAR(1000) NULL COMMENT 'query string，截断 1000；不记录请求体',
+  `status_code`   INT           NULL COMMENT '响应 HTTP 状态码',
+  `success`       TINYINT       NOT NULL DEFAULT 1 COMMENT '1成功 0失败（异常或状态码>=400）',
+  `error_message` VARCHAR(500)  NULL COMMENT '异常信息，截断 500',
+  `ip`            VARCHAR(64)   NULL COMMENT '客户端 IP（ClientIpResolver 解析）',
+  `created_at`    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_admin_created` (`admin_id`, `created_at`),
+  KEY `idx_created` (`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='管理端操作审计日志';
