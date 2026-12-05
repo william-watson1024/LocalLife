@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from './store/auth'
 import AgentLauncher from './components/agent/AgentLauncher.vue'
+import UserNotifications from './components/UserNotifications.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -51,6 +52,7 @@ function logout() {
       </nav>
 
       <div class="nav-user">
+        <UserNotifications v-if="auth.token" />
         <router-link to="/profile" class="nav-user-name">{{ auth.user?.nickname || '我的' }}</router-link>
         <button class="btn-ghost" @click="logout">退出</button>
       </div>

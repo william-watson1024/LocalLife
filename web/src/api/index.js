@@ -229,6 +229,17 @@ export const favoriteApi = {
   )
 }
 
+/**
+ * 站内通知：C 端登录接口，userId 由后端从 token 取。
+ * unreadCount 被 30 秒轮询调用，失败静默（silent），由组件决定是否提示。
+ */
+export const notificationApi = {
+  list: (params) => request('/notifications?' + qs(params)),
+  unreadCount: () => request('/notifications/unread-count', { silent: true }),
+  read: (id) => request('/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST' }),
+  readAll: () => request('/notifications/read-all', { method: 'POST' })
+}
+
 /** 商户接口：带商户 token；401 只清商户登录态 */
 function merchantRequest(path, opts = {}) {
   return request(path, {
