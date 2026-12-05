@@ -1,0 +1,512 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { adminApi } from '../api'
+import PageState from '../components/PageState.vue'
+
+/**
+ * 活动状态口径按 0/1/2 三态理解：0 草稿、1 已上线、2 已下线。
+ * C 端只展示「已上线」且处于时间范围内的活动，最终过滤以后端为准。
+ */
+const STATUS = {
+  0: { text: '草稿', cls: 'is-draft' },
+  1: { text: '已上线', cls: 'is-on' },
+  2: { text: '已下线', cls: 'is-off' }
+}
+
+const STATUS_OPTIONS = [
+  { value: 0, label: '草稿' },
+  { value: 1, label: '已上线' },
+  { value: 2, label: '已下线' }
+]
+
+const TYPE = {
+  BANNER: '横幅 BANNER',
+  ACTIVITY: '活动 ACTIVITY'
+}
+
+const TYPE_OPTIONS = [
+  { value: 'BANNER', label: '横幅 BANNER（首页横幅）' },
+  { value: 'ACTIVITY', label: '活动 ACTIVITY（活动位）' }
+]
+
+const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const loading = ref(true)
+const error = ref('')
+const updatingId = ref(null)
+let loadSeq = 0
+
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
+const statusText = (v) => STATUS[Number(v)]?.text || '—'
+const statusCls = (v) => STATUS[Number(v)]?.cls || ''
+const typeText = (v) => TYPE[v] || v || '—'
+
+function pad(n) {
+  return String(n).padStart(2, '0')
+}
+
+function localDateTime(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/** 列表时间是 ISO 字符串，转成 date-picker 的 value-format 格式 */
+function toDateTimeValue(v) {
+  if (!v) return ''
+  return String(v).replace(' ', 'T').slice(0, 19)
+}
+
+async function load() {
+  const seq = ++loadSeq
+  loading.value = true
+  error.value = ''
+  try {
+    const res = await adminApi.activities({ page: page.value, size: size.value })
+    if (seq !== loadSeq) return
+    list.value = Array.isArray(res?.records) ? res.records : []
+    total.value = Number(res?.total || 0)
+  } catch (e) {
+    if (seq !== loadSeq) return
+    error.value = e?.kind === 'network'
+      ? '网络异常，请稍后重试'
+      : (e?.message || '活动加载失败')
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+function refresh() {
+  load()
+}
+
+function onPage(p) {
+  if (p === page.value) return
+  page.value = p
+  load()
+}
+
+function onSize(s) {
+  if (s === size.value) return
+  size.value = s
+  page.value = 1
+  load()
+}
+
+/* ---------- 新增 / 编辑 ---------- */
+const dialogVisible = ref(false)
+const submitting = ref(false)
+const editing = ref(null)
+const formError = ref('')
+const imageError = ref(false)
+
+function defaultForm() {
+  return {
+    title: '',
+    subtitle: '',
+    imageUrl: '',
+    linkUrl: '',
+    type: 'BANNER',
+    sortNo: 0,
+    status: 0,
+    startAt: localDateTime(new Date()),
+    endAt: localDateTime(new Date(Date.now() + 7 * 86400_000))
+  }
+}
+
+const form = reactive(defaultForm())
+const dialogTitle = computed(() => (editing.value ? '编辑活动' : '新增活动'))
+
+watch(() => form.imageUrl, () => { imageError.value = false })
+
+function openCreate() {
+  editing.value = null
+  Object.assign(form, defaultForm())
+  formError.value = ''
+  dialogVisible.value = true
+}
+
+function openEdit(row) {
+  if (row?.id == null) return
+  editing.value = row
+  Object.assign(form, {
+    title: row.title || '',
+    subtitle: row.subtitle || '',
+    imageUrl: row.imageUrl || '',
+    linkUrl: row.linkUrl || '',
+    type: row.type === 'ACTIVITY' ? 'ACTIVITY' : 'BANNER',
+    sortNo: Number(row.sortNo) || 0,
+    status: [0, 1, 2].includes(Number(row.status)) ? Number(row.status) : 0,
+    startAt: toDateTimeValue(row.startAt),
+    endAt: toDateTimeValue(row.endAt)
+  })
+  formError.value = ''
+  dialogVisible.value = true
+}
+
+function validate() {
+  const title = String(form.title || '').trim()
+  if (!title) return '请输入活动标题'
+  if (title.length > 64) return '活动标题不能超过 64 个字符'
+  if (String(form.subtitle || '').length > 128) return '副标题不能超过 128 个字符'
+  if (!['BANNER', 'ACTIVITY'].includes(form.type)) return '请选择活动类型'
+  if (!Number.isInteger(Number(form.sortNo)) || Number(form.sortNo) < 0) {
+    return '排序值必须是大于等于 0 的整数'
+  }
+  if (!form.startAt) return '请选择开始时间'
+  if (!form.endAt) return '请选择结束时间'
+  if (new Date(form.endAt) <= new Date(form.startAt)) return '结束时间必须晚于开始时间'
+  if (![0, 1, 2].includes(Number(form.status))) return '请选择状态'
+  return ''
+}
+
+async function submit() {
+  if (submitting.value) return
+  const message = validate()
+  if (message) {
+    formError.value = message
+    return
+  }
+
+  const payload = {
+    title: String(form.title).trim(),
+    subtitle: String(form.subtitle || '').trim() || null,
+    imageUrl: String(form.imageUrl || '').trim() || null,
+    linkUrl: String(form.linkUrl || '').trim() || null,
+    type: form.type,
+    sortNo: Number(form.sortNo),
+    status: Number(form.status),
+    startAt: form.startAt,
+    endAt: form.endAt
+  }
+  const isEdit = !!editing.value
+  submitting.value = true
+  formError.value = ''
+  try {
+    if (isEdit) {
+      await adminApi.updateActivity(editing.value.id, payload)
+      ElMessage.success('活动已更新')
+    } else {
+      await adminApi.createActivity(payload)
+      ElMessage.success('活动已创建')
+      page.value = 1
+    }
+    dialogVisible.value = false
+    await load()
+  } catch (e) {
+    formError.value = e?.kind === 'network'
+      ? '网络异常，请稍后重试'
+      : (e?.message || '保存失败，请稍后重试')
+  } finally {
+    submitting.value = false
+  }
+}
+
+/* ---------- 上线 / 下线 / 草稿 ---------- */
+async function changeStatus(row, target) {
+  if (row?.id == null) return
+  const action = target === 1 ? '上线' : (target === 0 ? '转为草稿' : '下线')
+  const tip = target === 1
+    ? `上线后「${row.title}」会按时间范围展示在 C 端。确定上线？`
+    : target === 0
+      ? `转为草稿后「${row.title}」不会在 C 端展示，之后可以继续编辑再上线。确定转为草稿？`
+      : `下线后「${row.title}」会立即从 C 端撤下，之后可以重新上线。确定下线？`
+  try {
+    await ElMessageBox.confirm(tip, action + '活动', {
+      confirmButtonText: '确定' + action,
+      cancelButtonText: '再想想',
+      type: 'warning'
+    })
+  } catch { return }
+
+  if (updatingId.value !== null) return
+  updatingId.value = row.id
+  try {
+    await adminApi.updateActivityStatus(row.id, target)
+    ElMessage.success('已' + action)
+    await load()
+  } catch {
+    // 可能已被其他管理员改动：刷新回真实状态
+    await load()
+  } finally {
+    updatingId.value = null
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page">
+    <section class="head">
+      <div class="head-copy">
+        <p class="eyebrow">Admin</p>
+        <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
+          平台<span class="gold-text">活动</span>
+        </h1>
+        <p class="hero-sub">
+          维护 C 端首页横幅与活动位：设置标题、图片、跳转链接、排序和展示时间；
+          只有「已上线」且处于时间范围内的活动会展示给用户。
+        </p>
+      </div>
+      <button class="btn-gold create-btn" @click="openCreate">新增活动</button>
+    </section>
+
+    <p v-if="error && list.length" class="error-bar">
+      <span>{{ error }}（列表为上一次结果）</span>
+      <button class="btn-text" @click="load">重试</button>
+    </p>
+
+    <div v-if="error && !list.length && !loading" class="activities-error panel">
+      <p class="activities-error-title">活动加载失败</p>
+      <p class="activities-error-text">{{ error }}</p>
+      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+    </div>
+
+    <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台活动，新增一条开始">
+      <div class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="活动" min-width="220">
+            <template #default="{ row }">
+              <div class="activity-title">{{ row.title }}</div>
+              <div v-if="row.subtitle" class="dim subtitle">{{ row.subtitle }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="类型" width="130">
+            <template #default="{ row }">
+              <span class="chip type-chip">{{ typeText(row.type) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="排序" width="80">
+            <template #default="{ row }">{{ Number(row.sortNo) || 0 }}</template>
+          </el-table-column>
+
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <span class="status-pill" :class="statusCls(row.status)">{{ statusText(row.status) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="展示时间" min-width="190">
+            <template #default="{ row }">
+              <div class="time-line">{{ fmtShort(row.startAt) }}</div>
+              <div class="dim time-line">至 {{ fmtShort(row.endAt) }}</div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="创建时间" width="170">
+            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="240" fixed="right">
+            <template #default="{ row }">
+              <button class="btn-text" @click="openEdit(row)">编辑</button>
+              <button v-if="Number(row.status) !== 1" class="btn-text"
+                      :disabled="updatingId !== null" @click="changeStatus(row, 1)">上线</button>
+              <button v-if="Number(row.status) === 1" class="btn-text danger"
+                      :disabled="updatingId !== null" @click="changeStatus(row, 2)">下线</button>
+              <button v-if="Number(row.status) !== 0" class="btn-text"
+                      :disabled="updatingId !== null" @click="changeStatus(row, 0)">转草稿</button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </PageState>
+
+    <div v-if="total > 0" class="pager">
+      <el-pagination background layout="total, sizes, prev, pager, next"
+                     :total="total" :current-page="page" :page-size="size"
+                     :page-sizes="[10, 20, 50]"
+                     @current-change="onPage" @size-change="onSize" />
+    </div>
+
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(640px, 94vw)"
+               :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent="submit">
+        <el-form-item label="活动标题">
+          <el-input v-model="form.title" maxlength="64" show-word-limit
+                    placeholder="例如：双旦狂欢 · 全场满减" />
+        </el-form-item>
+
+        <el-form-item label="副标题">
+          <el-input v-model="form.subtitle" maxlength="128" show-word-limit
+                    placeholder="展示在标题下方，可留空" />
+        </el-form-item>
+
+        <div class="form-grid">
+          <el-form-item label="类型">
+            <el-select v-model="form.type" style="width:100%">
+              <el-option v-for="t in TYPE_OPTIONS" :key="t.value"
+                         :label="t.label" :value="t.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="排序（越小越靠前）">
+            <el-input-number v-model="form.sortNo" :min="0" :max="9999" :precision="0"
+                             controls-position="right" style="width:100%" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="图片地址">
+          <el-input v-model="form.imageUrl" maxlength="512" placeholder="https://… 或站内相对路径，可留空" />
+        </el-form-item>
+
+        <div v-if="form.imageUrl" class="image-preview">
+          <img v-if="!imageError" :src="form.imageUrl" alt="活动图片预览"
+               @error="imageError = true" />
+          <p v-else class="dim image-error">图片地址无法加载，请检查链接</p>
+        </div>
+
+        <el-form-item label="跳转链接">
+          <el-input v-model="form.linkUrl" maxlength="512"
+                    placeholder="站内路径（如 /coupons）或 https:// 链接，可留空" />
+        </el-form-item>
+
+        <div class="form-grid">
+          <el-form-item label="开始时间">
+            <el-date-picker v-model="form.startAt" type="datetime"
+                            value-format="YYYY-MM-DDTHH:mm:ss" placeholder="展示开始时间"
+                            style="width:100%" />
+          </el-form-item>
+          <el-form-item label="结束时间">
+            <el-date-picker v-model="form.endAt" type="datetime"
+                            value-format="YYYY-MM-DDTHH:mm:ss" placeholder="展示结束时间"
+                            style="width:100%" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="状态">
+          <el-select v-model="form.status" style="width:100%">
+            <el-option v-for="s in STATUS_OPTIONS" :key="s.value"
+                       :label="s.label" :value="s.value" />
+          </el-select>
+        </el-form-item>
+
+        <p class="form-tip">
+          BANNER 用于 C 端首页横幅，ACTIVITY 为活动位；状态为「已上线」且当前时间在展示范围内时才会展示。
+        </p>
+      </el-form>
+
+      <p v-if="formError" class="dialog-error">{{ formError }}</p>
+
+      <template #footer>
+        <div class="dialog-actions">
+          <button class="btn-ghost" :disabled="submitting" @click="dialogVisible = false">取消</button>
+          <button class="btn-gold" :disabled="submitting" @click="submit">
+            {{ submitting ? '保存中…' : (editing ? '保存修改' : '创建活动') }}
+          </button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 10px 0 22px;
+}
+.head-copy { min-width: 0; }
+.create-btn { margin-bottom: 4px; }
+.table-wrap { overflow-x: auto; }
+.activity-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  letter-spacing: .02em;
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+.subtitle {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+}
+.type-chip { font-size: 10px; padding: 1px 8px; white-space: nowrap; }
+.time-line { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.status-pill.is-on {
+  color: var(--ok);
+  background: rgba(127, 174, 106, .1);
+  border-color: rgba(127, 174, 106, .3);
+}
+.status-pill.is-off {
+  color: var(--text-3);
+  background: rgba(255, 255, 255, .03);
+  border-color: rgba(255, 255, 255, .08);
+}
+.status-pill.is-draft {
+  color: var(--gold-4);
+  background: rgba(217, 182, 78, .08);
+  border-color: rgba(217, 182, 78, .35);
+}
+.btn-text.danger:hover { color: var(--danger); }
+.btn-text[disabled] { opacity: .35; cursor: not-allowed; }
+.btn-text[disabled]:hover { color: var(--text-3); }
+.error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 16px;
+  border: 1px solid rgba(217, 83, 79, .32);
+  border-radius: var(--r-sm);
+  background: rgba(217, 83, 79, .07);
+  font-size: 12px;
+  color: #e6a5a3;
+}
+.activities-error { padding: 44px 28px; text-align: center; }
+.activities-error-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  letter-spacing: .06em;
+}
+.activities-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.form-tip {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--text-3);
+}
+.image-preview {
+  margin: -4px 0 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: rgba(255, 255, 255, .02);
+}
+.image-preview img {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+  object-fit: cover;
+}
+.image-error { margin: 0; padding: 26px 16px; text-align: center; }
+.dialog-error {
+  margin: 14px 0 0;
+  padding: 9px 12px;
+  border: 1px solid rgba(217, 83, 79, .32);
+  border-radius: var(--r-sm);
+  background: rgba(217, 83, 79, .07);
+  font-size: 12px;
+  color: #e6a5a3;
+}
+.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+@media (max-width: 640px) {
+  .head { align-items: flex-start; }
+  .create-btn { width: 100%; }
+  .form-grid { grid-template-columns: 1fr; }
+}
+</style>

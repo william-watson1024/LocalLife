@@ -419,6 +419,30 @@ export const adminApi = {
     { method: 'PATCH', body: { status } }
   ),
 
+  // 平台活动：type 只有 BANNER（首页横幅）和 ACTIVITY（活动位）
+  activities: (params) => adminRequest('/admin/activities?' + qs(params)),
+  createActivity: (d) => adminRequest('/admin/activities', { method: 'POST', body: d }),
+  updateActivity: (id, d) => adminRequest('/admin/activities/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    body: d
+  }),
+  updateActivityStatus: (id, status) => adminRequest(
+    '/admin/activities/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
+  // 平台公告：发布后 C 端首页公告条展示，publishedAt 由后端写入
+  announcements: (params) => adminRequest('/admin/announcements?' + qs(params)),
+  createAnnouncement: (d) => adminRequest('/admin/announcements', { method: 'POST', body: d }),
+  updateAnnouncement: (id, d) => adminRequest(
+    '/admin/announcements/' + encodeURIComponent(id),
+    { method: 'PATCH', body: d }
+  ),
+  updateAnnouncementStatus: (id, status) => adminRequest(
+    '/admin/announcements/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
+  ),
+
   // 管理端看板：totals / today / trend / recentOrders，days 只传 7 或 30
   dashboard: (params) => adminRequest('/admin/dashboard?' + qs(params)),
   // 管理端订单查询：只读列表与详情，不提供退款/关单操作
