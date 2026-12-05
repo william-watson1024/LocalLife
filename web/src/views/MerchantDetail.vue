@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
@@ -10,6 +10,14 @@ const router = useRouter()
 const merchant = ref(null)
 const products = ref([])
 const loading = ref(true)
+
+// 新店没有真实评价/人均，后端会给 0；这里显示「暂无」而不是 0 分、¥0
+const ratingText = (value) => (Number(value) > 0 ? value : '暂无评分')
+const priceText = (value) => (Number(value) > 0 ? `¥${value}` : '暂无')
+const merchantTags = computed(() => String(merchant.value?.tags || '')
+  .split(/[,，、]/)
+  .map((t) => t.trim())
+  .filter(Boolean))
 
 function buy(p) {
   router.push('/checkout/' + p.id)
@@ -45,13 +53,21 @@ onMounted(async () => {
         <p class="eyebrow">{{ merchant.category }}</p>
         <h1 style="font-size:34px;margin:12px 0 0">{{ merchant.name }}</h1>
         <p class="muted" style="margin-top:12px">{{ merchant.address }}</p>
+        <p v-if="merchant.phone" class="muted" style="margin-top:8px">电话 {{ merchant.phone }}</p>
+        <p v-if="merchant.businessHours" class="muted" style="margin-top:6px">
+          营业时间 {{ merchant.businessHours }}
+        </p>
         <div class="hero-stats" style="margin-top:28px">
           <div>
-            <div class="stat-num gold-text">{{ merchant.rating }}</div>
+            <div class="stat-num gold-text" :class="{ 'stat-none': !(Number(merchant.rating) > 0) }">
+              {{ ratingText(merchant.rating) }}
+            </div>
             <div class="stat-label">评分</div>
           </div>
           <div>
-            <div class="stat-num gold-text">¥{{ merchant.avgPrice }}</div>
+            <div class="stat-num gold-text" :class="{ 'stat-none': !(Number(merchant.avgPrice) > 0) }">
+              {{ priceText(merchant.avgPrice) }}
+            </div>
             <div class="stat-label">人均</div>
           </div>
           <div v-if="merchant.metroDistanceM">
@@ -60,6 +76,7 @@ onMounted(async () => {
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:26px;flex-wrap:wrap">
+          <span v-for="t in merchantTags" :key="t" class="chip chip-plain">{{ t }}</span>
           <span v-if="merchant.hasPrivateRoom === 1" class="chip">有包间</span>
           <span v-if="merchant.spicyLevel" class="chip chip-plain">辣度 {{ merchant.spicyLevel }}/3</span>
         </div>
@@ -97,3 +114,8 @@ onMounted(async () => {
     </PageState>
   </div>
 </template>
+
+<style scoped>
+/* 「暂无评分」比数字长，缩一档避免把三个指标挤出行 */
+.stat-none { font-size: 18px; letter-spacing: .04em; }
+</style>

@@ -93,7 +93,7 @@ onMounted(() => {
         <article v-for="m in list" :key="m.id" class="m-card" @click="router.push('/merchants/' + m.id)">
           <div class="m-cover" :style="{ background: cover(m.category) }">
             <span class="m-glyph">{{ glyph(m.category) }}</span>
-            <span class="m-rating">{{ m.rating }}</span>
+            <span class="m-rating">{{ Number(m.rating) > 0 ? m.rating : '暂无评分' }}</span>
           </div>
           <div class="m-body">
             <h3 class="m-name">{{ m.name }}</h3>

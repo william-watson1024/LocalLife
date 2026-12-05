@@ -187,6 +187,13 @@ export const merchantApi = {
   register: (d) => request('/merchant/auth/register', { method: 'POST', body: d }),
   // 注册页品类下拉。C 端 /merchants/categories 要 C 端 token，这里用商户侧公开接口
   registerCategories: () => request('/merchant/auth/categories'),
+  // 门店资料与开业状态：merchantId 永远由后端从 token 取；openStatus 只允许 1（开业）/ 2（停业）
+  profile: () => merchantRequest('/merchant/profile'),
+  profileUpdate: (d) => merchantRequest('/merchant/profile', { method: 'PUT', body: d }),
+  openStatus: (openStatus) => merchantRequest('/merchant/profile/open-status', {
+    method: 'PATCH',
+    body: { openStatus }
+  }),
   preview: (code) => merchantRequest('/merchant/verify/' + encodeURIComponent(code)),
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today'),

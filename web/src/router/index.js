@@ -20,6 +20,7 @@ const routes = [
   { path: '/merchant/verify', component: () => import('../views/MerchantVerify.vue'), meta: { public: true, merchant: true, title: '商户核销' } },
   { path: '/merchant/register', component: () => import('../views/MerchantRegister.vue'), meta: { public: true, merchant: true, title: '商家入驻' } },
   { path: '/merchant/products', component: () => import('../views/MerchantProducts.vue'), meta: { public: true, merchant: true, title: '本店菜品' } },
+  { path: '/merchant/profile', component: () => import('../views/MerchantProfile.vue'), meta: { public: true, merchant: true, title: '门店资料' } },
   { path: '/merchant/coupons', component: () => import('../views/MerchantCoupons.vue'), meta: { public: true, merchant: true, title: '商户券管理' } },
   { path: '/merchant/coupon-tasks', component: () => import('../views/MerchantCouponTasks.vue'), meta: { public: true, merchant: true, title: '定向发券' } },
   { path: '/merchant/coupon-tasks/:id', component: () => import('../views/MerchantCouponTaskDetail.vue'), meta: { public: true, merchant: true, title: '定向发券详情' } },

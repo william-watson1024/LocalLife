@@ -8,6 +8,7 @@ defineProps({ wide: Boolean })
 const route = useRoute()
 const loggedIn = computed(() => !!merchantAuth.token)
 const links = [
+  { path: '/merchant/profile', label: '门店资料' },
   { path: '/merchant/verify', label: '核销台' },
   { path: '/merchant/products', label: '本店菜品' },
   { path: '/merchant/coupons', label: '券管理' },

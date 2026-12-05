@@ -129,8 +129,9 @@ async function submit() {
     })
     // 后端注册即签发 token：直接落本地登录态，不用再让用户登一次
     merchantAuth.login(data)
-    ElMessage.success('入驻成功，已自动登录')
-    router.replace('/merchant/verify')
+    ElMessage.success('入驻成功，已自动登录；请完善资料并点击开业')
+    // 新店默认待开业，先落到门店资料页：完善资料 → 点击开业，C 端才会展示
+    router.replace('/merchant/profile')
   } catch {
     // 注册失败时旧通行证已经没用了（验证码一次性或请求未发出去），清掉重拖
     passToken.value = ''
@@ -149,7 +150,7 @@ onMounted(() => {
     <section class="mr-panel panel">
       <p class="eyebrow">Merchant</p>
       <h1 class="mr-title">商家入驻</h1>
-      <p class="mr-sub">无需 C 端账号，填完店铺信息即刻开店；注册成功后会自动登录商户工作台。</p>
+      <p class="mr-sub">无需 C 端账号，填完店铺信息即可登录商户工作台；完善资料并点击开业后，C 端才会展示。</p>
 
       <el-form class="mr-form" label-position="top" @submit.prevent="submit">
         <el-form-item label="手机号">
