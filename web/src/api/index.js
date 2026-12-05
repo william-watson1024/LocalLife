@@ -220,6 +220,18 @@ export const merchantApi = {
   orders: (params) => merchantRequest('/merchant/orders?' + qs(params)),
   order: (orderNo) => merchantRequest('/merchant/orders/' + encodeURIComponent(orderNo)),
 
+  // 站内通知：店长/店员都可访问；unreadOnly 为 true 时只返回未读
+  notifications: (params) => merchantRequest('/merchant/notifications?' + qs(params)),
+  unreadCount: () => merchantRequest('/merchant/notifications/unread-count'),
+  readNotification: (id) => merchantRequest(
+    '/merchant/notifications/' + id + '/read',
+    { method: 'POST' }
+  ),
+  readAllNotifications: () => merchantRequest(
+    '/merchant/notifications/read-all',
+    { method: 'POST' }
+  ),
+
   // 经营数据（核销口径）：只读核销读模型，merchantId 永远由后端从 token 取
   dashboardOverview: () => merchantRequest('/merchant/dashboard/overview'),
   dashboardVerifications: (params) => merchantRequest(
