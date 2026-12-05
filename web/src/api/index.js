@@ -456,6 +456,16 @@ export const adminApi = {
   orders: (params) => adminRequest('/admin/orders?' + qs(params)),
   orderDetail: (orderNo) => adminRequest('/admin/orders/' + encodeURIComponent(orderNo)),
 
+  // 管理端售后工单：只处理工单状态与回复，不修改订单/退款状态
+  afterSaleTickets: (params) => adminRequest('/admin/after-sales/tickets?' + qs(params)),
+  afterSaleTicket: (ticketNo) => adminRequest(
+    '/admin/after-sales/tickets/' + encodeURIComponent(ticketNo)
+  ),
+  updateAfterSaleTicket: (ticketNo, d) => adminRequest(
+    '/admin/after-sales/tickets/' + encodeURIComponent(ticketNo),
+    { method: 'PATCH', body: d }
+  ),
+
   // 管理端用户管理：列表 / 详情 / 启停；管理员账号由后端拒绝禁用
   users: (params) => adminRequest('/admin/users?' + qs(params)),
   userDetail: (id) => adminRequest('/admin/users/' + encodeURIComponent(id)),

@@ -32,6 +32,7 @@ const routes = [
   { path: '/admin/dashboard', component: () => import('../views/AdminDashboard.vue'), meta: { title: '运营看板', admin: true, roles: [1, 2, 3] } },
   { path: '/admin/orders', component: () => import('../views/AdminOrders.vue'), meta: { title: '订单管理', admin: true, roles: [1, 2, 3] } },
   { path: '/admin/users', component: () => import('../views/AdminUsers.vue'), meta: { title: '用户管理', admin: true, roles: [1, 2] } },
+  { path: '/admin/after-sales', component: () => import('../views/AdminAfterSales.vue'), meta: { title: '售后工单', admin: true, roles: [1, 2] } },
   { path: '/admin/reviews', component: () => import('../views/AdminReviews.vue'), meta: { title: '评价管理', admin: true, roles: [1, 2] } },
   { path: '/admin/platform-coupons', component: () => import('../views/AdminPlatformCoupons.vue'), meta: { title: '平台券', admin: true, roles: [1, 2] } },
   { path: '/admin/activities', component: () => import('../views/AdminActivities.vue'), meta: { title: '平台活动', admin: true, roles: [1, 2] } },
