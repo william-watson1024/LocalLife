@@ -146,8 +146,11 @@ public class AuthController {
 
         try {
             UserService.LoginResult result = userService.login(req.phone(), req.password());
-            // 管理端已改为独立 admin_user 账号：C 端不再判断 is_admin，普通 user 行就是 C 端用户。
+            // 管理端已改为独立 admin_user 账号：带旧 is_admin 标记的 user 行不能再从 C 端进入。
             // 旧 user.is_admin 只保留给历史数据，管理端不再使用。
+            if (result.isAdmin()) {
+                throw new BizException(ResultCode.BIZ_ERROR, "管理员请使用管理端登录");
+            }
             authRateLimiter.onLoginSuccess(req.phone());
             return R.ok(result);
         } catch (BizException e) {
