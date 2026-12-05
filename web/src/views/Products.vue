@@ -1,12 +1,16 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { api } from '../api'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { api, cartApi } from '../api'
+import { auth } from '../store/auth'
+import { cart } from '../store/cart'
 import FavoriteButton from '../components/FavoriteButton.vue'
 import PageState from '../components/PageState.vue'
 import { useFavoriteState } from '../composables/useFavorites'
 import { usePagedList } from '../composables/usePagedList'
 
+const route = useRoute()
 const router = useRouter()
 const keyword = ref('')
 const sort = ref('price-asc')
@@ -30,6 +34,29 @@ function search() {
 
 function buy(p) {
   router.push('/checkout/' + p.id)
+}
+
+// 加购中的商品 id：只锁当前卡片，别的套餐还能继续加
+const adding = ref({})
+
+async function addToCart(p) {
+  if (adding.value[p.id]) return
+  if (!auth.token) {
+    router.push({ path: '/login', query: { redirect: route.fullPath } })
+    return
+  }
+  adding.value = { ...adding.value, [p.id]: true }
+  try {
+    await cartApi.add({ productId: p.id, quantity: 1 })
+    ElMessage.success('已加入购物车')
+    cart.refresh()
+  } catch {
+    // 库存不足/未登录等已由 request 统一提示
+  } finally {
+    const next = { ...adding.value }
+    delete next[p.id]
+    adding.value = next
+  }
 }
 
 onMounted(() => load(true))
@@ -80,9 +107,19 @@ onMounted(() => load(true))
             </div>
             <span class="dim">已售 {{ p.soldCount }}</span>
           </div>
-          <button class="btn-gold" style="width:100%;margin-top:16px;padding:9px 0;font-size:12px"
-                  :disabled="p.stock <= 0" @click.stop="buy(p)">
-            {{ p.stock > 0 ? '立即购买' : '已售罄' }}
+          <div v-if="p.stock > 0" style="display:flex;gap:10px;margin-top:16px">
+            <button class="btn-ghost" style="flex:1;padding:9px 0;font-size:12px"
+                    :disabled="!!adding[p.id]" @click.stop="addToCart(p)">
+              {{ adding[p.id] ? '加入中…' : '加入购物车' }}
+            </button>
+            <button class="btn-gold" style="flex:1;padding:9px 0;font-size:12px"
+                    @click.stop="buy(p)">
+              立即购买
+            </button>
+          </div>
+          <button v-else class="btn-gold" style="width:100%;margin-top:16px;padding:9px 0;font-size:12px"
+                  disabled>
+            已售罄
           </button>
         </article>
       </div>

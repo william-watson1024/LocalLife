@@ -230,6 +230,38 @@ export const favoriteApi = {
 }
 
 /**
+ * 购物车：C 端登录接口，userId 由后端从 token 取。
+ * list 失败要让页面提示（购物车页有本地错误态）；count 被导航角标频繁调用，失败静默。
+ */
+export const cartApi = {
+  list: () => request('/cart'),
+  add: (d) => request('/cart/items', { method: 'POST', body: d }),
+  update: (productId, quantity) => request(
+    '/cart/items/' + encodeURIComponent(productId),
+    { method: 'PUT', body: { quantity } }
+  ),
+  remove: (productId) => request(
+    '/cart/items/' + encodeURIComponent(productId),
+    { method: 'DELETE' }
+  ),
+  clear: (merchantId) => request(
+    '/cart?merchantId=' + encodeURIComponent(merchantId),
+    { method: 'DELETE' }
+  ),
+  count: () => request('/cart/count', { silent: true })
+}
+
+/**
+ * 多菜品订单：购物车结算的报价与下单。
+ * 原有单菜品接口 api.createOrder / api.order 保持不动，后端两个入口并存。
+ * 下单带 expected* 金额，由后端校验「用户看到的金额」和「当前应付金额」是否一致。
+ */
+export const orderApi = {
+  cartQuote: (d) => request('/orders/cart/quote', { method: 'POST', body: d }),
+  cartCreate: (d) => request('/orders/cart', { method: 'POST', body: d })
+}
+
+/**
  * 评价：C 端登录接口，user_id 由后端从 token 取。
  * create / merchant 失败要让人看见（「已评价」「核销后才能评价」「商家不存在」）；
  * summary / order 只是列表和详情上的状态回显，失败时静默，由页面自己降级显示。
