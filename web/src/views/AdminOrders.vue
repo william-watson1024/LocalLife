@@ -50,7 +50,6 @@ const REFUND_REASON = {
 }
 
 // 支付时间范围默认覆盖整天，避免选完日期漏掉当天凌晨/深夜的订单
-const defaultTime = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]
 
 const merchantId = ref('')
 const merchantOptions = ref([])
@@ -302,7 +301,7 @@ onMounted(() => {
 
       <div class="f-date">
         <el-date-picker v-model="range" type="daterange" unlink-panels
-                        value-format="YYYY-MM-DD HH:mm:ss" :default-time="defaultTime"
+                        value-format="YYYY-MM-DD"
                         range-separator="至" start-placeholder="支付开始"
                         end-placeholder="支付结束" />
       </div>
@@ -331,41 +330,41 @@ onMounted(() => {
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的订单">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="订单号" min-width="205">
+          <el-table-column label="订单号" min-width="190">
             <template #default="{ row }"><span class="mono">{{ row.orderNo }}</span></template>
           </el-table-column>
 
-          <el-table-column label="商家" min-width="150">
+          <el-table-column label="商家" min-width="140">
             <template #default="{ row }">
               <div class="merchant-name">{{ row.merchantName || '—' }}</div>
               <div class="dim">#{{ row.merchantId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="用户" min-width="140">
+          <el-table-column label="用户" min-width="120">
             <template #default="{ row }">
               <div>{{ row.userNickname || '—' }}</div>
               <div class="dim">{{ row.userPhoneMasked || '—' }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="套餐" min-width="190">
+          <el-table-column label="套餐" min-width="150">
             <template #default="{ row }">
               <span class="product">{{ row.productTitle || '—' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="数量" width="80">
+          <el-table-column label="数量" width="60">
             <template #default="{ row }"><span class="dim">× {{ row.quantity ?? '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="实付" width="110">
+          <el-table-column label="实付" width="90">
             <template #default="{ row }">
               <span class="amount">¥{{ money(row.payAmount) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="订单状态" width="105">
+          <el-table-column label="订单状态" width="90">
             <template #default="{ row }">
               <span class="status-pill" :class="orderStatusCls(row.orderStatus)">
                 {{ orderStatusText(row.orderStatus) }}
@@ -373,7 +372,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="退款状态" width="115">
+          <el-table-column label="退款状态" width="95">
             <template #default="{ row }">
               <span v-if="row.refundStatus != null" class="status-pill"
                     :class="refundStatusCls(row.refundStatus)">
@@ -383,15 +382,11 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="支付时间" width="170">
+          <el-table-column label="支付时间" width="160">
             <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="核销时间" width="170">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.verifiedAt) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="90" fixed="right">
+          <el-table-column label="操作" width="70" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
@@ -520,7 +515,7 @@ onMounted(() => {
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
-.table-wrap { overflow: hidden; }
+.table-wrap { overflow-x: auto; }
 .table-wrap .btn-ghost { white-space: nowrap; }
 .mono {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
