@@ -6,6 +6,7 @@ const tabs = [
   { path: '/admin/dashboard', label: '看板' },
   { path: '/admin/orders', label: '订单' },
   { path: '/admin/users', label: '用户' },
+  { path: '/admin/reviews', label: '评价' },
   { path: '/admin/refunds', label: '退款处理' },
   { path: '/admin/coupon-task-fails', label: '发券失败' },
   { path: '/admin/merchants', label: '商家' },

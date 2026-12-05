@@ -304,6 +304,13 @@ export const adminApi = {
   updateUserStatus: (id, status) => request(
     '/admin/users/' + encodeURIComponent(id) + '/status',
     { method: 'PATCH', body: { status } }
+  ),
+
+  // 管理端评价管理：列表 / 隐藏或恢复；隐藏=1，恢复=0，后端重算商家评分
+  reviews: (params) => request('/admin/reviews?' + qs(params)),
+  updateReviewStatus: (id, status) => request(
+    '/admin/reviews/' + encodeURIComponent(id) + '/status',
+    { method: 'PATCH', body: { status } }
   )
 }
 
