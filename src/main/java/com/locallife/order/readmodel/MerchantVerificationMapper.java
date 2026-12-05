@@ -1,5 +1,6 @@
 package com.locallife.order.readmodel;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -10,9 +11,16 @@ import java.util.List;
 
 /**
  * 读模型的存取。表在 {@code ds_default}（不分片），一条 SQL 就是一次点查。
+ * <p>
+ * 这里的所有查询都只碰 {@code merchant_verification} 一张表：
+ * {@code orders} 按 user_id 分片，按 merchant_id 查账本会广播 64 张分片表，
+ * 商家维度（今日核销、核销流水、营收统计）因此统一走这份按 merchant_id 组织的读模型。
+ * <p>
+ * 读模型在核销事务提交后写入，正常是同步完成的；写失败或进程中断时靠对账任务补偿，
+ * 所以极端情况下本表会短暂落后于账本，展示层需要提示「同步可能有延迟」。
  */
 @Mapper
-public interface MerchantVerificationMapper {
+public interface MerchantVerificationMapper extends BaseMapper<MerchantVerification> {
 
     /**
      * 幂等写入。主键是 order_no，重复投递/重复对账只会覆盖成同一份数据。
@@ -36,6 +44,25 @@ public interface MerchantVerificationMapper {
             "ORDER BY verified_at DESC LIMIT 100")
     List<MerchantVerification> selectToday(@Param("merchantId") Long merchantId,
                                            @Param("since") LocalDateTime since);
+
+    /**
+     * 经营数据总览：一条 SQL 同时算今日、近 7 天、累计，只扫本店在
+     * {@code idx_merchant_time} 上的记录，不 join、不跨分片。
+     * <p>
+     * 今日从当天 00:00 起；近 7 天含今天，从 6 天前的 00:00 起；累计不加时间条件。
+     * 金额一律 SUM(pay_amount)，没有记录时 COUNT 为 0、SUM 由 COALESCE 兜成 0。
+     */
+    @Select("SELECT " +
+            "COUNT(*) AS total_count, " +
+            "COALESCE(SUM(pay_amount), 0) AS total_amount, " +
+            "COUNT(CASE WHEN verified_at >= #{todayStart} THEN 1 END) AS today_count, " +
+            "COALESCE(SUM(CASE WHEN verified_at >= #{todayStart} THEN pay_amount ELSE 0 END), 0) AS today_amount, " +
+            "COUNT(CASE WHEN verified_at >= #{weekStart} THEN 1 END) AS week_count, " +
+            "COALESCE(SUM(CASE WHEN verified_at >= #{weekStart} THEN pay_amount ELSE 0 END), 0) AS week_amount " +
+            "FROM merchant_verification WHERE merchant_id = #{merchantId}")
+    MerchantVerificationSummary selectOverview(@Param("merchantId") Long merchantId,
+                                               @Param("todayStart") LocalDateTime todayStart,
+                                               @Param("weekStart") LocalDateTime weekStart);
 
     /** 对账用：这一批单号里，读模型已经有了哪些。按主键点查，最多 batch 条。 */
     @Select("<script>SELECT order_no FROM merchant_verification WHERE order_no IN " +

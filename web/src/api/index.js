@@ -198,6 +198,12 @@ export const merchantApi = {
   verify: (code) => merchantRequest('/merchant/verify', { method: 'POST', body: { code } }),
   today: () => merchantRequest('/merchant/verifications/today'),
 
+  // 经营数据（核销口径）：只读核销读模型，merchantId 永远由后端从 token 取
+  dashboardOverview: () => merchantRequest('/merchant/dashboard/overview'),
+  dashboardVerifications: (params) => merchantRequest(
+    '/merchant/dashboard/verifications?' + qs(params)
+  ),
+
   // 商户券管理：merchantId 永远由后端从 token 取
   coupons: (params) => merchantRequest('/merchant/coupons?' + qs(params)),
   createCoupon: (d) => merchantRequest('/merchant/coupons', { method: 'POST', body: d }),
