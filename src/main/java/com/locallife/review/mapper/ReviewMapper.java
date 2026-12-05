@@ -17,11 +17,13 @@ import java.math.BigDecimal;
 @Mapper
 public interface ReviewMapper extends BaseMapper<Review> {
 
-    /** 商家全部评价的平均分；没有评价时返回 null（不是 0）。 */
-    @Select("SELECT AVG(rating) FROM review WHERE merchant_id = #{merchantId}")
+    /** 商家可见评价（status=0）的平均分；没有可见评价时返回 null（不是 0）。 */
+    @Select("SELECT AVG(rating) FROM review WHERE merchant_id = #{merchantId} AND status = "
+            + Review.STATUS_VISIBLE)
     BigDecimal selectAverageRating(@Param("merchantId") Long merchantId);
 
-    /** 商家评价条数。 */
-    @Select("SELECT COUNT(*) FROM review WHERE merchant_id = #{merchantId}")
+    /** 商家可见评价（status=0）条数；被隐藏的评价不计入。 */
+    @Select("SELECT COUNT(*) FROM review WHERE merchant_id = #{merchantId} AND status = "
+            + Review.STATUS_VISIBLE)
     long selectMerchantCount(@Param("merchantId") Long merchantId);
 }

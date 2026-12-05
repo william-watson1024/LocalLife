@@ -31,7 +31,10 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
- * 用户评价：核销后的一单一评，写入后按商家全部评价重算平均分。
+ * 用户评价：核销后的一单一评，写入后按商家全部可见评价重算平均分。
+ * <p>
+ * 评价有 {@code status}（0 显示 / 1 隐藏）：用户侧列表、汇总与商家评分都只统计 0；
+ * 隐藏与恢复是管理端行为，见 {@code AdminReviewService}。
  * <p>
  * 所有方法的第一个参数都是 {@code userId}，且只允许 controller 从 {@code UserContext} 取：
  * 评价是「我的」数据，不能接受前端传 user_id。
@@ -70,7 +73,7 @@ public class ReviewService {
             String content,
             LocalDateTime createdAt) {}
 
-    /** 商家评分汇总：average 保留 1 位小数，无评价为 0.0；count 为评价条数。 */
+    /** 商家评分汇总：average 保留 1 位小数，无可见评价为 0.0；count 为可见评价条数。 */
     public record RatingSummary(BigDecimal average, long count) {}
 
     /**
@@ -107,6 +110,8 @@ public class ReviewService {
         review.setProductId(order.getProductId());
         review.setRating(score);
         review.setContent(text);
+        // 显式写 0：不依赖 DDL 默认值，也避免以后默认值调整把新评价写成隐藏
+        review.setStatus(Review.STATUS_VISIBLE);
         try {
             reviewMapper.insert(review);
         } catch (DuplicateKeyException e) {
@@ -119,8 +124,8 @@ public class ReviewService {
     }
 
     /**
-     * 商家评价列表，按时间倒序。{@code id} 是 tie-breaker：同一秒的两条评价不能靠数据库默认顺序，
-     * 否则翻页会重复/漏。
+     * 商家评价列表（只含 status=0 的可见评价），按时间倒序。{@code id} 是 tie-breaker：
+     * 同一秒的两条评价不能靠数据库默认顺序，否则翻页会重复/漏。
      */
     public PageResult<MerchantReviewRow> merchantReviews(Long merchantId, PageQuery query) {
         requireMerchant(merchantId);
@@ -128,6 +133,7 @@ public class ReviewService {
         Page<Review> page = reviewMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<Review>()
                         .eq(Review::getMerchantId, merchantId)
+                        .eq(Review::getStatus, Review.STATUS_VISIBLE)
                         .orderByDesc(Review::getCreatedAt)
                         .orderByDesc(Review::getId));
         Map<Long, String> nicknames = nicknames(page.getRecords());
@@ -140,7 +146,7 @@ public class ReviewService {
         return PageResult.of(out);
     }
 
-    /** 商家评分汇总：平均分保留 1 位（HALF_UP），没有评价时是 0.0 而不是 null。 */
+    /** 商家评分汇总：平均分保留 1 位（HALF_UP），没有可见评价时是 0.0 而不是 null。 */
     public RatingSummary summary(Long merchantId) {
         requireMerchant(merchantId);
         long count = reviewMapper.selectMerchantCount(merchantId);
@@ -167,9 +173,10 @@ public class ReviewService {
     }
 
     /**
-     * 按该商家全部评价重算平均分并写回 {@code merchant.rating}。
+     * 按该商家全部<b>可见</b>评价（status=0）重算平均分并写回 {@code merchant.rating}。
      * <p>
-     * 只写「确实有评价」的商家：AVG 为 null 时直接返回，绝不把种子评分清成 0。
+     * 只写「确实有可见评价」的商家：AVG 为 null 时直接返回，绝不把种子评分清成 0。
+     * 隐藏评价不参与计算；管理端隐藏/恢复后的重算走 AdminReviewService（那里无可见评价时显式写 0.0）。
      * 商家已不存在时 UPDATE 影响 0 行，评价本身保留，只留一条 warn——订单来自商家，
      * 正常不会走到这里，但不值得为它回滚用户的评价。
      */

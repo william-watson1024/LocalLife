@@ -405,6 +405,7 @@ CREATE TABLE IF NOT EXISTS `order_after_sale` (
 -- 用户评价：核销后的订单可以给商家打 1-5 星并写一段文字，一单一评。
 -- 表在默认库，不跟着 orders 分片；merchant_id / product_id 是提交时的快照。
 -- uk_order 保证一单一条；两个时间索引分别服务商家维度与商品维度的按时间分页。
+-- status 由管理端隐藏评价使用（0显示 1隐藏），隐藏不删除数据，C 端列表/评分只统计 0。
 CREATE TABLE IF NOT EXISTS `review` (
   `id`          BIGINT       NOT NULL AUTO_INCREMENT,
   `user_id`     BIGINT       NOT NULL,
@@ -413,6 +414,7 @@ CREATE TABLE IF NOT EXISTS `review` (
   `product_id`  BIGINT       NOT NULL,
   `rating`      TINYINT      NOT NULL COMMENT '1-5',
   `content`     VARCHAR(500) NULL,
+  `status`      TINYINT      NOT NULL DEFAULT 0 COMMENT '0显示 1隐藏',
   `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_order` (`order_no`),
