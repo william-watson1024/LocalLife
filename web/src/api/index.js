@@ -508,7 +508,23 @@ export const adminApi = {
   // 操作审计日志：只读分页；from/to 为 yyyy-MM-dd 闭区间，success 传 0/1
   auditLogs: (params) => adminRequest('/admin/audit-logs?' + qs(params)),
 
-  // 结算账单导出：按当前筛选下载 xlsx，返回 { blob, filename }
+  // 结算账单导出：异步任务。创建后轮询状态，完成后再按 taskNo 下载 xlsx
+  createSettlementExportTask: (data) => adminRequest('/admin/settlements/export-tasks', {
+    method: 'POST',
+    body: data
+  }),
+  // 任务状态查询由页面轮询，失败统一由页面提示：避免每 1.5 秒弹一次全局 toast
+  settlementExportTask: (taskNo) => adminRequest(
+    '/admin/settlements/export-tasks/' + encodeURIComponent(taskNo),
+    { silent: true }
+  ),
+  // 下载导出结果：带 admin token，返回 { blob, filename }
+  downloadSettlementExport: (taskNo) => requestBlob(
+    '/admin/settlements/export-tasks/' + encodeURIComponent(taskNo) + '/download',
+    { token: adminAuth.token, onUnauthorized: onAdminUnauthorized }
+  ),
+
+  // 同步导出：保留给旧页面/脚本兼容，AdminSettlements 已改用上面的异步任务
   exportSettlements: (params) => requestBlob('/admin/settlements/export?' + qs(params), {
     token: adminAuth.token,
     onUnauthorized: onAdminUnauthorized
