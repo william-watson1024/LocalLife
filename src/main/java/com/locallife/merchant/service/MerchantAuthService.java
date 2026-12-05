@@ -2,6 +2,7 @@ package com.locallife.merchant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.auth.JwtUtil;
+import com.locallife.auth.sms.SmsService;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.merchant.entity.Merchant;
@@ -9,11 +10,15 @@ import com.locallife.merchant.entity.MerchantStaff;
 import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.merchant.mapper.MerchantStaffMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
 
 /**
- * 商户登录。
+ * 商户登录与自助注册。
  * <p>
  * 手机号在 merchant_staff 里唯一，直接按手机号取人再比密码；
  * 账号不存在和密码错误共用一句提示，避免用手机号探测账号。
@@ -22,10 +27,14 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class MerchantAuthService {
 
+    /** 已注册与并发撞唯一键共用一句提示：注册即登录，没有必要区分是哪一次请求写进去的。 */
+    private static final String PHONE_TAKEN = "该手机号已注册商家账号，请直接登录";
+
     private final MerchantStaffMapper staffMapper;
     private final MerchantMapper merchantMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final SmsService smsService;
 
     public record LoginResult(
             String token,
@@ -53,5 +62,59 @@ public class MerchantAuthService {
 
         String token = jwtUtil.generateMerchant(staff.getId(), staff.getMerchantId(), staff.getPhone());
         return new LoginResult(token, staff.getId(), staff.getMerchantId(), merchant.getName(), staff.getName());
+    }
+
+    /**
+     * 商家自助注册：不领 C 端账号、不经管理员审核，建完店铺即生效并直接签发商户 token。
+     * <p>
+     * 顺序是先验码、再查重：验证码一次性，没拿到码的人没法从「手机号已注册」这个提示里
+     * 探测别人是否已经开店；这也和 C 端 {@code UserService.register} 保持一致。
+     * <p>
+     * 整个建店 + 建店长放在一个事务里，任何一步失败都不会留下没有店长的空店铺。
+     * 查重之后仍可能被并发请求穿过，merchant_staff.uk_phone 是最后一道兜底，
+     * 撞键时转成和查重完全相同的提示，不让 1062 以 500 的形态漏出去。
+     */
+    @Transactional
+    public LoginResult register(String phone, String code, String password,
+                                String storeName, String category, String address) {
+        smsService.verifyCode(phone, code);
+
+        Long exists = staffMapper.selectCount(
+                new LambdaQueryWrapper<MerchantStaff>().eq(MerchantStaff::getPhone, phone));
+        if (exists != null && exists > 0) {
+            throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
+        }
+
+        Merchant merchant = new Merchant();
+        merchant.setName(storeName.trim());
+        merchant.setCategory(category.trim());
+        merchant.setAddress(address.trim());
+        merchant.setPhone(phone);
+        merchant.setBusinessHours("");
+        merchant.setTags("");
+        merchant.setAvgPrice(BigDecimal.ZERO);
+        merchant.setRating(new BigDecimal("5.0"));
+        merchant.setHasPrivateRoom(0);
+        merchant.setMetroDistanceM(0);
+        merchant.setSpicyLevel(0);
+        merchant.setStatus(1);
+        merchantMapper.insert(merchant);
+
+        MerchantStaff staff = new MerchantStaff();
+        staff.setMerchantId(merchant.getId());
+        staff.setPhone(phone);
+        staff.setName("店长");
+        staff.setPasswordHash(passwordEncoder.encode(password));
+        staff.setStatus(MerchantStaff.ENABLED);
+        try {
+            staffMapper.insert(staff);
+        } catch (DataIntegrityViolationException e) {
+            // 唯一键兜底：MyBatis 可能翻译成 DuplicateKeyException 或更宽的 DataIntegrityViolationException，
+            // 这里按父类接住，转成和查重完全相同的提示；抛出去让事务连 merchant 一起回滚
+            throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
+        }
+
+        String token = jwtUtil.generateMerchant(staff.getId(), merchant.getId(), phone);
+        return new LoginResult(token, staff.getId(), merchant.getId(), merchant.getName(), staff.getName());
     }
 }
