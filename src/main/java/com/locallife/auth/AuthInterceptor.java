@@ -36,8 +36,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         // 使用映射后的路由和已验签身份，在用户状态查库之前限制全部下单请求。
+        // 购物车下单（POST /api/orders/cart）与单菜品下单共用同一份下单配额。
+        String pattern = (String) req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
         if ("POST".equals(req.getMethod())
-                && "/api/orders".equals(req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))) {
+                && ("/api/orders".equals(pattern) || "/api/orders/cart".equals(pattern))) {
             abuseGuard.checkOrderCreate(login.userId());
         }
 

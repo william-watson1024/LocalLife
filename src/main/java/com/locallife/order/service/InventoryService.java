@@ -2,6 +2,7 @@ package com.locallife.order.service;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.order.entity.OrderItem;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
@@ -11,6 +12,8 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+import java.util.List;
 
 /**
  * 库存边界：所有对 {@code product.stock} 的写操作都从这里走。
@@ -95,5 +98,22 @@ public class InventoryService {
                 }
             }
         });
+    }
+
+    /**
+     * 多菜品回补：逐个商品登记「提交后回补」。每个商品独立回补、独立记失败日志，
+     * 一件失败不会挡住其余菜品退回。明细为空时什么都不做。
+     */
+    public void releaseAfterCommit(String orderNo, List<OrderItem> items, String reason) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (OrderItem item : items) {
+            if (item == null || item.productId() == null) {
+                continue;
+            }
+            int quantity = item.quantity() == null ? 0 : item.quantity();
+            releaseAfterCommit(orderNo, item.productId(), quantity, reason);
+        }
     }
 }

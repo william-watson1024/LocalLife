@@ -20,6 +20,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -73,7 +76,7 @@ public class OrderCreateService {
             Order cached = cachedOrder(userId, key);
             if (cached != null) {
                 requireExpected(expected, cached);
-                return cached;
+                return orderService.withItems(cached);
             }
         }
 
@@ -83,7 +86,7 @@ public class OrderCreateService {
             Order cached = cachedOrder(userId, key);
             if (cached == null) throw processing();
             requireExpected(expected, cached);
-            return cached;
+            return orderService.withItems(cached);
         }
 
         try {
@@ -121,12 +124,99 @@ public class OrderCreateService {
                 unlockPendingOrderLock(lock);
             }
 
-            // 5. 提交事务并释放用户锁后安排超时关单，到期时仍待支付才关单。
+            // 5. 提交事务并释放用户锁后确认库存、安排超时关单，到期时仍待支付才关单。
             // 发布器处理发送异常，漏发的订单由定时扫描兜底。
+            inventoryService.confirm(order.getOrderNo());
             timeoutPublisher.scheduleClose(order);
-            return order;
+            return orderService.withItems(order);
         } catch (RuntimeException e) {
             // 这次没下成，把认领还回去，让用户能用同一个 requestId 重试
+            if (key != null) release(key, owner);
+            throw e;
+        }
+    }
+
+    /**
+     * 购物车下单：一组同一商家的菜生成一张订单。
+     * <p>
+     * 流程与单菜品 {@link #create} 完全一致：Redis 幂等 → 用户锁 → 待支付上限 →
+     * 按 productId 升序逐件扣库存（独立事务）→ 落单事务 → 失败回补 → 提交后确认/投递超时关单。
+     * 区别只在库存从「一件」变成「多件」：任一件扣减失败，已扣的全部退回；
+     * 订单事务失败或命中幂等原单时，同样退回本次多扣的全部库存。
+     */
+    public Order createCart(Long userId, Long merchantId, List<OrderService.CartLine> items,
+                            Long userCouponId, String requestId,
+                            OrderService.AmountSnapshot expected) {
+        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
+        String requestIdValue = canonicalRequestId == null ? null : canonicalRequestId.value();
+        String key = canonicalRequestId == null
+                ? null : idempotency.key(userId, canonicalRequestId);
+
+        if (key != null) {
+            Order cached = cachedOrder(userId, key);
+            if (cached != null) {
+                requireExpected(expected, cached);
+                return orderService.withItems(cached);
+            }
+        }
+
+        String owner = OrderIdempotencyCache.PENDING + ":" + UUID.randomUUID();
+        if (key != null && !claim(key, owner)) {
+            Order cached = cachedOrder(userId, key);
+            if (cached == null) throw processing();
+            requireExpected(expected, cached);
+            return orderService.withItems(cached);
+        }
+
+        try {
+            // 结构和数量先归一化；此时还没落库、没扣库存，参数错误直接失败即可
+            List<OrderService.CartLine> lines = orderService.normalizeCartItems(items);
+            // 明细保留用户选择顺序，扣库存按 productId 升序：两笔并发订单锁商品行的顺序一致，不会成环
+            List<OrderService.CartLine> deductOrder = new ArrayList<>(lines);
+            deductOrder.sort(Comparator.comparing(OrderService.CartLine::productId));
+            String orderNo = orderNoGenerator.next(userId);
+
+            RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
+            requirePendingOrderLock(lock);
+            Order order;
+            try {
+                requirePendingOrdersBelow(userId);
+                // 扣库存前校验商品归属/上架与商家营业，避免扣到一半才发现不能结算
+                orderService.requireCartSellable(merchantId, lines);
+
+                List<OrderService.CartLine> deducted = new ArrayList<>(deductOrder.size());
+                try {
+                    for (OrderService.CartLine line : deductOrder) {
+                        inventoryService.deduct(line.productId(), line.quantity());
+                        deducted.add(line);
+                    }
+                } catch (RuntimeException e) {
+                    releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
+                    throw e;
+                }
+
+                Created created;
+                try {
+                    created = createCartWithFailureFallback(userId, merchantId, lines, userCouponId,
+                            requestIdValue, expected, orderNo);
+                } catch (RuntimeException e) {
+                    releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
+                    throw e;
+                }
+                if (!created.fresh()) {
+                    releaseCartStockQuietly(orderNo, deducted, "DUPLICATE_REQUEST");
+                }
+                order = created.order();
+                orderUserIndex.remember(order.getOrderNo(), order.getUserId());
+                if (key != null) markDone(order);
+            } finally {
+                unlockPendingOrderLock(lock);
+            }
+
+            inventoryService.confirm(order.getOrderNo());
+            timeoutPublisher.scheduleClose(order);
+            return orderService.withItems(order);
+        } catch (RuntimeException e) {
             if (key != null) release(key, owner);
             throw e;
         }
@@ -142,6 +232,20 @@ public class OrderCreateService {
         } catch (RuntimeException e) {
             log.error("[下单] 库存回补失败，需人工核对 orderNo={} productId={} qty={} reason={}",
                     orderNo, productId, qty, reason, e);
+        }
+    }
+
+    /** 多菜品回补：逆序退回已扣的每一件，单件失败只记日志，不影响其余菜品。 */
+    private void releaseCartStockQuietly(String orderNo, List<OrderService.CartLine> deducted,
+                                         String reason) {
+        for (int i = deducted.size() - 1; i >= 0; i--) {
+            OrderService.CartLine line = deducted.get(i);
+            try {
+                inventoryService.release(orderNo, line.productId(), line.quantity(), reason);
+            } catch (RuntimeException e) {
+                log.error("[下单] 库存回补失败，需人工核对 orderNo={} productId={} qty={} reason={}",
+                        orderNo, line.productId(), line.quantity(), reason, e);
+            }
         }
     }
 
@@ -176,6 +280,37 @@ public class OrderCreateService {
             if (existing != null) {
                 requireExpected(expected, existing);
                 log.info("[下单幂等] 建单失败后找回原单 orderNo={}", existing.getOrderNo());
+                return new Created(existing, false);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 购物车版「建单失败后按 requestId 找回原单」。
+     * 命中原单说明库存已经由更早的请求扣过，调用方要把本次多扣的退回（fresh=false）。
+     */
+    private Created createCartWithFailureFallback(Long userId, Long merchantId,
+                                                  List<OrderService.CartLine> lines,
+                                                  Long userCouponId, String requestId,
+                                                  OrderService.AmountSnapshot expected,
+                                                  String orderNo) {
+        try {
+            return new Created(orderService.createCart(userId, merchantId, lines, userCouponId,
+                    requestId, expected, orderNo), true);
+        } catch (RuntimeException e) {
+            if (!StringUtils.hasText(requestId)) throw e;
+            Order existing;
+            try {
+                existing = findOrderByRequest(userId, requestId);
+            } catch (RuntimeException lookupFailure) {
+                e.addSuppressed(lookupFailure);
+                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}", userId, lookupFailure);
+                throw e;
+            }
+            if (existing != null) {
+                requireExpected(expected, existing);
+                log.info("[下单幂等] 购物车建单失败后找回原单 orderNo={}", existing.getOrderNo());
                 return new Created(existing, false);
             }
             throw e;

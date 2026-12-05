@@ -10,6 +10,7 @@ import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.payment.service.UserRefundService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/orders")
@@ -55,6 +57,36 @@ public class OrderController {
             Integer quantity,
             Long userCouponId) {}
 
+    /** 购物车结算的一行；数量上限由 Service 读 order.max-quantity 判断。 */
+    public record CartLineReq(
+            @NotNull(message = "缺少商品") Long productId,
+            Integer quantity) {}
+
+    /**
+     * 购物车报价。merchantId 必填，items 必须同属该商家；
+     * 跨商家要由前端按商家分组后分别调用，一次请求只报一张单。
+     */
+    public record CartQuoteReq(
+            @NotNull(message = "缺少商家") Long merchantId,
+            @NotEmpty(message = "请选择商品")
+            @Size(max = OrderService.MAX_CART_LINES,
+                    message = "一次最多结算 " + OrderService.MAX_CART_LINES + " 件商品")
+            List<@Valid CartLineReq> items,
+            Long userCouponId) {}
+
+    /** 购物车下单：结构与单菜品下单一致，多一个 merchantId 和 items 数组。 */
+    public record CartCreateReq(
+            @NotNull(message = "缺少商家") Long merchantId,
+            @NotEmpty(message = "请选择商品")
+            @Size(max = OrderService.MAX_CART_LINES,
+                    message = "一次最多结算 " + OrderService.MAX_CART_LINES + " 件商品")
+            List<@Valid CartLineReq> items,
+            Long userCouponId,
+            @Size(max = 64, message = "幂等键过长") String requestId,
+            BigDecimal expectedOriginalAmount,
+            BigDecimal expectedDiscountAmount,
+            BigDecimal expectedPayAmount) {}
+
     /**
      * 退款申请的可选 body。旧客户端/Agent 不传 body 时 req 为 null，
      * UserRefundService 会落到默认原因「其他」，行为与改造前一致。
@@ -89,6 +121,26 @@ public class OrderController {
     public R<OrderService.Quote> quote(@RequestBody @Valid QuoteReq req) {
         return R.ok(orderService.quote(UserContext.userId(), req.productId(),
                 req.quantity(), req.userCouponId()));
+    }
+
+    /** 购物车报价：一次一组同商家商品，返回明细、总额与券是否可用。 */
+    @PostMapping("/cart/quote")
+    public R<OrderService.CartQuote> cartQuote(@RequestBody @Valid CartQuoteReq req) {
+        return R.ok(orderService.quoteCart(UserContext.userId(), req.merchantId(),
+                toCartLines(req.items()), req.userCouponId()));
+    }
+
+    /**
+     * 购物车下单：同一商家多道菜生成一张多 item 订单。
+     * 幂等键、用户锁、待支付上限、金额快照校验与单菜品下单共用同一套实现。
+     */
+    @PostMapping("/cart")
+    public R<Order> createCart(@RequestBody @Valid CartCreateReq req) {
+        OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
+                req.expectedOriginalAmount(), req.expectedDiscountAmount(),
+                req.expectedPayAmount());
+        return R.ok(orderCreateService.createCart(UserContext.userId(), req.merchantId(),
+                toCartLines(req.items()), req.userCouponId(), req.requestId(), expected));
     }
 
     /**
@@ -148,5 +200,10 @@ public class OrderController {
     @GetMapping("/{orderNo}/after-sale")
     public R<AfterSaleService.AfterSaleView> afterSale(@PathVariable String orderNo) {
         return R.ok(afterSaleService.afterSale(UserContext.userId(), orderNo));
+    }
+
+    private static List<OrderService.CartLine> toCartLines(List<CartLineReq> items) {
+        return items == null ? List.of()
+                : items.stream().map(i -> new OrderService.CartLine(i.productId(), i.quantity())).toList();
     }
 }
