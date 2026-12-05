@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, reviewApi } from '../api'
+import { api, afterSaleApi, reviewApi } from '../api'
 import PageState from '../components/PageState.vue'
 import VoucherCard from '../components/VoucherCard.vue'
 import { usePagedList } from '../composables/usePagedList'
@@ -17,6 +17,13 @@ const voucherFailed = ref(false)
 const afterSale = ref(null)
 const afterSaleLoading = ref(false)
 const afterSaleFailed = ref(false)
+// 售后工单：列表接口只有全局分页，打开详情时按 orderNo 在结果里取最近一条
+const ticket = ref(null)
+const ticketsLoading = ref(false)
+const ticketsFailed = ref(false)
+const ticketDialog = ref(false)
+const ticketSubmitting = ref(false)
+const ticketForm = ref({ type: 'REFUND', reason: '' })
 const refundDialog = ref(false)
 const refundTarget = ref(null)
 const refundSubmitting = ref(false)
@@ -70,6 +77,18 @@ const REFUND_REASONS = [
   { value: 'OTHER', label: '其他' }
 ]
 
+const TICKET_TYPES = [
+  { value: 'REFUND', label: '退款问题' },
+  { value: 'OTHER', label: '其他' }
+]
+
+const TICKET_STATUS = {
+  0: { text: '待处理', cls: 'ticket-status-0' },
+  1: { text: '处理中', cls: 'ticket-status-1' },
+  2: { text: '已解决', cls: 'ticket-status-2' },
+  3: { text: '已关闭', cls: 'ticket-status-3' }
+}
+
 const TABS = [
   { value: '', label: '全部' },
   { value: '10', label: '待支付' },
@@ -105,6 +124,44 @@ async function loadAfterSale(orderNo, seq) {
   }
 }
 
+/**
+ * 售后工单没有按订单查询的接口，拉一页自己的工单再按 orderNo 过滤，
+ * 取创建时间最新的一条展示。工单加载失败只影响这一块，不挡住订单详情。
+ */
+async function loadTickets(orderNo, seq) {
+  if (!orderNo) return
+  ticketsLoading.value = true
+  ticketsFailed.value = false
+  try {
+    const res = await afterSaleApi.myTickets({ page: 1, size: 100 })
+    if (seq !== detailSeq) return
+    const rows = Array.isArray(res?.records) ? res.records : []
+    const mine = rows
+      .filter((t) => t?.orderNo === orderNo)
+      .sort((a, b) => {
+        const byTime = String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''))
+        return byTime || String(b?.ticketNo || '').localeCompare(String(a?.ticketNo || ''))
+      })
+    ticket.value = mine[0] || null
+  } catch {
+    if (seq === detailSeq) ticketsFailed.value = true
+  } finally {
+    if (seq === detailSeq) ticketsLoading.value = false
+  }
+}
+
+function ticketStatusText(value) {
+  return TICKET_STATUS[value]?.text || (value == null ? '—' : value)
+}
+
+function ticketStatusCls(value) {
+  return TICKET_STATUS[value]?.cls || ''
+}
+
+function ticketTypeText(value) {
+  return TICKET_TYPES.find((t) => t.value === value)?.label || value || '—'
+}
+
 async function openDetail(o) {
   // 快速连点不同订单时，请求回来的顺序不一定是点击顺序。
   // 用序号 + orderNo 双重校验，只让最后一次点击的响应落地。
@@ -115,6 +172,9 @@ async function openDetail(o) {
   afterSale.value = null
   afterSaleLoading.value = false
   afterSaleFailed.value = false
+  ticket.value = null
+  ticketsLoading.value = false
+  ticketsFailed.value = false
 
   let d
   try {
@@ -127,6 +187,7 @@ async function openDetail(o) {
   detail.value = d
   drawer.value = true
   loadAfterSale(d.orderNo, seq)
+  loadTickets(d.orderNo, seq)
   // 抽屉底部的「评价 / 查看我的评价」要读这条状态；没有缓存的单调一次
   if (d.status === 60) loadReviewStates([d])
 
@@ -172,6 +233,9 @@ async function cancel(o) {
   afterSale.value = null
   afterSaleLoading.value = false
   afterSaleFailed.value = false
+  ticket.value = null
+  ticketsLoading.value = false
+  ticketsFailed.value = false
   try {
     await api.cancelOrder(o.orderNo)
     ElMessage.success('已取消')
@@ -185,6 +249,7 @@ async function cancel(o) {
     }
     if (drawer.value && seq === detailSeq && detail.value?.orderNo === o.orderNo) {
       detail.value = fresh
+      loadTickets(o.orderNo, seq)
     }
   } catch { /* 已提示 */ }
 }
@@ -212,6 +277,9 @@ async function refreshAfterRefund(orderNo, startSeq) {
   afterSale.value = null
   afterSaleLoading.value = false
   afterSaleFailed.value = false
+  ticket.value = null
+  ticketsLoading.value = false
+  ticketsFailed.value = false
   await load()
   if (!drawer.value || seq !== detailSeq) return
 
@@ -226,6 +294,7 @@ async function refreshAfterRefund(orderNo, startSeq) {
       && detail.value?.orderNo === orderNo && fresh.orderNo === orderNo) {
     detail.value = fresh
     loadAfterSale(orderNo, seq)
+    loadTickets(orderNo, seq)
   }
 }
 
@@ -254,6 +323,50 @@ async function submitRefund() {
 /** 自定义事件交给全局 AgentLauncher；未登录时由它自己跳登录页 */
 function contactSupport() {
   window.dispatchEvent(new CustomEvent('ll:open-agent'))
+}
+
+function retryTickets() {
+  if (detail.value?.orderNo) loadTickets(detail.value.orderNo, detailSeq)
+}
+
+/** 打开售后工单弹窗：类型默认「退款问题」，原因每次重新填写 */
+function openTicketDialog() {
+  if (!detail.value?.orderNo) return
+  ticketForm.value = { type: 'REFUND', reason: '' }
+  ticketDialog.value = true
+}
+
+async function submitTicket() {
+  if (!detail.value || ticketSubmitting.value) return
+  const orderNo = detail.value.orderNo
+  const reason = (ticketForm.value.reason || '').trim()
+  if (!reason) {
+    ElMessage.warning('请填写工单原因')
+    return
+  }
+  if (reason.length > 500) {
+    ElMessage.warning('工单原因不能超过 500 字')
+    return
+  }
+
+  const seq = detailSeq
+  ticketSubmitting.value = true
+  try {
+    await afterSaleApi.createTicket({
+      orderNo,
+      type: ticketForm.value.type || 'OTHER',
+      reason
+    })
+  } catch {
+    return // 业务错误已由 request 统一提示
+  } finally {
+    ticketSubmitting.value = false
+  }
+
+  ticketDialog.value = false
+  ElMessage.success('售后工单已提交')
+  // 成功提示后重拉工单区；期间切走订单就不碰当前抽屉
+  if (detail.value?.orderNo === orderNo) loadTickets(orderNo, seq)
 }
 
 /**
@@ -504,6 +617,45 @@ onMounted(() => load(true))
         <p v-else class="after-sale-state">未申请售后</p>
       </section>
 
+      <section class="ticket-block">
+        <div class="ticket-block-head">
+          <h3>售后工单</h3>
+          <span class="ticket-block-hint">平台处理进度与回复</span>
+        </div>
+
+        <p v-if="ticketsLoading" class="ticket-state">工单加载中…</p>
+        <p v-else-if="ticketsFailed" class="ticket-state is-error">
+          工单加载失败
+          <button type="button" class="btn-text" @click="retryTickets">重试</button>
+        </p>
+        <div v-else-if="ticket" class="ticket-card">
+          <div class="ticket-card-head">
+            <span class="ticket-no">{{ ticket.ticketNo }}</span>
+            <span class="status-pill" :class="ticketStatusCls(ticket.status)">
+              {{ ticketStatusText(ticket.status) }}
+            </span>
+            <span class="ticket-type">{{ ticketTypeText(ticket.type) }}</span>
+          </div>
+          <p class="ticket-line">
+            <span class="ticket-label">原因</span>{{ ticket.reason || '—' }}
+          </p>
+          <div v-if="ticket.adminReply" class="ticket-reply">
+            <span class="ticket-label">平台回复</span>
+            <p>{{ ticket.adminReply }}</p>
+          </div>
+          <p class="ticket-time">
+            提交于 {{ fmt(ticket.createdAt) }}
+            <template v-if="ticket.updatedAt"> · 更新于 {{ fmt(ticket.updatedAt) }}</template>
+          </p>
+        </div>
+        <div v-else class="ticket-empty">
+          <p class="ticket-state">还没有提交过售后工单，有问题可以在这里反馈。</p>
+          <button type="button" class="btn-ghost btn-sm" @click="openTicketDialog">
+            提交售后工单
+          </button>
+        </div>
+      </section>
+
       <div v-if="detail && detail.status === 20" class="refund-action">
         <button class="btn-text danger" @click="applyRefund(detail)">申请退款</button>
       </div>
@@ -540,6 +692,32 @@ onMounted(() => load(true))
         <el-button :disabled="refundSubmitting" @click="refundDialog = false">再想想</el-button>
         <el-button type="primary" :loading="refundSubmitting" @click="submitRefund">
           确认申请
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ticketDialog" title="提交售后工单" width="min(420px, 92vw)"
+               :close-on-click-modal="false" append-to-body>
+      <el-form label-position="top">
+        <el-form-item label="工单类型">
+          <el-select v-model="ticketForm.type" style="width:100%">
+            <el-option v-for="t in TICKET_TYPES" :key="t.value"
+                       :label="t.label" :value="t.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="问题描述">
+          <el-input v-model="ticketForm.reason" type="textarea" :rows="4"
+                    maxlength="500" show-word-limit
+                    placeholder="请描述遇到的问题，1-500 字" />
+        </el-form-item>
+      </el-form>
+      <p class="ticket-hint">
+        提交后平台会尽快处理，处理结果会展示在订单详情的「售后工单」区；工单不会改变退款申请状态。
+      </p>
+      <template #footer>
+        <el-button :disabled="ticketSubmitting" @click="ticketDialog = false">取消</el-button>
+        <el-button type="primary" :loading="ticketSubmitting" @click="submitTicket">
+          提交
         </el-button>
       </template>
     </el-dialog>
@@ -681,6 +859,137 @@ onMounted(() => load(true))
   color: var(--text-3);
   font-size: 11px;
   letter-spacing: .04em;
+}
+/* ---------- 售后工单 ---------- */
+.ticket-block {
+  margin-top: 22px;
+  padding: 18px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+}
+.ticket-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ticket-block-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--text-2);
+}
+.ticket-block-hint {
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
+.ticket-state {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.ticket-state.is-error { color: var(--danger); }
+.ticket-state .btn-text { margin-left: 6px; }
+.ticket-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, .02);
+}
+.ticket-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ticket-no {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--text-1);
+  word-break: break-all;
+}
+.ticket-type {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.ticket-line {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ticket-label {
+  display: inline-block;
+  min-width: 56px;
+  margin-right: 4px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  letter-spacing: .06em;
+}
+.ticket-reply {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--line-2);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: rgba(201, 162, 39, .05);
+}
+.ticket-reply .ticket-label { display: block; margin: 0 0 4px; }
+.ticket-reply p {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 12.5px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ticket-time {
+  margin: 10px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  letter-spacing: .04em;
+}
+.ticket-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.ticket-empty .ticket-state { flex: 1 1 200px; }
+.status-pill.ticket-status-0 {
+  color: var(--gold-4);
+  background: rgba(217, 182, 78, .10);
+}
+.status-pill.ticket-status-1 {
+  color: var(--gold-4);
+  background: rgba(217, 182, 78, .05);
+  border-color: rgba(217, 182, 78, .24);
+}
+.status-pill.ticket-status-2 {
+  color: var(--ok);
+  background: rgba(127, 174, 106, .10);
+  border-color: rgba(127, 174, 106, .30);
+}
+.status-pill.ticket-status-3 {
+  color: var(--text-3);
+  background: rgba(255, 255, 255, .03);
+  border-color: rgba(255, 255, 255, .08);
+}
+.ticket-hint {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.7;
 }
 .refund-hint {
   margin: 2px 0 0;
