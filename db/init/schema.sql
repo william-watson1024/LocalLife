@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS `orders` (
   `product_id`      BIGINT        NOT NULL,
   `product_title`   VARCHAR(64)   NOT NULL,
   `quantity`        INT           NOT NULL DEFAULT 1,
+  `items_json`      MEDIUMTEXT    NULL COMMENT '多菜品明细 JSON 数组；旧单为空，按 product_id/quantity 回退',
   `original_amount` DECIMAL(10,2) NOT NULL,
   `discount_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
   `pay_amount`      DECIMAL(10,2) NOT NULL,
@@ -298,6 +299,7 @@ CREATE TABLE IF NOT EXISTS `merchant_order` (
   `user_id`         BIGINT        NULL,
   `product_title`   VARCHAR(64)   NOT NULL,
   `quantity`        INT           NOT NULL,
+  `items_json`      MEDIUMTEXT    NULL COMMENT '多菜品明细 JSON 数组；核销补偿行可为空，按摘要字段回退',
   `original_amount` DECIMAL(10,2) NULL,
   `discount_amount` DECIMAL(10,2) NULL,
   `pay_amount`      DECIMAL(10,2) NOT NULL,
@@ -365,6 +367,22 @@ CREATE TABLE IF NOT EXISTS `user_favorite` (
   UNIQUE KEY `uk_user_target` (`user_id`, `target_type`, `target_id`),
   KEY `idx_target` (`target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户收藏（商家/套餐）';
+
+-- 购物车：一行一个商品，uk_user_product 让「同商品累加」可以用 upsert 保证幂等。
+-- 表在默认库，不跟着 orders 分片；user_id/merchant_id 索引服务按商家分组读取。
+-- 商品被删除/下架时行仍保留，读取时回退展示并标记 status，由用户决定删除或结算失败。
+CREATE TABLE IF NOT EXISTS `cart_item` (
+  `id`          BIGINT   NOT NULL AUTO_INCREMENT,
+  `user_id`     BIGINT   NOT NULL,
+  `merchant_id` BIGINT   NOT NULL,
+  `product_id`  BIGINT   NOT NULL,
+  `quantity`    INT      NOT NULL,
+  `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_product` (`user_id`, `product_id`),
+  KEY `idx_user_merchant` (`user_id`, `merchant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户购物车';
 
 -- 用户售后原因：只保存用户在退款弹窗里填写的原因，退款状态仍以 payment_refund 为准。
 -- 表在默认库，不跟着 orders 分片；uk_order 保证一单一条，重复事件按 upsert 覆盖原因。

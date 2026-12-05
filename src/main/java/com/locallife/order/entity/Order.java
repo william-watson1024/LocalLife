@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @TableName("orders")
@@ -30,6 +31,15 @@ public class Order {
     private Long productId;
     private String productTitle;
     private Integer quantity;
+    /**
+     * 多菜品明细（JSON 数组）。旧订单为 NULL，读取时回退到 product_id/product_title/quantity。
+     * 不直接把原始串返给前端：{@link #items} 才是解析后的明细。
+     */
+    @JsonIgnore
+    private String itemsJson;
+    /** 解析后的明细，不落库；detail/myOrders/create 返回前由 Service 回填。 */
+    @TableField(exist = false)
+    private List<OrderItem> items;
     private BigDecimal originalAmount;
     private BigDecimal discountAmount;
     private BigDecimal payAmount;

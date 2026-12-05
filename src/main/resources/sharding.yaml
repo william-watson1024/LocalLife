@@ -151,6 +151,7 @@ rules:
       - ds_default.merchant_settlement
       - ds_default.merchant_notification
       - ds_default.user_favorite
+      - ds_default.cart_item
       - ds_default.order_after_sale
       - ds_default.review
       - ds_default.user_notification
