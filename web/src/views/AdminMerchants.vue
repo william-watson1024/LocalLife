@@ -1,8 +1,11 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
+
+const router = useRouter()
 
 const STATUS_OPTIONS = [
   { value: '', label: '全部状态' },
@@ -120,6 +123,11 @@ async function toggleStatus(row) {
 
 const rating = (v) => (v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(1))
 
+function openDetail(row) {
+  if (row?.id == null) return
+  router.push('/admin/merchants/' + row.id)
+}
+
 onMounted(load)
 </script>
 
@@ -158,7 +166,11 @@ onMounted(load)
           <el-table-column label="ID" prop="id" width="70" />
 
           <el-table-column label="店名" min-width="160">
-            <template #default="{ row }"><span class="merchant-name">{{ row.name }}</span></template>
+            <template #default="{ row }">
+              <router-link :to="'/admin/merchants/' + row.id" class="merchant-name merchant-link">
+                {{ row.name }}
+              </router-link>
+            </template>
           </el-table-column>
 
           <el-table-column label="品类" width="100">
@@ -195,8 +207,9 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column label="操作" width="170" fixed="right">
             <template #default="{ row }">
+              <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
               <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status === 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '停用' : '启用' }}
@@ -238,11 +251,18 @@ onMounted(load)
 }
 .table-wrap { overflow: hidden; }
 .table-wrap .btn-ghost { white-space: nowrap; }
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
 .merchant-name {
   font-family: var(--font-serif);
   font-size: 15px;
   letter-spacing: .02em;
 }
+.merchant-link {
+  color: inherit;
+  text-decoration: none;
+  transition: color .2s ease;
+}
+.merchant-link:hover { color: var(--gold-4); }
 .rating { color: var(--gold-4); font-family: var(--font-serif); }
 .status-pill {
   display: inline-flex;
