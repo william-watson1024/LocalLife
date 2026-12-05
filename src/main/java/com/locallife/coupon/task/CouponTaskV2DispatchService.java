@@ -8,6 +8,7 @@ import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
 import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
+import com.locallife.merchant.notification.MerchantNotificationService;
 import com.locallife.user.entity.User;
 import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -44,6 +45,7 @@ public class CouponTaskV2DispatchService {
     private final CouponTaskBatchSettlementService settlementService;
     private final CouponTaskCouponWriter couponWriter;
     private final CouponTaskService taskService;
+    private final MerchantNotificationService notificationService;
 
     private record StageUser(int rowNo, long userId) {}
 
@@ -306,6 +308,7 @@ public class CouponTaskV2DispatchService {
         int status;
         if (success + failed != total) {
             taskMapper.fail(taskId, CouponTask.FAILED, "发券结果与名单不一致");
+            notifyCouponTaskTerminal(task, CouponTask.FAILED, success, failed);
             log.error("[定向发券V2] 结果不一致 taskId={} success={} failed={} total={}",
                     taskId, success, failed, total);
             return;
@@ -316,10 +319,28 @@ public class CouponTaskV2DispatchService {
 
         taskMapper.finish(taskId, status, success, failed,
                 task.getReadRow() == null ? 0 : task.getReadRow());
+        notifyCouponTaskTerminal(task, status, success, failed);
         stockService.clear(task.getTemplateId());
         progress.clear(taskId);
         log.info("[定向发券V2] 收尾 taskId={} status={} success={} failed={}",
                 taskId, status, success, failed);
+    }
+
+    /**
+     * 任务终态的商户通知。V2 是默认引擎（application.yml coupon.task.engine=v2），
+     * 这里覆盖「全部成功 / 部分成功 / 失败」三种收尾；V1、解析失败、取消、看门狗中断
+     * 各自落终态，本期没有逐一挂钩（见交付报告）。
+     * <p>
+     * 通知是旁路：service 内部吞异常，不会让终态回滚或重复消费。
+     */
+    private void notifyCouponTaskTerminal(CouponTask task, int status, int success, int failed) {
+        if (status == CouponTask.FAILED) {
+            notificationService.notifyCouponTaskFailed(task.getMerchantId(), task.getId(),
+                    task.getTitle(), success, failed);
+        } else {
+            notificationService.notifyCouponTaskDone(task.getMerchantId(), task.getId(),
+                    task.getTitle(), status == CouponTask.PARTIAL_SUCCESS, success, failed);
+        }
     }
 
     private List<StageUser> parse(Set<String> members) {

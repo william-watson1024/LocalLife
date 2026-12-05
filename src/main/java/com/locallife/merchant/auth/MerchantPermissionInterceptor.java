@@ -22,8 +22,9 @@ import java.util.List;
  * 规则刻意做成「默认拒绝」：
  * <ul>
  *   <li>店长专属前缀（含 GET）：定向发券 coupon-tasks、店员管理 staff、结算 settlements（后续接口占位）；</li>
+ *   <li>站内通知整段放行：店员也要能看通知、标记已读；</li>
  *   <li>默认 GET 放行，店长/店员都可读（经营数据、订单、售后、菜品、券等）；</li>
- *   <li>默认非 GET 只给店长，仅三条例外放给店员：核销、菜品上/下架、改自己密码。</li>
+ *   <li>默认非 GET 只给店长，仅四条例外放给店员：核销、菜品上/下架、改自己密码、站内通知已读。</li>
  * </ul>
  * 所以门店资料/开业状态、菜品新增编辑、券新增与上下架、定向发券、店员管理这些写操作
  * 都会落到最后的兜底拒绝；以后新增的写接口如果忘了加白名单，也只会对店员关闭，不会误放行。
@@ -42,6 +43,9 @@ public class MerchantPermissionInterceptor implements HandlerInterceptor {
             "/api/merchant/staff/**",
             "/api/merchant/settlements/**");
 
+    /** 站内通知：店员也要能看、能标记已读，整段前缀对店长/店员都放行。 */
+    private static final String NOTIFICATIONS_PATH = "/api/merchant/notifications/**";
+
     /** 店员唯一允许的菜品写操作：上/下架（售罄）。 */
     private static final String PRODUCT_STATUS_PATH = "/api/merchant/products/*/status";
 
@@ -58,6 +62,9 @@ public class MerchantPermissionInterceptor implements HandlerInterceptor {
         if (matchesAny(path, OWNER_ONLY)) {
             throw forbidden();
         }
+
+        // 站内通知对店长/店员都放行：列表、未读数、单条已读、全部已读
+        if (MATCHER.match(NOTIFICATIONS_PATH, path)) return true;
 
         // 只读接口对店员开放：经营数据、订单/售后、菜品、券都靠这一条
         if ("GET".equals(method)) return true;
