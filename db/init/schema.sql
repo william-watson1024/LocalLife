@@ -605,8 +605,8 @@ CREATE TABLE IF NOT EXISTS `agent_pending_action` (
 -- success = 1 仅当请求没有抛异常、HTTP 状态 < 400 且业务码为 0；query / error_message 由应用层截断。
 CREATE TABLE IF NOT EXISTS `admin_operation_log` (
   `id`            BIGINT        NOT NULL AUTO_INCREMENT,
-  `admin_id`      BIGINT        NOT NULL COMMENT '操作人 user.id（is_admin = 1）',
-  `admin_name`    VARCHAR(64)   NULL COMMENT '操作人展示名快照：昵称 / 脱敏手机号',
+  `admin_id`      BIGINT        NOT NULL COMMENT '操作人 admin_user.id',
+  `admin_name`    VARCHAR(64)   NULL COMMENT '操作人展示名快照：admin_user.name / username',
   `method`        VARCHAR(8)    NOT NULL COMMENT 'HTTP 方法：POST/PUT/PATCH/DELETE',
   `path`          VARCHAR(255)  NOT NULL COMMENT '请求路径，不含 query string',
   `query`         VARCHAR(1000) NULL COMMENT 'query string，截断 1000；不记录请求体',
