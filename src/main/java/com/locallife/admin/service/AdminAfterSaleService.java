@@ -151,7 +151,7 @@ public class AdminAfterSaleService {
                         t.getReason(),
                         t.getStatus(),
                         t.getAdminId(),
-                        adminNames.get(t.getAdminId()),
+                        t.getAdminId() == null ? null : adminNames.get(t.getAdminId()),
                         t.getAdminReply(),
                         t.getCreatedAt(),
                         t.getUpdatedAt()))
