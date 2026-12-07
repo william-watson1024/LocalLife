@@ -28,15 +28,41 @@ public class OrderIdempotencyGuard {
 
     private final OrderIdempotencyCache idempotency;
     private final OrderMapper orderMapper;
+    private final OrderQueryService orderQueryService;
 
     /** 一次请求的幂等上下文：canonical requestId、Redis key、本次认领的 owner。 */
     public record Token(String requestId, String key, String owner) {}
+
+    /** 一次请求的幂等起点：{@code completed} 非空表示已存在原单，直接返回。 */
+    public record Start(Token token, Order completed) {}
+
+    /**
+     * 幂等起手：先看 Redis 是否已有结果；没有则原子认领，认领失败说明另一个请求在跑，
+     * 再读一次缓存，确实没有才按「处理中」拒绝。缓存未命中直接认领，正常新单不预查持久幂等键。
+     * <p>
+     * 命中原单时还会校验用户确认的金额，和落单事务里的校验口径一致。
+     */
+    public Start begin(Long userId, String requestId, OrderService.AmountSnapshot expected) {
+        Token token = begin(userId, requestId);
+        Order completed = completedOrder(userId, token, expected);
+        if (completed != null) {
+            return new Start(token, completed);
+        }
+        if (token.key() != null && !claim(token)) {
+            Order claimed = completedOrder(userId, token, expected);
+            if (claimed == null) {
+                throw processing();
+            }
+            return new Start(token, claimed);
+        }
+        return new Start(token, null);
+    }
 
     /**
      * 归一化 requestId 并生成认领上下文；没传 requestId 时 key/owner 为 null。
      * 必须在写 Redis 和 MySQL 之前统一成 canonical 小写，否则大小写变化会被当成新请求重复预扣。
      */
-    public Token begin(Long userId, String requestId) {
+    private Token begin(Long userId, String requestId) {
         CanonicalId canonical = CanonicalIds.optional(requestId, "requestId");
         if (canonical == null) {
             return new Token(null, null, null);
@@ -113,6 +139,16 @@ public class OrderIdempotencyGuard {
             // 别让清理失败的异常盖掉真正的业务异常
             log.warn("幂等键释放失败 key={}", key, e);
         }
+    }
+
+    private Order completedOrder(Long userId, Token token, OrderService.AmountSnapshot expected) {
+        Order cached = cachedOrder(userId, token.key());
+        if (cached == null) {
+            return null;
+        }
+        OrderPricingService.requireExpectedAmounts(expected, cached.getOriginalAmount(),
+                cached.getDiscountAmount(), cached.getPayAmount());
+        return orderQueryService.withItems(cached);
     }
 
     public static BizException processing() {
