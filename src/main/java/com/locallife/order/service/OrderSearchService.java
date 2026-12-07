@@ -159,7 +159,7 @@ public class OrderSearchService {
             return Map.of();
         }
         List<Long> ids = orders.stream().map(Order::getMerchantId).distinct().toList();
-        return merchantMapper.selectBatchIds(ids).stream()
+        return merchantMapper.selectByIds(ids).stream()
                 .collect(Collectors.toMap(Merchant::getId, Merchant::getName));
     }
 

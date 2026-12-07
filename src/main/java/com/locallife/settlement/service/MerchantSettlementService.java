@@ -457,7 +457,7 @@ public class MerchantSettlementService {
         if (ids.isEmpty()) {
             return Map.of();
         }
-        return merchantMapper.selectBatchIds(ids).stream()
+        return merchantMapper.selectByIds(ids).stream()
                 .collect(Collectors.toMap(Merchant::getId, Merchant::getName, (a, b) -> a));
     }
 

@@ -246,7 +246,7 @@ public class CouponTaskAdminQueryService {
                 .filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) return Map.of();
         Map<Long, String> result = new HashMap<>(ids.size());
-        for (Merchant merchant : merchantMapper.selectBatchIds(ids)) {
+        for (Merchant merchant : merchantMapper.selectByIds(ids)) {
             result.put(merchant.getId(), StringUtils.hasText(merchant.getName())
                     ? merchant.getName() : "商家 #" + merchant.getId());
         }
@@ -258,7 +258,7 @@ public class CouponTaskAdminQueryService {
                 .filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) return Map.of();
         Map<Long, String> result = new HashMap<>(ids.size());
-        for (CouponTemplate template : templateMapper.selectBatchIds(ids)) {
+        for (CouponTemplate template : templateMapper.selectByIds(ids)) {
             result.put(template.getId(), StringUtils.hasText(template.getTitle())
                     ? template.getTitle() : "券 #" + template.getId());
         }

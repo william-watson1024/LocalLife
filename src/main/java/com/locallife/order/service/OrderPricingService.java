@@ -296,7 +296,7 @@ public class OrderPricingService {
 
     private Map<Long, Product> loadProducts(List<OrderService.CartLine> lines) {
         List<Long> productIds = lines.stream().map(OrderService.CartLine::productId).toList();
-        return productMapper.selectBatchIds(productIds).stream()
+        return productMapper.selectByIds(productIds).stream()
                 .collect(Collectors.toMap(Product::getId, product -> product));
     }
 

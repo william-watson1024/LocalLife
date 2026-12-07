@@ -210,7 +210,7 @@ public class ReviewService {
         }
     }
 
-    /** 一页最多 100 条，一次 {@code selectBatchIds} 回填，不按行查库。 */
+    /** 一页最多 100 条，一次 {@code selectByIds} 回填，不按行查库。 */
     private Map<Long, String> nicknames(List<Review> reviews) {
         if (reviews == null || reviews.isEmpty()) {
             return Map.of();
@@ -223,7 +223,7 @@ public class ReviewService {
         if (userIds.isEmpty()) {
             return Map.of();
         }
-        return userMapper.selectBatchIds(userIds).stream()
+        return userMapper.selectByIds(userIds).stream()
                 .filter(u -> StringUtils.hasText(u.getNickname()))
                 .collect(Collectors.toMap(User::getId, u -> u.getNickname().trim(), (a, b) -> a));
     }

@@ -34,7 +34,7 @@ import java.util.Set;
  * {@code UserContext.userId()} 取：收藏是「我的」数据，不能接受前端传 user_id。
  * <p>
  * 列表采用「先分页收藏、再批量回填」：一页里可能同时有商家和套餐，
- * 商家一次 {@code selectBatchIds}，套餐一次、套餐所属商家再一次，最多三条查询，
+ * 商家一次 {@code selectByIds}，套餐一次、套餐所属商家再一次，最多三条查询，
  * 不按行循环查库。目标被删除时对应字段留 null，行本身仍返回，
  * 前端据此显示「已下架/不存在」，用户才有机会取消这条收藏。
  */
@@ -241,7 +241,7 @@ public class FavoriteService {
     private Map<Long, Merchant> loadMerchants(Set<Long> ids) {
         Map<Long, Merchant> out = new HashMap<>();
         if (ids.isEmpty()) return out;
-        for (Merchant merchant : merchantMapper.selectBatchIds(ids)) {
+        for (Merchant merchant : merchantMapper.selectByIds(ids)) {
             out.put(merchant.getId(), merchant);
         }
         return out;
@@ -250,7 +250,7 @@ public class FavoriteService {
     private Map<Long, Product> loadProducts(Set<Long> ids) {
         Map<Long, Product> out = new HashMap<>();
         if (ids.isEmpty()) return out;
-        for (Product product : productMapper.selectBatchIds(ids)) {
+        for (Product product : productMapper.selectByIds(ids)) {
             out.put(product.getId(), product);
         }
         return out;

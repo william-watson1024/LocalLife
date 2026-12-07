@@ -139,7 +139,7 @@ public class MerchantDashboardService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
         if (ids.isEmpty()) return Map.of();
-        return staffMapper.selectBatchIds(ids).stream()
+        return staffMapper.selectByIds(ids).stream()
                 .collect(Collectors.toMap(MerchantStaff::getId, MerchantStaff::getName, (a, b) -> a));
     }
 

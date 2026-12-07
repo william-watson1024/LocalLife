@@ -281,7 +281,7 @@ public class CartService {
             ids.add(row.getProductId());
         }
         Map<Long, Product> out = new HashMap<>();
-        for (Product product : productMapper.selectBatchIds(ids)) {
+        for (Product product : productMapper.selectByIds(ids)) {
             out.put(product.getId(), product);
         }
         return out;
@@ -293,7 +293,7 @@ public class CartService {
             ids.add(row.getMerchantId());
         }
         Map<Long, Merchant> out = new HashMap<>();
-        for (Merchant merchant : merchantMapper.selectBatchIds(ids)) {
+        for (Merchant merchant : merchantMapper.selectByIds(ids)) {
             out.put(merchant.getId(), merchant);
         }
         return out;
