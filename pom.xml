@@ -135,6 +135,24 @@
                 </configuration>
             </plugin>
 
+            <!-- 过时 API 门禁：只给主代码 default-compile 加 -Xlint:deprecation + -Werror，
+                 testCompile 不受影响（不配 testCompilerArgs，也不改插件级 compilerArgs） -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-compile</id>
+                        <configuration>
+                            <compilerArgs>
+                                <arg>-Xlint:deprecation</arg>
+                                <arg>-Werror</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
             <!-- 代码复杂度门禁（Checkstyle）：verify 阶段执行，违规即构建失败 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -158,7 +176,7 @@
                 </executions>
             </plugin>
 
-            <!-- 代码复杂度门禁（PMD）：verify 阶段执行，违规即构建失败 -->
+            <!-- 代码熵增门禁（PMD 死代码 + CPD 重复代码）：verify 阶段执行，违规即构建失败 -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-pmd-plugin</artifactId>
@@ -171,6 +189,14 @@
                     <printFailingErrors>true</printFailingErrors>
                     <failurePriority>5</failurePriority>
                     <failOnViolation>true</failOnViolation>
+                    <!--
+                      CPD 参数必须写在插件级：cpd-check 只是检查 cpd 生成的报告，
+                      它执行前会 fork 一个独立的 cpd 目标，fork 只认插件级配置，
+                      写在 cpd-check 的 execution 里会被静默忽略（CPD 会退回 100 token 默认值）。
+                    -->
+                    <minimumTokens>60</minimumTokens>
+                    <ignoreIdentifiers>true</ignoreIdentifiers>
+                    <ignoreLiterals>true</ignoreLiterals>
                 </configuration>
                 <executions>
                     <execution>
@@ -178,6 +204,13 @@
                         <phase>verify</phase>
                         <goals>
                             <goal>check</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>cpd-check</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>cpd-check</goal>
                         </goals>
                     </execution>
                 </executions>

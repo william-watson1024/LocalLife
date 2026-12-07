@@ -3,7 +3,7 @@
          xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
-    <description>代码复杂度门禁：只启用认知复杂度、圈复杂度、单类方法数三条规则。</description>
+    <description>代码熵增门禁：复杂度（认知/圈复杂度、单类方法数）+ 死代码（未使用 import/局部变量/私有字段/私有方法）。</description>
 
     <!--
       认知复杂度 <= 15。PMD 在「>= 阈值」时报告，所以阈值写 16，
@@ -32,4 +32,15 @@
             <property name="maxmethods" value="20"/>
         </properties>
     </rule>
+
+    <!--
+      死代码：只报「写了没人用」的私有/局部产物，public 方法（含 v1/v2 接口入口）
+      与测试目录都不在扫描范围内，接口版本不会被误判成死代码。
+      PMD 7 已把 UnusedImports 并入 UnnecessaryImport（未使用/重复/多余 import），
+      规则名按 PMD 7.17 写，加载不到旧名时不要改回 UnusedImports。
+    -->
+    <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
+    <rule ref="category/java/bestpractices.xml/UnusedLocalVariable"/>
+    <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
+    <rule ref="category/java/bestpractices.xml/UnusedPrivateMethod"/>
 </ruleset>
