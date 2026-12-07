@@ -672,7 +672,15 @@ onUnmounted(() => {
 @media (max-width: 760px) {
   .f-merchant, .f-status, .f-date { flex: 1 1 100%; width: 100%; }
   .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
-  .export-status { flex: 1 1 100%; }
+  /* 5 个按钮挤在一行会被压成竖排文字（「补生成账单」），改成两列铺满 */
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .filter-actions .btn-gold,
+  .filter-actions .btn-ghost { width: 100%; padding-left: 8px; padding-right: 8px; }
+  .filter-actions > .btn-ghost:last-child { grid-column: 1 / -1; }
+  .export-status { grid-column: 1 / -1; }
 }
 </style>

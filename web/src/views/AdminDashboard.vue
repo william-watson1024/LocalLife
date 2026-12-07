@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminApi } from '../api'
 
@@ -34,6 +34,13 @@ const data = ref(null)
 const loading = ref(true)
 const error = ref('')
 let loadSeq = 0
+
+// 手机宽度下 6 列挤在 340px 里只剩订单号可见：收起次要列，让订单号/商家单行显示
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
 
 const totals = computed(() => data.value?.totals || {})
 const today = computed(() => data.value?.today || {})
@@ -201,7 +208,18 @@ function openOrder(orderNo) {
   router.push({ path: '/admin/orders', query: { keyword: orderNo } })
 }
 
-onMounted(load)
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 760px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
@@ -336,38 +354,41 @@ onMounted(load)
         </div>
 
         <div v-if="recentOrders.length" class="recent-table">
-          <el-table :data="recentOrders" style="width:100%">
-            <el-table-column label="订单号" min-width="200">
+          <el-table :key="narrow ? 'narrow' : 'wide'" :data="recentOrders" style="width:100%">
+            <el-table-column label="订单号" :min-width="narrow ? 114 : 200">
               <template #default="{ row }">
-                <button class="recent-order-no" type="button" @click="openOrder(row.orderNo)">
+                <button class="recent-order-no" type="button" :title="row.orderNo"
+                        @click="openOrder(row.orderNo)">
                   {{ row.orderNo }}
                 </button>
               </template>
             </el-table-column>
 
-            <el-table-column label="商家" min-width="130">
-              <template #default="{ row }">{{ row.merchantName || '—' }}</template>
+            <el-table-column label="商家" :min-width="narrow ? 150 : 130">
+              <template #default="{ row }">
+                <span class="recent-merchant">{{ row.merchantName || '—' }}</span>
+              </template>
             </el-table-column>
 
-            <el-table-column label="套餐" min-width="180">
+            <el-table-column v-if="!narrow" label="套餐" min-width="180">
               <template #default="{ row }">
                 <span class="recent-product">{{ row.productTitle || '—' }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="实付" width="110">
+            <el-table-column label="实付" :width="narrow ? 74 : 110">
               <template #default="{ row }">
                 <span class="recent-amount">¥{{ money(row.payAmount) }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="状态" width="100">
+            <el-table-column label="状态" :width="narrow ? 96 : 100">
               <template #default="{ row }">
                 <span class="status-pill" :class="orderStatus(row).cls">{{ orderStatus(row).text }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="支付时间" width="170">
+            <el-table-column v-if="!narrow" label="支付时间" width="170">
               <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
             </el-table-column>
           </el-table>
@@ -620,6 +641,8 @@ onMounted(load)
 .recent-all { text-decoration: none; white-space: nowrap; }
 .recent-table { border-top: 1px solid var(--line); }
 .recent-order-no {
+  display: block;
+  max-width: 100%;
   padding: 0;
   border: none;
   background: none;
@@ -627,10 +650,20 @@ onMounted(load)
   font-size: 12px;
   letter-spacing: .02em;
   color: var(--text-2);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: color .2s ease;
 }
 .recent-order-no:hover { color: var(--gold-4); }
+.recent-merchant {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .recent-product {
   display: block;
   max-width: 240px;
@@ -652,10 +685,14 @@ onMounted(load)
   .dash-mid { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
-  .dash-kpis, .dash-todos { grid-template-columns: 1fr; }
   .dash-head { align-items: stretch; }
   .dash-tools { width: 100%; justify-content: space-between; }
-  .main-card-value { font-size: 24px; }
+  /* 手机上也保持两列：单列会把看板拉成 2500px 长 */
+  .dash-kpis, .dash-todos { gap: 10px; }
+  .main-card { padding: 14px 15px 13px; }
+  .main-card-value { font-size: 22px; }
+  .todo { padding: 13px 15px; gap: 7px; }
+  .todo-value { font-size: 20px; }
   .today-grid { gap: 16px 10px; }
 }
 </style>

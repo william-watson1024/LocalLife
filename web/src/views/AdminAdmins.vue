@@ -371,7 +371,7 @@ onMounted(() => {
     </div>
 
     <!-- 新增管理员 -->
-    <el-dialog v-model="createVisible" title="新增管理员" width="440px"
+    <el-dialog v-model="createVisible" title="新增管理员" width="min(440px, 92vw)"
                :close-on-click-modal="false" class="admin-dialog">
       <el-form label-position="top" @submit.prevent="submitCreate">
         <el-form-item label="用户名">
@@ -403,7 +403,7 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 编辑姓名 / 角色 -->
-    <el-dialog v-model="editVisible" title="编辑管理员" width="440px"
+    <el-dialog v-model="editVisible" title="编辑管理员" width="min(440px, 92vw)"
                :close-on-click-modal="false" class="admin-dialog">
       <el-form label-position="top" @submit.prevent="submitEdit">
         <el-form-item label="用户名">
@@ -431,7 +431,7 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 重置密码 -->
-    <el-dialog v-model="resetVisible" width="440px"
+    <el-dialog v-model="resetVisible" width="min(440px, 92vw)"
                :title="'重置密码' + (resetTarget ? ' · ' + (resetTarget.name || resetTarget.username) : '')"
                :close-on-click-modal="false" class="admin-dialog">
       <el-form label-position="top" @submit.prevent="submitReset">

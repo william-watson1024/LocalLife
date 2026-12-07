@@ -155,3 +155,6 @@ onMounted(load)
     </div>
   </div>
 </template>
+
+<style scoped>
+</style>

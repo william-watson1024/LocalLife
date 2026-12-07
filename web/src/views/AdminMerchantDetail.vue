@@ -527,7 +527,8 @@ onMounted(() => loadDetail())
   color: var(--text-3);
 }
 .rate-control { display: flex; align-items: center; gap: 8px; }
-.rate-input { width: 160px; }
+/* 160px 装不下「跟随全局（10%）」这个占位文案，会被 +/− 按钮压住 */
+.rate-input { width: 210px; }
 .rate-unit { font-size: 13px; color: var(--text-2); }
 .rate-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rate-actions .btn-ghost[disabled],

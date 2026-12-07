@@ -304,15 +304,15 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="门槛" width="110">
+          <el-table-column label="门槛" width="100">
             <template #default="{ row }"><span class="amount">{{ money(row.thresholdAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="优惠" width="110">
+          <el-table-column label="优惠" width="100">
             <template #default="{ row }"><span class="amount">{{ money(row.discountAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="总量 / 已发" min-width="150">
+          <el-table-column label="总量 / 已发" min-width="140">
             <template #default="{ row }">
               <div class="quota">
                 已发 {{ Number(row.issuedCount) || 0 }} / {{ Number(row.totalCount) || 0 }}
@@ -321,11 +321,11 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="每人限领" width="100">
+          <el-table-column label="每人限领" width="88">
             <template #default="{ row }">{{ Number(row.perUserLimit) || 1 }} 张</template>
           </el-table-column>
 
-          <el-table-column label="有效期" width="100">
+          <el-table-column label="有效期" width="84">
             <template #default="{ row }">{{ Number(row.validDays) || 0 }} 天</template>
           </el-table-column>
 
@@ -339,7 +339,7 @@ onMounted(load)
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
               <button class="btn-text" @click="openEdit(row)">编辑</button>
               <button class="btn-text" :class="{ danger: Number(row.status) === 1 }"
@@ -464,6 +464,8 @@ onMounted(load)
 }
 .amount { font-family: var(--font-serif); color: var(--gold-4); }
 .quota { margin-bottom: 5px; font-size: 12px; color: var(--text-2); }
+/* 默认轨道几乎透明，0% 时那条进度条看起来像一条多余的横线 */
+.table-wrap :deep(.el-progress-bar__outer) { background-color: rgba(255, 255, 255, .09); }
 .status-pill.is-on {
   color: var(--ok);
   background: rgba(127, 174, 106, .1);

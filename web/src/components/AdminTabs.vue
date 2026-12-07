@@ -35,7 +35,8 @@ const visibleTabs = computed(() => tabs.filter((tab) => tab.roles.includes(role.
 function scrollActiveIntoView() {
   nextTick(() => {
     const active = nav.value?.querySelector('.admin-tab.active')
-    if (active) active.scrollIntoView({ block: 'nearest', inline: 'center' })
+    // nearest：只滚到刚好看得见，避免把开头几个 tab 顶出视野
+    if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   })
 }
 watch(() => route.path, scrollActiveIntoView, { immediate: true })
@@ -55,17 +56,23 @@ function active(path) {
 </template>
 
 <style scoped>
+/* 15 个 tab 在窄屏折行会把页头撑到 300px+，改成单行横向滚动（激活项自动滚入视野） */
 .admin-tabs {
   display: flex;
   min-width: 0;
   flex: 1 1 100%;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   margin: 0;
+  padding-bottom: 1px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
 .admin-tabs::-webkit-scrollbar { display: none; }
 .admin-tab {
-  padding: 7px 16px;
+  flex: 0 0 auto;
+  padding: 7px 14px;
   border-radius: 999px;
   font-size: 12px;
   letter-spacing: .08em;

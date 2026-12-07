@@ -50,7 +50,8 @@ function logout() {
 }
 
 .admin-header-inner {
-  max-width: 1360px;
+  /* 与 .page 的 1180px 内容栏对齐，页头品牌和页面标题在同一条竖线上 */
+  max-width: 1180px;
   margin: 0 auto;
   min-height: 64px;
   padding: 8px 24px;

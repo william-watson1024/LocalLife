@@ -115,7 +115,7 @@ async function submit(loginPassToken) {
       <router-link to="/merchants" class="admin-login-back">返回用户端</router-link>
     </section>
 
-    <el-dialog v-model="captchaVisible" width="420px" align-center :show-close="false"
+    <el-dialog v-model="captchaVisible" width="min(420px, 92vw)" align-center :show-close="false"
                class="admin-captcha-dialog" :close-on-click-modal="false">
       <div class="cap-head">
         <div class="cap-title">安全验证</div>
@@ -216,6 +216,13 @@ async function submit(loginPassToken) {
   transition: color .2s ease;
 }
 .admin-login-back:hover { color: var(--gold-4); }
+
+/* 390 宽下 .eyebrow 的 .32em 字距会把“LOCAL LIFE · ADMIN CONSOLE”挤成两行 */
+@media (max-width: 480px) {
+  .admin-login-card { padding: 30px 22px 26px; }
+  .eyebrow { font-size: 10px; letter-spacing: .18em; }
+}
+
 </style>
 
 <!-- 弹窗被 teleport 到 body，不能用 scoped 样式命中 -->

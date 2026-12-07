@@ -165,7 +165,7 @@ onMounted(load)
         <el-table :data="list" style="width:100%">
           <el-table-column label="ID" prop="id" width="70" />
 
-          <el-table-column label="店名" min-width="160">
+          <el-table-column label="店名" min-width="175">
             <template #default="{ row }">
               <router-link :to="'/admin/merchants/' + row.id" class="merchant-name merchant-link">
                 {{ row.name }}
@@ -173,25 +173,25 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="品类" width="100">
+          <el-table-column label="品类" width="80">
             <template #default="{ row }"><span class="dim">{{ row.category || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="地址" min-width="210">
+          <el-table-column label="地址" min-width="250">
             <template #default="{ row }">{{ row.address || '—' }}</template>
           </el-table-column>
 
-          <el-table-column label="电话" width="130">
+          <el-table-column label="电话" width="120">
             <template #default="{ row }"><span class="dim">{{ row.phone || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="评分" width="80">
+          <el-table-column label="评分" width="76">
             <template #default="{ row }">
               <span class="rating">{{ rating(row.rating) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="88">
             <template #default="{ row }">
               <span class="status-pill" :class="row.status === 1 ? 'is-on' : 'is-off'">
                 {{ row.status === 1 ? '正常' : '已停用' }}
@@ -199,7 +199,7 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="营业状态" width="100">
+          <el-table-column label="营业状态" width="96">
             <template #default="{ row }">
               <span class="status-pill" :class="OPEN_STATUS[row.openStatus]?.cls || 'is-off'">
                 {{ OPEN_STATUS[row.openStatus]?.text || '—' }}
