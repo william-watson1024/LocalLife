@@ -9,6 +9,7 @@ import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService.AmountSnapshot;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.gateway.MockPaymentGateway;
 import com.locallife.payment.mapper.PaymentRecordMapper;
 import com.locallife.payment.mapper.PaymentRefundMapper;
@@ -117,7 +118,8 @@ class PaymentCallbackRaceTest {
     void refundMustExistWhenOrderClosesMidCallback() throws Exception {
         Order order = newOrder();
         MockPaymentGateway.SignedCallback callback =
-                gateway.buildCallback(order, "MOCK-RACE-" + System.nanoTime());
+                gateway.buildCallback(new PaymentOrder(order.getOrderNo(), order.getUserId(),
+                        order.getPayAmount(), order.getPayDeadline()), "MOCK-RACE-" + System.nanoTime());
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch orderChanged = new CountDownLatch(1);

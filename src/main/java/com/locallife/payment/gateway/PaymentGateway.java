@@ -1,6 +1,6 @@
 package com.locallife.payment.gateway;
 
-import com.locallife.order.entity.Order;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.entity.PaymentRefund;
 
 import java.time.LocalDate;
@@ -18,7 +18,7 @@ public interface PaymentGateway {
     String channel();
 
     /** 发起支付，返回前端拉起支付所需的信息 */
-    PrepayResult prepay(Order order);
+    PrepayResult prepay(PaymentOrder order);
 
     /**
      * 解析并验签回调报文。

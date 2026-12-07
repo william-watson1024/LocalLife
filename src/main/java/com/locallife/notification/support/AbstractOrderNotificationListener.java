@@ -1,7 +1,7 @@
 package com.locallife.notification.support;
 
 import com.locallife.order.event.MerchantOrderEvent;
-import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
+import com.locallife.common.payment.RefundSnapshot;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;

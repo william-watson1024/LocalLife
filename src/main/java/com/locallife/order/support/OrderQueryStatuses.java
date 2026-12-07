@@ -2,8 +2,8 @@ package com.locallife.order.support;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.payment.PaymentRefundQuery;
 import com.locallife.order.entity.Order;
-import com.locallife.order.service.PaymentRefundQuery;
 
 import java.util.Set;
 

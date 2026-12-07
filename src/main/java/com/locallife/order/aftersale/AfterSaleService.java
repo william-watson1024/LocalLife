@@ -1,8 +1,9 @@
 package com.locallife.order.aftersale;
 
+import com.locallife.common.payment.PaymentRefundQuery;
+import com.locallife.common.payment.RefundSnapshot;
 import com.locallife.order.entity.Order;
 import com.locallife.order.service.OrderQueryService;
-import com.locallife.order.service.PaymentRefundQuery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -59,7 +60,7 @@ public class AfterSaleService {
      */
     public AfterSaleView afterSale(Long userId, String orderNo) {
         Order order = orderQueryService.detail(userId, orderNo);
-        PaymentRefundQuery.RefundSnapshot refund = refundQuery.latestUserRefund(orderNo);
+        RefundSnapshot refund = refundQuery.latestUserRefund(orderNo);
         OrderAfterSale reason = afterSaleMapper.selectByOrderNo(orderNo);
 
         // 表按 order_no 唯一，正常不会出现别人的行；真出现了也不能把原因读给当前用户
@@ -77,7 +78,7 @@ public class AfterSaleService {
                 buildTimeline(order, refund));
     }
 
-    private RefundView toRefundView(PaymentRefundQuery.RefundSnapshot refund) {
+    private RefundView toRefundView(RefundSnapshot refund) {
         return new RefundView(
                 refund.id(),
                 refund.status(),
@@ -98,7 +99,7 @@ public class AfterSaleService {
      * </ul>
      * 同一时间点按插入顺序稳定，null 时间排在最后。
      */
-    private List<TimelineItem> buildTimeline(Order order, PaymentRefundQuery.RefundSnapshot refund) {
+    private List<TimelineItem> buildTimeline(Order order, RefundSnapshot refund) {
         List<TimelineItem> items = new ArrayList<>();
         addPaidStep(items, order);
         if (refund != null) {
@@ -118,7 +119,7 @@ public class AfterSaleService {
     }
 
     /** 退款状态节点：处理中/失败/需人工没有独立时间字段，time 保持 null；完成以 refunded_at 为准。 */
-    private static void addRefundStatusStep(List<TimelineItem> items, PaymentRefundQuery.RefundSnapshot refund) {
+    private static void addRefundStatusStep(List<TimelineItem> items, RefundSnapshot refund) {
         int refundStatus = refund.status() == null ? -1 : refund.status();
         switch (refundStatus) {
             case PaymentRefundQuery.PROCESSING -> items.add(

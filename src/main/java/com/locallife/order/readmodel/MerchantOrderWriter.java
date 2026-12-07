@@ -2,7 +2,7 @@ package com.locallife.order.readmodel;
 
 import com.locallife.order.entity.Order;
 import com.locallife.order.event.MerchantOrderEvent;
-import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
+import com.locallife.common.payment.RefundSnapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

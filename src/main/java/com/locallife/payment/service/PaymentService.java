@@ -5,8 +5,10 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.order.entity.Order;
-import com.locallife.order.mapper.OrderMapper;
+import com.locallife.common.payment.OrderPaymentPort;
+import com.locallife.common.payment.OrderSnapshot;
+import com.locallife.common.payment.OrderStatuses;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.MockPaymentGateway;
 import com.locallife.payment.gateway.PaymentGateway;
@@ -33,7 +35,7 @@ public class PaymentService {
 
     private final List<PaymentGateway> gateways;
     private final MockPaymentGateway mockGateway;
-    private final OrderMapper orderMapper;
+    private final OrderPaymentPort orderPayment;
     private final PaymentRefundMapper refundMapper;
     private final PaymentCallbackService callbackService;
     private final RefundSettlementService refundSettlementService;
@@ -42,14 +44,14 @@ public class PaymentService {
     private String defaultChannel;
 
     public PrepayResult prepay(Long userId, String orderNo) {
-        Order order = requireOwnOrder(userId, orderNo);
-        if (order.getStatus() == null || order.getStatus() != Order.WAIT_PAY) {
+        OrderSnapshot order = requireOwnOrder(userId, orderNo);
+        if (order.status() == null || order.status() != OrderStatuses.WAIT_PAY) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单当前状态不能支付");
         }
-        if (order.getPayDeadline() != null && LocalDateTime.now().isAfter(order.getPayDeadline())) {
+        if (order.payDeadline() != null && LocalDateTime.now().isAfter(order.payDeadline())) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单已超时，请重新下单");
         }
-        return gateway(defaultChannel).prepay(order);
+        return gateway(defaultChannel).prepay(toPaymentOrder(order));
     }
 
     /**
@@ -58,17 +60,17 @@ public class PaymentService {
      * 这样验签、幂等、状态分支在这里都被真实执行，不是另一条捷径。
      */
     public boolean mockConfirm(Long userId, String orderNo) {
-        Order order = requireOwnOrder(userId, orderNo);
-        MockPaymentGateway.SignedCallback callback = mockGateway.buildCallback(order);
+        OrderSnapshot order = requireOwnOrder(userId, orderNo);
+        MockPaymentGateway.SignedCallback callback = mockGateway.buildCallback(toPaymentOrder(order));
         return callbackService.handle(MockPaymentGateway.CHANNEL, callback.body(), callback.headers());
     }
 
     public PaymentState state(Long userId, String orderNo) {
-        Order order = requireOwnOrder(userId, orderNo);
+        OrderSnapshot order = requireOwnOrder(userId, orderNo);
         long pendingRefunds = refundMapper.selectCount(new LambdaQueryWrapper<PaymentRefund>()
                 .eq(PaymentRefund::getOrderNo, orderNo)
                 .eq(PaymentRefund::getStatus, PaymentRefund.WAIT));
-        return new PaymentState(order.getOrderNo(), order.getStatus(), order.getPaidAt(), pendingRefunds > 0);
+        return new PaymentState(order.orderNo(), order.status(), order.paidAt(), pendingRefunds > 0);
     }
 
     /**
@@ -99,15 +101,16 @@ public class PaymentService {
         refundSettlementService.settleManualRefund(orderNo);
     }
 
-    private Order requireOwnOrder(Long userId, String orderNo) {
-        Order order = orderMapper.selectOne(
-                new LambdaQueryWrapper<Order>()
-                        .eq(Order::getUserId, userId)
-                        .eq(Order::getOrderNo, orderNo));
-        if (order == null || !order.getUserId().equals(userId)) {
+    private OrderSnapshot requireOwnOrder(Long userId, String orderNo) {
+        OrderSnapshot order = orderPayment.findForPay(userId, orderNo);
+        if (order == null) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
         return order;
+    }
+
+    private static PaymentOrder toPaymentOrder(OrderSnapshot order) {
+        return new PaymentOrder(order.orderNo(), order.userId(), order.payAmount(), order.payDeadline());
     }
 
     private PaymentGateway gateway(String channel) {

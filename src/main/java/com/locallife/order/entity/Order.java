@@ -10,17 +10,17 @@ import java.util.List;
 @Data
 @TableName("orders")
 public class Order {
-    public static final int WAIT_PAY = 10;
-    public static final int PAID = 20;
-    public static final int CANCELLED = 30;
-    public static final int TIMEOUT_CLOSED = 40;
-    public static final int ABNORMAL = 50;
+    public static final int WAIT_PAY = com.locallife.common.payment.OrderStatuses.WAIT_PAY;
+    public static final int PAID = com.locallife.common.payment.OrderStatuses.PAID;
+    public static final int CANCELLED = com.locallife.common.payment.OrderStatuses.CANCELLED;
+    public static final int TIMEOUT_CLOSED = com.locallife.common.payment.OrderStatuses.TIMEOUT_CLOSED;
+    public static final int ABNORMAL = com.locallife.common.payment.OrderStatuses.ABNORMAL;
     /** 已核销：券码在商户处用掉，订单流程的终态 */
-    public static final int VERIFIED = 60;
+    public static final int VERIFIED = com.locallife.common.payment.OrderStatuses.VERIFIED;
     /** 退款中：用户已申请，退款任务还在执行/重试 */
-    public static final int REFUNDING = 70;
+    public static final int REFUNDING = com.locallife.common.payment.OrderStatuses.REFUNDING;
     /** 已退款：渠道退款成功，库存与券已回补 */
-    public static final int REFUNDED = 80;
+    public static final int REFUNDED = com.locallife.common.payment.OrderStatuses.REFUNDED;
 
     /** 分片表主键：雪花，64 张表各自自增会撞。 */
     @TableId(type = IdType.ASSIGN_ID)

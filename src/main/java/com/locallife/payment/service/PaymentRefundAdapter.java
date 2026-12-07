@@ -1,8 +1,9 @@
 package com.locallife.payment.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.locallife.order.service.PaymentRefundQuery;
-import com.locallife.order.service.RefundApplication;
+import com.locallife.common.payment.PaymentRefundQuery;
+import com.locallife.common.payment.RefundApplication;
+import com.locallife.common.payment.RefundSnapshot;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;

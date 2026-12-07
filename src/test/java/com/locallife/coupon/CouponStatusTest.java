@@ -11,6 +11,7 @@ import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.payment.entity.PaymentRecord;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.gateway.MockPaymentGateway;
 import com.locallife.payment.mapper.PaymentRecordMapper;
 import com.locallife.payment.service.PaymentCallbackService;
@@ -124,7 +125,8 @@ class CouponStatusTest {
     /** 走真实的回调入口（含验签），不绕过 {@code PaymentCallbackService#handle} */
     private boolean deliver(Order order) {
         MockPaymentGateway.SignedCallback cb =
-                gateway.buildCallback(order, "MOCK-COUPON-" + System.nanoTime());
+                gateway.buildCallback(new PaymentOrder(order.getOrderNo(), order.getUserId(),
+                        order.getPayAmount(), order.getPayDeadline()), "MOCK-COUPON-" + System.nanoTime());
         return callbackService.handle(MockPaymentGateway.CHANNEL, cb.body(), cb.headers());
     }
 

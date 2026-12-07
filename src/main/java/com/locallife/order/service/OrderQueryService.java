@@ -7,6 +7,8 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.common.merchant.MerchantDirectory;
+import com.locallife.common.payment.PaymentRefundQuery;
+import com.locallife.common.payment.RefundSnapshot;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderItemJson;
@@ -139,14 +141,14 @@ public class OrderQueryService {
             return;
         }
         List<String> orderNos = orders.stream().map(Order::getOrderNo).toList();
-        Map<String, PaymentRefundQuery.RefundSnapshot> latestByOrder =
+        Map<String, RefundSnapshot> latestByOrder =
                 refundQuery.latestUserRefunds(orderNos);
         for (Order order : orders) {
             fillRefundState(order, latestByOrder.get(order.getOrderNo()));
         }
     }
 
-    private void fillRefundState(Order order, PaymentRefundQuery.RefundSnapshot refund) {
+    private void fillRefundState(Order order, RefundSnapshot refund) {
         if (order == null || refund == null) {
             return;
         }
@@ -156,7 +158,7 @@ public class OrderQueryService {
         order.setRefundLastError(refund.lastError());
     }
 
-    private PaymentRefundQuery.RefundSnapshot findUserRefund(String orderNo) {
+    private RefundSnapshot findUserRefund(String orderNo) {
         return refundQuery.latestUserRefund(orderNo);
     }
 }

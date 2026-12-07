@@ -14,8 +14,8 @@ import com.locallife.order.service.OrderPricingService;
 import com.locallife.order.service.OrderQueryService;
 import com.locallife.order.service.OrderSearchService;
 import com.locallife.order.service.OrderService;
-import com.locallife.order.service.PaymentRefundQuery;
-import com.locallife.order.service.RefundApplication;
+import com.locallife.common.payment.RefundApplication;
+import com.locallife.common.payment.RefundSnapshot;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -187,7 +187,7 @@ public class OrderController {
      * 补充说明最多 200 字。退款状态仍以 payment_refund 为准，原因只做记录。
      */
     @PostMapping("/{orderNo}/refund")
-    public R<PaymentRefundQuery.RefundSnapshot> refund(
+    public R<RefundSnapshot> refund(
             @PathVariable String orderNo,
             @RequestBody(required = false) @Valid RefundReq req) {
         String reasonCode = req == null ? null : req.reasonCode();

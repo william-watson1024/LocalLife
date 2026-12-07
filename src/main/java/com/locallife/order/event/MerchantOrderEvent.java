@@ -1,7 +1,7 @@
 package com.locallife.order.event;
 
 import com.locallife.order.entity.Order;
-import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
+import com.locallife.common.payment.RefundSnapshot;
 
 /**
  * 商家订单读模型的写入事件：业务事务提交后，把这一笔同步到默认库的 {@code merchant_order}。

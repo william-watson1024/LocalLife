@@ -1,7 +1,5 @@
-package com.locallife.order.service;
+package com.locallife.common.payment;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Map;
 
@@ -25,15 +23,4 @@ public interface PaymentRefundQuery {
 
     /** 批量取每个订单最新一条用户主动退款，key 是 orderNo。 */
     Map<String, RefundSnapshot> latestUserRefunds(Collection<String> orderNos);
-
-    /** 退款单快照：只暴露订单侧展示需要的字段。 */
-    record RefundSnapshot(
-            Long id,
-            String orderNo,
-            Integer status,
-            String reason,
-            BigDecimal amount,
-            LocalDateTime createdAt,
-            LocalDateTime refundedAt,
-            String lastError) {}
 }

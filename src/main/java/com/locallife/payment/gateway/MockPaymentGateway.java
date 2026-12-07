@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.order.entity.Order;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRecordMapper;
@@ -87,8 +87,8 @@ public class MockPaymentGateway implements PaymentGateway {
     }
 
     @Override
-    public PrepayResult prepay(Order order) {
-        return new PrepayResult(CHANNEL, "/pay/" + order.getOrderNo(), order.getPayDeadline());
+    public PrepayResult prepay(PaymentOrder order) {
+        return new PrepayResult(CHANNEL, "/pay/" + order.orderNo(), order.payDeadline());
     }
 
     @Override
@@ -208,15 +208,15 @@ public class MockPaymentGateway implements PaymentGateway {
      * 默认流水号按订单号固定生成：用户双击「确认支付」时两次是同一笔，
      * 会撞唯一键走幂等分支，而不是误产生一张退款单。
      */
-    public SignedCallback buildCallback(Order order) {
-        return buildCallback(order, "MOCK-" + order.getOrderNo());
+    public SignedCallback buildCallback(PaymentOrder order) {
+        return buildCallback(order, "MOCK-" + order.orderNo());
     }
 
-    public SignedCallback buildCallback(Order order, String channelTradeNo) {
+    public SignedCallback buildCallback(PaymentOrder order, String channelTradeNo) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("orderNo", order.getOrderNo());
+        payload.put("orderNo", order.orderNo());
         payload.put("channelTradeNo", channelTradeNo);
-        payload.put("amount", order.getPayAmount().toPlainString());
+        payload.put("amount", order.payAmount().toPlainString());
         payload.put("paidAt", LocalDateTime.now().toString());
 
         String body;

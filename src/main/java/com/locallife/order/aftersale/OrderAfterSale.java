@@ -3,6 +3,7 @@ package com.locallife.order.aftersale;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.locallife.common.payment.RefundReasons;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -22,20 +23,19 @@ import java.util.Set;
 @TableName("order_after_sale")
 public class OrderAfterSale {
 
-    public static final String REASON_NOT_WANT = "NOT_WANT";
-    public static final String REASON_PLAN_CHANGED = "PLAN_CHANGED";
-    public static final String REASON_WRONG_PURCHASE = "WRONG_PURCHASE";
-    public static final String REASON_OTHER = "OTHER";
+    public static final String REASON_NOT_WANT = RefundReasons.NOT_WANT;
+    public static final String REASON_PLAN_CHANGED = RefundReasons.PLAN_CHANGED;
+    public static final String REASON_WRONG_PURCHASE = RefundReasons.WRONG_PURCHASE;
+    public static final String REASON_OTHER = RefundReasons.OTHER;
 
     /** 对外契约只接受这四个枚举。 */
-    public static final Set<String> REASON_CODES = Set.of(
-            REASON_NOT_WANT, REASON_PLAN_CHANGED, REASON_WRONG_PURCHASE, REASON_OTHER);
+    public static final Set<String> REASON_CODES = RefundReasons.CODES;
 
     /** 旧调用（不带 body）没有原因可填，落到「其他」而不是留空。 */
-    public static final String DEFAULT_REASON_CODE = REASON_OTHER;
+    public static final String DEFAULT_REASON_CODE = RefundReasons.DEFAULT;
 
     /** 补充说明上限，和接口校验、前端 maxlength 保持一致。 */
-    public static final int MAX_REASON_TEXT = 200;
+    public static final int MAX_REASON_TEXT = RefundReasons.MAX_TEXT;
 
     @TableId(type = IdType.AUTO)
     private Long id;

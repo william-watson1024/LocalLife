@@ -11,6 +11,7 @@ import com.locallife.order.service.OrderService;
 import com.locallife.order.service.OrderService.AmountSnapshot;
 import com.locallife.payment.entity.PaymentRecord;
 import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.common.payment.PaymentOrder;
 import com.locallife.payment.gateway.MockPaymentGateway;
 import com.locallife.payment.mapper.PaymentRecordMapper;
 import com.locallife.payment.mapper.PaymentRefundMapper;
@@ -103,7 +104,7 @@ class PaymentCallbackTest {
     }
 
     private boolean deliver(Order order, String tradeNo) {
-        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(order, tradeNo);
+        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(paymentOrder(order), tradeNo);
         return callbackService.handle(MockPaymentGateway.CHANNEL, cb.body(), cb.headers());
     }
 
@@ -238,7 +239,7 @@ class PaymentCallbackTest {
         long userId = newUser();
         Order order = newOrder(userId);
 
-        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(order);
+        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(paymentOrder(order));
         Map<String, String> forged = Map.of(
                 MockPaymentGateway.HEADER_TIMESTAMP, String.valueOf(System.currentTimeMillis()),
                 MockPaymentGateway.HEADER_SIGNATURE, "deadbeef");
@@ -254,7 +255,7 @@ class PaymentCallbackTest {
         long userId = newUser();
         Order order = newOrder(userId);
 
-        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(order);
+        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(paymentOrder(order));
         long old = System.currentTimeMillis() - 3600_000L;
         Map<String, String> stale = Map.of(
                 MockPaymentGateway.HEADER_TIMESTAMP, String.valueOf(old),
@@ -277,7 +278,7 @@ class PaymentCallbackTest {
     void concurrentCallbacksRecordOnce() throws Exception {
         long userId = newUser();
         Order order = newOrder(userId);
-        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(order, "MOCK-SAME");
+        MockPaymentGateway.SignedCallback cb = gateway.buildCallback(paymentOrder(order), "MOCK-SAME");
 
         int threads = 8;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -335,5 +336,10 @@ class PaymentCallbackTest {
                 .set(Order::getPayDeadline, LocalDateTime.now().minusSeconds(1)));
         assertThrows(BizException.class, () -> paymentService.prepay(owner, expired.getOrderNo()),
                 "已超时的订单不能再发起支付");
+    }
+
+    private static PaymentOrder paymentOrder(Order order) {
+        return new PaymentOrder(order.getOrderNo(), order.getUserId(),
+                order.getPayAmount(), order.getPayDeadline());
     }
 }
