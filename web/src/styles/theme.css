@@ -258,12 +258,33 @@ html.dark {
   background: transparent;
 }
 
+/* 固定列（操作列）必须有实色底：--el-table-bg-color 是 transparent，
+   横向滚动时被固定列盖住的列会透出来，出现叠字。#121215 取表格所在 panel 渐变的中间色。
+   选择器必须带上 wrapper 类：Element Plus 自己的
+   `.el-table__body-wrapper tr td.el-table-fixed-column--right { background: inherit }`
+   特异性是 (0,2,3)，普通 `.el-table td...` 只有 (0,2,2)，压不住它。 */
+.el-table .el-table__header-wrapper tr th.el-table-fixed-column--right,
+.el-table .el-table__body-wrapper tr td.el-table-fixed-column--right,
+.el-table .el-table__footer-wrapper tr td.el-table-fixed-column--right {
+  background: linear-gradient(rgba(255, 255, 255, .02), rgba(255, 255, 255, .02)) #121215;
+  box-shadow: inset 1px 0 0 var(--line);
+}
+
 .el-drawer { background: var(--ink-2); }
 .el-descriptions {
   --el-descriptions-item-bordered-label-background: rgba(255, 255, 255, .03);
 }
 
 .el-skeleton { --el-skeleton-color: rgba(255, 255, 255, .05); --el-skeleton-to-color: rgba(255, 255, 255, .09); }
+
+/* 字数统计默认用 --el-fill-color-blank 铺底，比输入框底色深，压在圆角里像一块补丁。
+   所有 show-word-limit 输入框（三个端）统一透明。
+   选择器要写成三级：Element Plus 用的是
+   `.el-input .el-input__count .el-input__count-inner`（0,3,0），两级压不住。 */
+.el-input .el-input__count,
+.el-input .el-input__count .el-input__count-inner,
+.el-textarea .el-input__count,
+.el-textarea .el-input__count .el-input__count-inner { background: transparent; }
 
 .el-empty { --el-empty-description-margin-top: 8px; }
 .el-empty__description p { color: var(--text-3); letter-spacing: .08em; }

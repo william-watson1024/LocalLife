@@ -92,7 +92,9 @@ onBeforeUnmount(() => window.removeEventListener('ll:open-agent', onOpenAgent))
 .agent-fab:active { transform: translateY(0); }
 .agent-fab-text { line-height: 1; }
 
-@media (max-width: 520px) {
+/* 1024/1280 这类窄桌面下，带文字的胶囊会压住右下角的内容（价格、按钮、输入框右端），
+   提前收成圆形图标；1440 以上保留带文字的版本。 */
+@media (max-width: 1100px) {
   .agent-fab {
     right: 16px;
     bottom: calc(18px + env(safe-area-inset-bottom));
