@@ -1,8 +1,6 @@
 package com.locallife.admin.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.admin.entity.AdminUser;
 import com.locallife.admin.mapper.AdminUserMapper;
 import com.locallife.auth.JwtUtil;
@@ -10,6 +8,8 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.support.PageResults;
+import com.locallife.common.support.SearchKeyword;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -48,7 +48,6 @@ public class AdminAccountService {
     private static final int PASSWORD_MIN_LENGTH = 6;
     private static final int PASSWORD_MAX_LENGTH = 32;
     private static final int NAME_MAX_LENGTH = 32;
-    private static final int KEYWORD_MAX_LENGTH = 64;
 
     private final AdminUserMapper adminUserMapper;
     private final PasswordEncoder passwordEncoder;
@@ -123,7 +122,7 @@ public class AdminAccountService {
      * 查询只 select 列表需要的列，password_hash 连读都不读。
      */
     public PageResult<AdminRow> list(String keyword, PageQuery query) {
-        String kw = plainKeyword(keyword);
+        String kw = SearchKeyword.normalize(keyword);
         LambdaQueryWrapper<AdminUser> wrapper = new LambdaQueryWrapper<AdminUser>()
                 .select(AdminUser::getId, AdminUser::getUsername, AdminUser::getName,
                         AdminUser::getRole, AdminUser::getStatus, AdminUser::getCreatedAt)
@@ -133,10 +132,8 @@ public class AdminAccountService {
                     .or().like(AdminUser::getName, kw));
         }
 
-        IPage<AdminUser> result = adminUserMapper.selectPage(query.toPage(), wrapper);
-        Page<AdminRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(result.getRecords().stream().map(AdminAccountService::toRow).toList());
-        return PageResult.of(out);
+        return PageResults.map(adminUserMapper.selectPage(query.toPage(), wrapper),
+                AdminAccountService::toRow);
     }
 
     /**
@@ -303,16 +300,5 @@ public class AdminAccountService {
                 && status != AdminUser.STATUS_DISABLED)) {
             throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
         }
-    }
-
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
     }
 }

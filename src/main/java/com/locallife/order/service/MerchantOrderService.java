@@ -2,23 +2,23 @@ package com.locallife.order.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.support.PageResults;
+import com.locallife.common.support.SearchKeyword;
+import com.locallife.order.entity.OrderItem;
 import com.locallife.order.readmodel.MerchantOrder;
 import com.locallife.order.readmodel.MerchantOrderMapper;
-import com.locallife.order.entity.OrderItem;
 import com.locallife.order.support.OrderItemJson;
+import com.locallife.order.support.OrderQueryStatuses;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Set;
 
 /**
  * 商家订单/售后查询。
@@ -31,10 +31,6 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class MerchantOrderService {
-
-    private static final Set<Integer> ORDER_STATUSES = Set.of(10, 20, 30, 40, 50, 60, 70, 80);
-    private static final Set<Integer> REFUND_STATUSES = Set.of(0, 1, 2, 3, 4, 5);
-    private static final int KEYWORD_MAX_LENGTH = 64;
 
     private final MerchantOrderMapper merchantOrderMapper;
     private final OrderItemJson orderItemJson;
@@ -85,9 +81,9 @@ public class MerchantOrderService {
      *              refundStatus 是具体退款状态，和 afterSales 可叠加，keyword 匹配订单号或套餐名
      */
     public PageResult<OrderRow> list(Long merchantId, OrderListQuery query) {
-        requireStatus(query.status());
-        requireRefundStatus(query.refundStatus());
-        String kw = plainKeyword(query.keyword());
+        OrderQueryStatuses.requireOrderStatus(query.status());
+        OrderQueryStatuses.requireRefundStatus(query.refundStatus());
+        String kw = SearchKeyword.normalize(query.keyword());
 
         LambdaQueryWrapper<MerchantOrder> wrapper = new LambdaQueryWrapper<MerchantOrder>()
                 .eq(MerchantOrder::getMerchantId, merchantId)
@@ -100,12 +96,8 @@ public class MerchantOrderService {
                 .orderByDesc(MerchantOrder::getPaidAt)
                 .orderByDesc(MerchantOrder::getOrderNo);
 
-        Page<MerchantOrder> page = query.page().toPage();
-        IPage<MerchantOrder> result = merchantOrderMapper.selectPage(page, wrapper);
-
-        Page<OrderRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(result.getRecords().stream().map(this::toRow).toList());
-        return PageResult.of(out);
+        IPage<MerchantOrder> result = merchantOrderMapper.selectPage(query.page().toPage(), wrapper);
+        return PageResults.map(result, this::toRow);
     }
 
     /** 本店订单详情；不存在与不是本店统一 NOT_FOUND，不泄露别家订单是否存在。 */
@@ -159,28 +151,5 @@ public class MerchantOrderService {
                 row.getVerifiedAt(),
                 row.getRefundedAt(),
                 row.getCreatedAt());
-    }
-
-    private void requireStatus(Integer status) {
-        if (status != null && !ORDER_STATUSES.contains(status)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "订单状态不正确");
-        }
-    }
-
-    private void requireRefundStatus(Integer refundStatus) {
-        if (refundStatus != null && !REFUND_STATUSES.contains(refundStatus)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "退款状态不正确");
-        }
-    }
-
-    private String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
     }
 }

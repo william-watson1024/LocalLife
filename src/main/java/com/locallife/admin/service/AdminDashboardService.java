@@ -6,8 +6,7 @@ import com.locallife.admin.model.AdminDailyStat;
 import com.locallife.admin.model.AdminDashboardStats;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.merchant.support.MerchantNameLookup;
 import com.locallife.order.readmodel.MerchantOrder;
 import com.locallife.order.readmodel.MerchantOrderMapper;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +18,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -48,7 +46,7 @@ public class AdminDashboardService {
 
     private final AdminDashboardMapper dashboardMapper;
     private final MerchantOrderMapper merchantOrderMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantNameLookup merchantNameLookup;
 
     /** 首页四块数据：累计、今日、趋势、最近订单。 */
     public record Dashboard(
@@ -125,25 +123,25 @@ public class AdminDashboardService {
         AdminDashboardStats settlement = orEmpty(dashboardMapper.selectPendingSettlement());
 
         Totals totals = new Totals(
-                nvl(order.getGmv()),
-                nvl(order.getPaidOrders()),
-                nvl(verification.getVerifiedOrders()),
-                nvl(verification.getVerifiedAmount()),
-                nvl(order.getRefundOrders()),
-                nvl(order.getRefundAmount()),
+                amountOrZero(order.getGmv()),
+                countOrZero(order.getPaidOrders()),
+                countOrZero(verification.getVerifiedOrders()),
+                amountOrZero(verification.getVerifiedAmount()),
+                countOrZero(order.getRefundOrders()),
+                amountOrZero(order.getRefundAmount()),
                 dashboardMapper.countMerchants(),
                 dashboardMapper.countUsers(),
-                nvl(settlement.getPendingSettlementAmount()),
-                nvl(settlement.getPendingSettlementCount()),
-                nvl(order.getPendingRefundCount()),
+                amountOrZero(settlement.getPendingSettlementAmount()),
+                countOrZero(settlement.getPendingSettlementCount()),
+                countOrZero(order.getPendingRefundCount()),
                 dashboardMapper.countPendingCouponFails(),
                 dashboardMapper.countPendingReconDiffs());
 
         Today todayStats = new Today(
-                nvl(order.getTodayGmv()),
-                nvl(order.getTodayPaidOrders()),
-                nvl(verification.getTodayVerifiedOrders()),
-                nvl(order.getTodayRefundAmount()));
+                amountOrZero(order.getTodayGmv()),
+                countOrZero(order.getTodayPaidOrders()),
+                countOrZero(verification.getTodayVerifiedOrders()),
+                amountOrZero(order.getTodayRefundAmount()));
 
         return new Dashboard(totals, todayStats, trend(window, today), recentOrders());
     }
@@ -173,11 +171,11 @@ public class AdminDashboardService {
             AdminDailyStat r = refund.get(date);
             points.add(new TrendPoint(
                     date,
-                    p == null ? BigDecimal.ZERO : nvl(p.getGmv()),
-                    p == null ? 0L : nvl(p.getPaidOrders()),
-                    v == null ? 0L : nvl(v.getVerifiedOrders()),
-                    v == null ? BigDecimal.ZERO : nvl(v.getVerifiedAmount()),
-                    r == null ? BigDecimal.ZERO : nvl(r.getRefundAmount())));
+                    p == null ? BigDecimal.ZERO : amountOrZero(p.getGmv()),
+                    p == null ? 0L : countOrZero(p.getPaidOrders()),
+                    v == null ? 0L : countOrZero(v.getVerifiedOrders()),
+                    v == null ? BigDecimal.ZERO : amountOrZero(v.getVerifiedAmount()),
+                    r == null ? BigDecimal.ZERO : amountOrZero(r.getRefundAmount())));
         }
         return points;
     }
@@ -192,7 +190,7 @@ public class AdminDashboardService {
                         .orderByDesc(MerchantOrder::getPaidAt)
                         .orderByDesc(MerchantOrder::getOrderNo)
                         .last("LIMIT " + RECENT_ORDER_LIMIT));
-        Map<Long, String> names = merchantNames(rows);
+        Map<Long, String> names = merchantNameLookup.lookup(rows, MerchantOrder::getMerchantId);
         return rows.stream()
                 .map(row -> new RecentOrder(
                         row.getOrderNo(),
@@ -206,19 +204,6 @@ public class AdminDashboardService {
                 .toList();
     }
 
-    /** 一次批量取商家名，避免最近订单逐行回表。 */
-    private Map<Long, String> merchantNames(List<MerchantOrder> rows) {
-        Set<Long> ids = rows.stream()
-                .map(MerchantOrder::getMerchantId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return merchantMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName, (a, b) -> a));
-    }
-
     private Map<LocalDate, AdminDailyStat> byDate(List<AdminDailyStat> rows) {
         return rows.stream()
                 .filter(row -> row.getStatDate() != null)
@@ -229,11 +214,11 @@ public class AdminDashboardService {
         return stats == null ? new AdminDashboardStats() : stats;
     }
 
-    private static long nvl(Long value) {
+    private static long countOrZero(Long value) {
         return value == null ? 0L : value;
     }
 
-    private static BigDecimal nvl(BigDecimal value) {
+    private static BigDecimal amountOrZero(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
     }
 }

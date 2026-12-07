@@ -1,5 +1,6 @@
 package com.locallife.admin.controller;
 
+import com.locallife.admin.service.AdminUserQuery;
 import com.locallife.admin.service.AdminUserService;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
@@ -11,11 +12,11 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -49,12 +50,9 @@ public class AdminUserController {
      */
     @GetMapping
     public R<PageResult<AdminUserService.AdminUserRow>> list(
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Integer status,
-            @RequestParam(required = false) Integer admin,
-            PageQuery page) {
+            @ModelAttribute AdminUserQuery query, PageQuery page) {
         adminGuard.require();
-        return R.ok(adminUserService.list(keyword, status, admin, page));
+        return R.ok(adminUserService.list(query.keyword(), query.status(), query.admin(), page));
     }
 
     /**

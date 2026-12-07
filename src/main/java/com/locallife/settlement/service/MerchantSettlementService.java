@@ -3,13 +3,14 @@ package com.locallife.settlement.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.support.PageResults;
 import com.locallife.merchant.entity.Merchant;
 import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.merchant.support.MerchantNameLookup;
 import com.locallife.order.readmodel.MerchantVerificationDaily;
 import com.locallife.order.readmodel.MerchantVerificationMapper;
 import com.locallife.settlement.entity.MerchantSettlement;
@@ -68,6 +69,7 @@ public class MerchantSettlementService {
     private final MerchantSettlementMapper settlementMapper;
     private final MerchantVerificationMapper verificationMapper;
     private final MerchantMapper merchantMapper;
+    private final MerchantNameLookup merchantNameLookup;
 
     @Value("${settlement.commission-rate:0.10}")
     private BigDecimal commissionRate;
@@ -126,9 +128,7 @@ public class MerchantSettlementService {
                         .orderByDesc(MerchantSettlement::getPeriodDate)
                         .orderByDesc(MerchantSettlement::getId));
 
-        Page<SettlementRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(result.getRecords().stream().map(this::toRow).toList());
-        return PageResult.of(out);
+        return PageResults.map(result, this::toRow);
     }
 
     /**
@@ -143,12 +143,12 @@ public class MerchantSettlementService {
         MerchantVerificationDaily month = verificationMapper.selectTotalsSince(merchantId, monthStart);
 
         return new Summary(
-                nvl(sum == null ? null : sum.getPendingAmount()),
-                nvl(sum == null ? null : sum.getPendingCount()),
-                nvl(sum == null ? null : sum.getPaidAmount()),
-                nvl(sum == null ? null : sum.getPaidCount()),
-                month == null ? 0L : nvl(month.getOrderCount()),
-                month == null ? BigDecimal.ZERO : nvl(month.getGrossAmount()));
+                amountOrZero(sum == null ? null : sum.getPendingAmount()),
+                countOrZero(sum == null ? null : sum.getPendingCount()),
+                amountOrZero(sum == null ? null : sum.getPaidAmount()),
+                countOrZero(sum == null ? null : sum.getPaidCount()),
+                month == null ? 0L : countOrZero(month.getOrderCount()),
+                month == null ? BigDecimal.ZERO : amountOrZero(month.getGrossAmount()));
     }
 
     /**
@@ -161,12 +161,10 @@ public class MerchantSettlementService {
         IPage<MerchantSettlement> result = settlementMapper.selectPage(query.toPage(),
                 adminFilter(merchantId, status, periodDate));
 
-        Map<Long, String> merchantNames = merchantNames(result.getRecords());
-        Page<AdminSettlementRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(result.getRecords().stream()
-                .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
-                .toList());
-        return PageResult.of(out);
+        Map<Long, String> merchantNames =
+                merchantNameLookup.lookup(result.getRecords(), MerchantSettlement::getMerchantId);
+        return PageResults.map(result,
+                row -> toAdminRow(row, merchantNames.get(row.getMerchantId())));
     }
 
     /**
@@ -181,7 +179,8 @@ public class MerchantSettlementService {
         requireStatus(status);
         List<MerchantSettlement> rows = settlementMapper.selectList(
                 adminFilter(merchantId, status, periodDate));
-        Map<Long, String> merchantNames = merchantNames(rows);
+        Map<Long, String> merchantNames =
+                merchantNameLookup.lookup(rows, MerchantSettlement::getMerchantId);
         return rows.stream()
                 .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
                 .toList();
@@ -212,7 +211,8 @@ public class MerchantSettlementService {
         wrapper.last("LIMIT " + size);
 
         List<MerchantSettlement> rows = settlementMapper.selectList(wrapper);
-        Map<Long, String> merchantNames = merchantNames(rows);
+        Map<Long, String> merchantNames =
+                merchantNameLookup.lookup(rows, MerchantSettlement::getMerchantId);
         return rows.stream()
                 .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
                 .toList();
@@ -258,7 +258,7 @@ public class MerchantSettlementService {
 
         // 只为「这次真会插入账单」的商家取费率：已存在账单、0 笔核销的店不需要查
         Set<Long> billableIds = aggregates.stream()
-                .filter(aggregate -> nvl(aggregate.getOrderCount()) > 0)
+                .filter(aggregate -> countOrZero(aggregate.getOrderCount()) > 0)
                 .map(MerchantVerificationDaily::getMerchantId)
                 .filter(Objects::nonNull)
                 .filter(merchantId -> !existing.contains(merchantId))
@@ -268,7 +268,7 @@ public class MerchantSettlementService {
         int generated = 0;
         int skipped = 0;
         for (MerchantVerificationDaily aggregate : aggregates) {
-            long orderCount = nvl(aggregate.getOrderCount());
+            long orderCount = countOrZero(aggregate.getOrderCount());
             if (orderCount <= 0) {
                 // GROUP BY 不会产生 0 笔，防御性处理：没有核销的商家不生成空账单
                 skipped++;
@@ -354,7 +354,7 @@ public class MerchantSettlementService {
 
     private MerchantSettlement build(LocalDate periodDate, MerchantVerificationDaily aggregate,
                                      long orderCount, BigDecimal rate) {
-        BigDecimal gross = nvl(aggregate.getGrossAmount()).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal gross = amountOrZero(aggregate.getGrossAmount()).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         BigDecimal commission = gross.multiply(rate).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         MerchantSettlement row = new MerchantSettlement();
         row.setMerchantId(aggregate.getMerchantId());
@@ -448,24 +448,11 @@ public class MerchantSettlementService {
                 row.getCreatedAt());
     }
 
-    /** 一次批量取商家名，避免每行回表；商家被删时名称为 null，前端回退成「商家 #id」。 */
-    private Map<Long, String> merchantNames(List<MerchantSettlement> rows) {
-        Set<Long> ids = rows.stream()
-                .map(MerchantSettlement::getMerchantId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return merchantMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName, (a, b) -> a));
-    }
-
-    private static long nvl(Long value) {
+    private static long countOrZero(Long value) {
         return value == null ? 0L : value;
     }
 
-    private static BigDecimal nvl(BigDecimal value) {
+    private static BigDecimal amountOrZero(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
     }
 }

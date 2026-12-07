@@ -3,24 +3,24 @@ package com.locallife.admin.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.support.PageResults;
+import com.locallife.common.support.SearchKeyword;
 import com.locallife.merchant.entity.Merchant;
 import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.merchant.support.MerchantNameLookup;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import com.locallife.review.entity.Review;
 import com.locallife.review.mapper.ReviewMapper;
-import com.locallife.user.entity.User;
-import com.locallife.user.mapper.UserMapper;
+import com.locallife.user.support.UserLookup;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -50,14 +50,14 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdminReviewService {
 
-    private static final int KEYWORD_MAX_LENGTH = 64;
     private static final Set<Integer> RATINGS = Set.of(
             Review.MIN_RATING, 2, 3, 4, Review.MAX_RATING);
 
     private final ReviewMapper reviewMapper;
     private final MerchantMapper merchantMapper;
     private final ProductMapper productMapper;
-    private final UserMapper userMapper;
+    private final MerchantNameLookup merchantNameLookup;
+    private final UserLookup userLookup;
 
     /** 评价行：含隐藏状态；商家名/商品名/用户昵称批量回填，目标被删时为 null。 */
     public record AdminReviewRow(
@@ -83,7 +83,7 @@ public class AdminReviewService {
                                            String keyword, PageQuery query) {
         requireRating(rating);
         requireStatus(status);
-        String kw = plainKeyword(keyword);
+        String kw = SearchKeyword.normalize(keyword);
 
         IPage<Review> result = reviewMapper.selectPage(query.toPage(),
                 new LambdaQueryWrapper<Review>()
@@ -95,15 +95,13 @@ public class AdminReviewService {
                         .orderByDesc(Review::getId));
 
         List<Review> reviews = result.getRecords();
-        Map<Long, String> merchantNames = merchantNames(reviews);
+        Map<Long, String> merchantNames =
+                merchantNameLookup.lookup(reviews, Review::getMerchantId);
         Map<Long, String> productTitles = productTitles(reviews);
-        Map<Long, String> nicknames = nicknames(reviews);
+        Map<Long, String> nicknames = userLookup.nicknames(reviews, Review::getUserId);
 
-        Page<AdminReviewRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(reviews.stream()
-                .map(row -> toRow(row, merchantNames, productTitles, nicknames))
-                .toList());
-        return PageResult.of(out);
+        return PageResults.map(result,
+                row -> toRow(row, merchantNames, productTitles, nicknames));
     }
 
     /**
@@ -129,8 +127,8 @@ public class AdminReviewService {
             throw new BizException(ResultCode.NOT_FOUND, "评价不存在");
         }
         refreshMerchantRating(updated.getMerchantId());
-        return toRow(updated, merchantNames(List.of(updated)),
-                productTitles(List.of(updated)), nicknames(List.of(updated)));
+        return toRow(updated, merchantNameLookup.lookup(List.of(updated), Review::getMerchantId),
+                productTitles(List.of(updated)), userLookup.nicknames(List.of(updated), Review::getUserId));
     }
 
     /**
@@ -176,18 +174,6 @@ public class AdminReviewService {
                 review.getCreatedAt());
     }
 
-    private Map<Long, String> merchantNames(List<Review> rows) {
-        Set<Long> ids = rows.stream()
-                .map(Review::getMerchantId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return merchantMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName, (a, b) -> a));
-    }
-
     private Map<Long, String> productTitles(List<Review> rows) {
         Set<Long> ids = rows.stream()
                 .map(Review::getProductId)
@@ -200,20 +186,6 @@ public class AdminReviewService {
                 .collect(Collectors.toMap(Product::getId, Product::getTitle, (a, b) -> a));
     }
 
-    /** 昵称缺失（用户被删或没填）时为 null，管理员看到的是真实数据，不套「匿名用户」。 */
-    private Map<Long, String> nicknames(List<Review> rows) {
-        Set<Long> ids = rows.stream()
-                .map(Review::getUserId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return userMapper.selectByIds(ids).stream()
-                .filter(u -> StringUtils.hasText(u.getNickname()))
-                .collect(Collectors.toMap(User::getId, u -> u.getNickname().trim(), (a, b) -> a));
-    }
-
     private static void requireRating(Integer rating) {
         if (rating != null && !RATINGS.contains(rating)) {
             throw new BizException(ResultCode.PARAM_ERROR, "评分不正确");
@@ -224,16 +196,5 @@ public class AdminReviewService {
         if (status != null && status != Review.STATUS_VISIBLE && status != Review.STATUS_HIDDEN) {
             throw new BizException(ResultCode.PARAM_ERROR, "评价状态不正确");
         }
-    }
-
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
     }
 }

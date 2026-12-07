@@ -2,16 +2,15 @@ package com.locallife.admin.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.support.PageResults;
+import com.locallife.common.support.SearchKeyword;
 import com.locallife.favorite.entity.UserFavorite;
 import com.locallife.favorite.mapper.UserFavoriteMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.merchant.support.MerchantNameLookup;
 import com.locallife.order.readmodel.MerchantOrder;
 import com.locallife.order.readmodel.MerchantOrderMapper;
 import com.locallife.review.entity.Review;
@@ -20,15 +19,12 @@ import com.locallife.user.entity.User;
 import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 平台后台的用户查询与禁用。
@@ -51,14 +47,13 @@ import java.util.stream.Collectors;
 public class AdminUserService {
 
     private static final int RECENT_ORDER_LIMIT = 5;
-    private static final int KEYWORD_MAX_LENGTH = 64;
     private static final String PHONE_MASK_FALLBACK = "***";
 
     private final UserMapper userMapper;
     private final MerchantOrderMapper merchantOrderMapper;
     private final ReviewMapper reviewMapper;
     private final UserFavoriteMapper userFavoriteMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantNameLookup merchantNameLookup;
 
     /**
      * 列表行：只给前端展示字段，<b>不包含 passwordHash</b>；手机号已脱敏。
@@ -106,7 +101,7 @@ public class AdminUserService {
                                          PageQuery query) {
         requireStatus(status);
         requireAdminFlag(admin);
-        String kw = plainKeyword(keyword);
+        String kw = SearchKeyword.normalize(keyword);
 
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<User>()
                 .select(User::getId, User::getPhone, User::getNickname,
@@ -119,10 +114,8 @@ public class AdminUserService {
                     .or().like(User::getNickname, kw));
         }
 
-        IPage<User> result = userMapper.selectPage(query.toPage(), wrapper);
-        Page<AdminUserRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
-        out.setRecords(result.getRecords().stream().map(AdminUserService::toRow).toList());
-        return PageResult.of(out);
+        return PageResults.map(userMapper.selectPage(query.toPage(), wrapper),
+                AdminUserService::toRow);
     }
 
     /**
@@ -152,7 +145,8 @@ public class AdminUserService {
                         .orderByDesc(MerchantOrder::getPaidAt)
                         .orderByDesc(MerchantOrder::getOrderNo)
                         .last("LIMIT " + RECENT_ORDER_LIMIT));
-        Map<Long, String> merchantNames = merchantNames(recent);
+        Map<Long, String> merchantNames =
+                merchantNameLookup.lookup(recent, MerchantOrder::getMerchantId);
 
         return new AdminUserDetail(
                 user.getId(),
@@ -222,18 +216,6 @@ public class AdminUserService {
         return user;
     }
 
-    private Map<Long, String> merchantNames(List<MerchantOrder> rows) {
-        Set<Long> ids = rows.stream()
-                .map(MerchantOrder::getMerchantId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return merchantMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName, (a, b) -> a));
-    }
-
     private static AdminUserRow toRow(User user) {
         return new AdminUserRow(
                 user.getId(),
@@ -270,16 +252,5 @@ public class AdminUserService {
         if (admin != null && admin != 0 && admin != 1) {
             throw new BizException(ResultCode.PARAM_ERROR, "管理员标记不正确");
         }
-    }
-
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
     }
 }
