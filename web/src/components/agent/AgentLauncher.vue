@@ -12,6 +12,15 @@ const open = ref(false)
 // 登录页和商户核销台不显示；其他 C 端页面都保留入口。
 const available = computed(() => route.path !== '/login' && !route.meta.merchant && !!auth.token)
 
+// 给页面让出右侧安全区：只有 C 端页面挂上 body.has-agent 才会生效，
+// 管理端不渲染本组件，商户端 available 为 false，都不会加这个类。
+function syncBodyClass() {
+  if (typeof document === 'undefined') return
+  document.body.classList.toggle('has-agent', available.value)
+}
+
+watch(available, syncBodyClass, { immediate: true })
+
 function launch() {
   if (!auth.token) {
     router.push({ path: '/login', query: { redirect: route.fullPath } })
@@ -31,8 +40,14 @@ function onOpenAgent() {
   launch()
 }
 
-onMounted(() => window.addEventListener('ll:open-agent', onOpenAgent))
-onBeforeUnmount(() => window.removeEventListener('ll:open-agent', onOpenAgent))
+onMounted(() => {
+  syncBodyClass()
+  window.addEventListener('ll:open-agent', onOpenAgent)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('ll:open-agent', onOpenAgent)
+  document.body.classList.remove('has-agent')
+})
 </script>
 
 <template>
@@ -44,7 +59,9 @@ onBeforeUnmount(() => window.removeEventListener('ll:open-agent', onOpenAgent))
       title="本地生活助手"
       @click="launch"
     >
-      <el-icon :size="22"><ChatDotRound /></el-icon>
+      <span class="agent-fab-icon">
+        <el-icon :size="15"><ChatDotRound /></el-icon>
+      </span>
       <span class="agent-fab-text">助手</span>
     </button>
 
@@ -53,54 +70,72 @@ onBeforeUnmount(() => window.removeEventListener('ll:open-agent', onOpenAgent))
 </template>
 
 <style scoped>
+/* 贴右边竖排小标签：只占 34px，落在页面 24px 外边距上，不会压住卡片里的按钮和价格 */
 .agent-fab {
   position: fixed;
-  right: 24px;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  right: 0;
+  bottom: 112px;
   z-index: 1500;
+  width: 34px;
+  min-height: 112px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 0;
+  border: 2px solid var(--ink);
+  border-right: 0;
+  border-radius: 0;
+  color: #fff;
+  background: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .18em;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.agent-fab-icon {
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 52px;
-  padding: 0 20px 0 17px;
-  border: 1px solid rgba(240, 217, 139, .55);
-  border-radius: 999px;
-  color: #241c05;
-  background: linear-gradient(135deg, var(--gold-2), var(--gold-4) 48%, var(--gold-2));
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .55), 0 0 0 1px rgba(217, 182, 78, .14),
-              inset 0 1px 0 rgba(255, 255, 255, .45);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .14em;
-  cursor: pointer;
-  transition: transform .2s ease, box-shadow .2s ease, filter .2s ease;
+  justify-content: center;
+  color: var(--ink);
+  background: var(--lime);
+  transition: background .16s ease, color .16s ease;
 }
-.agent-fab::after {
-  content: "";
-  position: absolute;
-  inset: -5px;
-  border-radius: inherit;
-  border: 1px solid rgba(217, 182, 78, .22);
-  pointer-events: none;
+.agent-fab-text {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  line-height: 1;
+  padding-top: 2px;
 }
 .agent-fab:hover {
-  transform: translateY(-2px);
-  filter: brightness(1.05);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, .62), 0 0 24px rgba(217, 182, 78, .22);
+  background: var(--lime);
+  color: var(--ink);
 }
-.agent-fab:active { transform: translateY(0); }
-.agent-fab-text { line-height: 1; }
+.agent-fab:hover .agent-fab-icon {
+  background: var(--ink);
+  color: var(--lime);
+}
+.agent-fab:active { transform: translateY(1px); }
 
-/* 1024/1280 这类窄桌面下，带文字的胶囊会压住右下角的内容（价格、按钮、输入框右端），
-   提前收成圆形图标；1440 以上保留带文字的版本。 */
-@media (max-width: 1100px) {
+@media (max-width: 640px) {
+  /* 手机上竖标签视觉太重：收成贴右下的 44px 方块，只留图标 */
   .agent-fab {
-    right: 16px;
-    bottom: calc(18px + env(safe-area-inset-bottom));
-    width: 52px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
     padding: 0;
+    gap: 0;
     justify-content: center;
+  }
+  .agent-fab-icon {
+    width: 24px;
+    height: 24px;
   }
   .agent-fab-text { display: none; }
 }

@@ -109,14 +109,11 @@ async function submit() {
 <template>
   <div class="login-screen">
     <section class="login-visual">
-      <div class="ornament"></div>
-      <div class="ornament ornament-sm"></div>
-
       <div class="login-copy">
-        <p class="eyebrow">Account Recovery</p>
+        <p class="eyebrow">账号找回 · 安全验证</p>
         <h1 class="login-quote">
           找回<br />
-          <span class="gold-text">登录密码</span>
+          <span class="accent-text">登录密码</span>
         </h1>
         <div class="rule"></div>
         <p class="login-note">
@@ -130,6 +127,7 @@ async function submit() {
           <li><span class="dot"></span>重置后旧密码立即失效</li>
         </ul>
       </div>
+      <p class="login-foot">本地生活 · 城市食单　第 37 期</p>
     </section>
 
     <section class="login-form">
@@ -146,9 +144,9 @@ async function submit() {
           </el-form-item>
 
           <el-form-item label="短信验证码">
-            <div style="display:flex;gap:10px;width:100%">
+            <div class="rp-code-row">
               <el-input v-model="form.code" placeholder="6 位数字" maxlength="6" size="large" style="flex:1" />
-              <button type="button" class="btn-ghost" style="white-space:nowrap"
+              <button type="button" class="btn-ghost rp-code-btn"
                       :disabled="countdown > 0 || sending" @click="requestCode">
                 {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
               </button>
@@ -167,7 +165,7 @@ async function submit() {
           </el-form-item>
         </el-form>
 
-        <button class="btn-gold" style="width:100%;margin-top:10px;padding:13px 22px"
+        <button type="button" class="btn-primary rp-submit"
                 :disabled="submitting" @click="submit">
           {{ submitting ? '提交中…' : '重置密码' }}
         </button>
@@ -181,8 +179,11 @@ async function submit() {
     <el-dialog v-model="captchaVisible" width="min(420px, calc(100vw - 32px))" align-center :show-close="false"
                class="captcha-dialog" :close-on-click-modal="false">
       <div class="cap-head">
-        <div class="cap-title">安全验证</div>
-        <div class="cap-sub">完成拼图以发送短信</div>
+        <div>
+          <div class="cap-title">安全验证</div>
+          <div class="cap-sub">完成拼图以发送短信</div>
+        </div>
+        <span class="cap-badge">滑块</span>
       </div>
       <!-- v-if：每次打开都重新挂载，避免上次「已验证」的状态和旧 captchaId 残留 -->
       <SliderCaptcha v-if="captchaVisible" @success="onSliderPass" />
@@ -191,41 +192,134 @@ async function submit() {
   </div>
 </template>
 
+<!-- 弹窗被 teleport 到 body，样式不能 scoped；与 Login.vue 保持同一套外观 -->
 <style>
-/* 和 Login.vue 的滑块弹窗保持同一套外观：本页可能先于登录页被直接打开 */
 .captcha-dialog {
-  background: linear-gradient(180deg, #16161a, #0c0c0f) !important;
-  border: 1px solid rgba(196, 158, 58, .25);
-  border-radius: 18px;
-  box-shadow: 0 40px 100px rgba(0, 0, 0, .8);
+  padding: 0 !important;
+  background: #fff !important;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  box-shadow: none;
 }
 .captcha-dialog .el-dialog__header { display: none; }
-.captcha-dialog .el-dialog__body { padding: 26px 26px 18px; }
-.cap-head { text-align: center; margin-bottom: 18px; }
-.cap-title { font-family: var(--font-serif); font-size: 20px; letter-spacing: .08em; }
-.cap-sub { margin-top: 6px; font-size: 12px; color: var(--text-3); letter-spacing: .12em; }
-.cap-foot {
-  text-align: center; margin-top: 14px; font-size: 12px;
-  color: var(--text-3); letter-spacing: .12em; cursor: pointer;
+.captcha-dialog .el-dialog__body { padding: 28px 28px 20px; }
+.captcha-dialog .cap-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 2px solid var(--ink);
 }
-.cap-foot:hover { color: var(--gold-3); }
+.captcha-dialog .cap-title { font-family: var(--font-display); font-size: 22px; letter-spacing: .02em; }
+.captcha-dialog .cap-sub { margin-top: 4px; font-size: 14px; line-height: 1.7; color: var(--ink-mute); }
+.captcha-dialog .cap-badge {
+  flex: 0 0 auto;
+  padding: 4px 12px;
+  border: 1.5px solid var(--ink);
+  background: var(--lime);
+  font-size: 12px;
+  font-weight: 700;
+}
+.captcha-dialog .cap-foot {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  font-size: 14px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.captcha-dialog .cap-foot:hover { color: var(--ink); box-shadow: inset 0 -2px 0 var(--lime); }
+@media (max-width: 430px) {
+  .captcha-dialog .el-dialog__body { padding: 20px 20px 16px; }
+}
 </style>
 
 <style scoped>
 .rp-sub {
-  margin: -14px 0 24px;
-  font-size: 12.5px;
-  line-height: 1.8;
-  color: var(--text-3);
-  letter-spacing: .04em;
+  margin: -8px 0 24px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink-mute);
 }
-.rp-links { display: flex; justify-content: center; margin-top: 16px; }
+.rp-code-row { display: flex; gap: 8px; width: 100%; }
+.rp-code-btn { white-space: nowrap; }
+.rp-submit {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 4px;
+  font-size: 16px;
+  letter-spacing: .18em;
+}
+.rp-links { display: flex; justify-content: center; margin-top: 20px; }
 .rp-link {
+  padding-bottom: 1px;
+  border-bottom: 2px solid transparent;
+  font-size: 14px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  transition: color .16s ease, border-color .16s ease;
+}
+.rp-link:hover { color: var(--ink); border-bottom-color: var(--lime); }
+
+:deep(.el-form-item) { margin-bottom: 18px; }
+:deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+:deep(.el-input__wrapper) { min-height: 46px; padding: 0 12px; }
+
+/* 与 Login.vue 同一套卡片：方角、2px 黑描边 */
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 36px 32px 32px;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
+}
+.login-tabs { margin-bottom: 24px; }
+/* 本页只有一个静态页签，不暗示可点 */
+.login-tab { cursor: default; }
+/* 黑底上的强调：白色文字保持可读，荧光绿只做下划粗线 */
+.login-quote .accent-text {
+  padding-bottom: 2px;
+  border-bottom: 10px solid var(--lime);
+  background: none;
+}
+/* 与 Login.vue 同一行页脚，锚住黑区下半部 */
+.login-foot {
+  position: absolute;
+  left: clamp(40px, 7vw, 110px);
+  bottom: 40px;
+  margin: 0;
   font-size: 12px;
   letter-spacing: .08em;
-  color: var(--text-3);
-  text-decoration: none;
-  transition: color .2s ease;
+  color: rgba(255, 255, 255, .5);
 }
-.rp-link:hover { color: var(--gold-4); }
+
+@media (max-width: 900px) {
+  .login-screen { grid-template-columns: 1fr; grid-template-rows: auto 1fr; align-content: start; }
+  .login-visual {
+    display: flex;
+    min-height: 0;
+    padding: 32px 24px 28px;
+    justify-content: flex-start;
+  }
+  .login-quote { margin-top: 16px; font-size: 40px; }
+  .rule { width: 48px; height: 2px; margin: 20px 0 0; }
+  .login-note, .login-points { display: none; }
+  .login-foot { display: none; }
+  .login-form { min-height: auto; padding: 32px 16px 48px; border-left: 0; }
+  .login-card { max-width: 420px; padding: 28px 24px 24px; }
+}
+@media (max-width: 430px) {
+  .login-visual { padding: 28px 20px 24px; }
+  .login-quote { font-size: 34px; }
+  .login-card { padding: 24px 18px 20px; }
+}
 </style>

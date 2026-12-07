@@ -112,15 +112,26 @@ onBeforeUnmount(() => {
     title="消息通知"
     size="min(420px, 92vw)"
     :append-to-body="true"
+    class="un-drawer"
   >
     <div class="un-toolbar">
       <div class="un-tabs">
-        <span class="chip" :class="{ 'chip-plain': tab !== 'unread' }" @click="pickTab('unread')">
+        <button
+          type="button"
+          class="chip un-tab"
+          :class="{ 'chip-plain': tab !== 'unread' }"
+          @click="pickTab('unread')"
+        >
           未读<span v-if="unreadCount" class="un-tab-count">{{ unreadCount }}</span>
-        </span>
-        <span class="chip" :class="{ 'chip-plain': tab !== 'all' }" @click="pickTab('all')">全部</span>
+        </button>
+        <button
+          type="button"
+          class="chip un-tab"
+          :class="{ 'chip-plain': tab !== 'all' }"
+          @click="pickTab('all')"
+        >全部</button>
       </div>
-      <button class="btn-text" :disabled="unreadCount === 0" @click="markAll">全部已读</button>
+      <button class="btn-text un-mark-all" :disabled="unreadCount === 0" @click="markAll">全部已读</button>
     </div>
 
     <PageState
@@ -153,38 +164,41 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 导航栏铃铛：黑底导航上的一块白贴纸；未读角标改用荧光绿方块 */
 .un-bell {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-2);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
   cursor: pointer;
-  transition: color .18s ease, border-color .18s ease, background .18s ease;
+  transition: background .16s ease, color .16s ease;
 }
-.un-bell:hover { color: var(--gold-4); border-color: var(--line-2); background: rgba(201, 162, 39, .08); }
-.un-bell.is-active { color: var(--gold-3); }
+.un-bell:hover { background: var(--lime); color: var(--ink); }
+.un-bell.is-active { color: var(--ink); }
 .un-badge {
   position: absolute;
-  top: -3px;
+  top: -6px;
   right: -6px;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
-  border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 16px;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 15px;
   text-align: center;
   letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .un-toolbar {
@@ -192,88 +206,145 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
 .un-tabs { display: flex; align-items: center; gap: 8px; }
-.un-tabs .chip { cursor: pointer; user-select: none; }
-.un-tab-count {
-  margin-left: 5px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(217, 182, 78, .16);
-  font-size: 10.5px;
-  line-height: 15px;
+.un-tab {
+  padding: 6px 14px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  cursor: pointer;
 }
+.un-tab.chip-plain { border-color: var(--ink); background: #fff; color: var(--ink); }
+.un-tab.chip-plain:hover { background: var(--lime); }
+.un-tab-count {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: #fff;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.un-mark-all { padding: 6px 0; font-size: 14px; }
 .un-toolbar .btn-text[disabled] { opacity: .35; cursor: not-allowed; }
 
 .un-list { list-style: none; margin: 0; padding: 0; }
 .un-item {
   position: relative;
-  padding: 16px 4px 15px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
+  padding: 16px 0 16px 20px;
+  border-bottom: 1px solid var(--line);
 }
+/* 未读标记：荧光绿小方块，和空态/贴纸同一套语言 */
 .un-item.is-unread::before {
   content: "";
   position: absolute;
   left: 0;
   top: 20px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--gold-3);
-  box-shadow: 0 0 8px rgba(217, 182, 78, .7);
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ink);
+  background: var(--lime);
 }
 .un-item-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 .un-type {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: .08em;
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .06);
+  padding: 2px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--ink);
   white-space: nowrap;
 }
-.un-type.type-refund { color: var(--text-2); border-color: rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .03); }
-.un-type.type-coupon { color: var(--ok); border-color: rgba(127, 174, 106, .3); background: rgba(127, 174, 106, .08); }
-.un-time { font-size: 10.5px; letter-spacing: .03em; color: var(--text-3); white-space: nowrap; }
+.un-time {
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .un-item-title {
-  margin: 10px 0 0;
-  font-family: var(--font-serif);
-  font-size: 15px;
-  letter-spacing: .03em;
-  color: var(--text-1);
+  margin: 12px 0 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: .02em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 .un-item-content {
-  margin: 7px 0 0;
-  font-size: 12px;
-  line-height: 1.8;
-  color: var(--text-2);
-  word-break: break-all;
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 .un-item-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   margin-top: 8px;
 }
 .un-ref {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 10.5px;
-  color: var(--text-3);
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
 }
-.un-read { padding: 2px 6px; font-size: 11.5px; }
-.un-more { text-align: center; margin-top: 22px; }
+.un-read { padding: 2px 0; font-size: 14px; }
+.un-more { text-align: center; margin-top: 24px; }
+
+@media (max-width: 430px) {
+  .un-toolbar { flex-wrap: wrap; }
+  .un-mark-all { margin-left: auto; }
+}
+</style>
+
+<!-- 抽屉 teleport 到 body，标题栏/关闭按钮只能走非 scoped；统一挂在 .un-drawer 下 -->
+<style>
+.un-drawer {
+  border-left: 2px solid var(--ink);
+  background: #fff;
+  box-shadow: none;
+}
+.un-drawer .el-drawer__header {
+  margin: 0;
+  padding: 20px 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.un-drawer .el-drawer__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: var(--ink);
+}
+.un-drawer .el-drawer__close-btn {
+  border-radius: 0;
+  color: var(--ink);
+  font-size: 18px;
+}
+.un-drawer .el-drawer__close-btn:hover { background: var(--lime); color: var(--ink); }
+.un-drawer .el-drawer__body { padding: 20px 24px 24px; }
+@media (max-width: 430px) {
+  .un-drawer .el-drawer__header { padding: 16px 20px; }
+  .un-drawer .el-drawer__body { padding: 16px 20px 20px; }
+}
 </style>

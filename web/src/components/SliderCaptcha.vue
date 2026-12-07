@@ -152,13 +152,14 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 
 <style scoped>
 .slider-captcha { width: 100%; }
+/* 拼图舞台：白/浅灰底 + 2px 黑描边，弹窗里是一块方角面板 */
 .sc-stage {
   position: relative;
   width: 100%;
-  border-radius: 10px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
   overflow: hidden;
-  background: #0b0b0e;
-  border: 1px solid rgba(196, 158, 58, .25);
+  background: var(--ink-4);
   user-select: none;
 }
 .sc-bg {
@@ -166,15 +167,15 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
   width: 100%; height: 100%; object-fit: cover; display: block;
 }
 /* 模板图里就是缺口那块的真实像素：直接平移，拖到位自然严丝合缝。
-   只加一圈金色描边 + 轻微提亮，不改内容。 */
+   只留一圈细白边 + 硬黑投影，不再用金色柔光。 */
 .sc-piece {
   position: absolute; top: 0; left: 0; z-index: 2;
   will-change: transform;
   filter:
-    drop-shadow(0 0 1.5px rgba(255, 250, 225, 1))
-    drop-shadow(0 0 3px rgba(224, 190, 90, .9))
-    drop-shadow(0 4px 10px rgba(0, 0, 0, .8))
-    brightness(1.05);
+    drop-shadow(0 0 1px #fff)
+    drop-shadow(0 0 2px rgba(10, 10, 10, .85))
+    drop-shadow(0 3px 4px rgba(10, 10, 10, .45))
+    brightness(1.03);
   transition: filter .3s ease;
 }
 .sc-piece.landed {
@@ -182,42 +183,57 @@ onBeforeUnmount(() => window.removeEventListener('resize', measure))
 }
 .sc-placeholder {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  color: var(--text-3); font-size: 12px; letter-spacing: .2em;
+  color: var(--ink-mute); font-size: 13px; letter-spacing: .08em;
 }
 .sc-passed {
   position: absolute; right: 8px; top: 8px;
-  border: none; border-radius: 999px; padding: 3px 10px;
-  background: rgba(127, 174, 106, .9); color: #07120a; font-size: 11px; font-weight: 700;
+  padding: 4px 8px;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
+/* 拖动条：白底黑描边，进度用荧光绿，滑块是墨黑方块 */
 .sc-bar {
-  position: relative; margin-top: 10px; height: 42px; border-radius: 999px;
-  background: rgba(255, 255, 255, .04);
-  border: 1px solid rgba(196, 158, 58, .22);
+  position: relative; margin-top: 12px; height: 48px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
   overflow: hidden;
 }
 .sc-fill {
   position: absolute; left: 0; top: 0; bottom: 0;
-  background: linear-gradient(90deg, rgba(217, 182, 78, .18), rgba(217, 182, 78, .05));
+  background: var(--lime);
 }
 .sc-thumb {
-  position: absolute; left: 0; top: 0; width: 42px; height: 42px;
+  position: absolute; left: 0; top: 0; width: 44px; height: 44px;
   display: flex; align-items: center; justify-content: center;
-  border-radius: 999px; cursor: grab; touch-action: none;
-  background: linear-gradient(135deg, #d9b64e, #f0d98b 50%, #b8922a);
-  color: #241c05; font-weight: 700; font-size: 16px;
-  box-shadow: 0 4px 14px rgba(201, 162, 39, .35);
+  border-radius: 0; cursor: grab; touch-action: none;
+  background: var(--ink);
+  color: #fff; font-weight: 700; font-size: 16px;
 }
-.sc-bar.done .sc-thumb { background: linear-gradient(135deg, #7fae6a, #a8cf93); cursor: default; }
+.sc-bar.done .sc-thumb { background: var(--lime); color: var(--ink); cursor: default; }
 .sc-tip {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 12px; letter-spacing: .12em; color: var(--text-3); pointer-events: none;
+  font-size: 13px; letter-spacing: .04em; color: var(--ink-soft); pointer-events: none;
 }
-.sc-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
-.sc-hint { font-size: 11px; color: var(--text-3); }
-.sc-err { font-size: 11px; color: #e07878; }
+.sc-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.sc-hint { font-size: 13px; color: var(--ink-mute); }
+.sc-err { font-size: 13px; color: var(--danger); }
 .sc-refresh {
-  background: none; border: none; color: var(--gold-3); font-size: 11px;
-  cursor: pointer; letter-spacing: .08em;
+  padding: 0 0 1px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid var(--lime);
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-family: var(--font-sans);
+  letter-spacing: .02em;
+  cursor: pointer;
 }
+.sc-refresh:hover { color: var(--ink); }
 .sc-refresh:disabled { opacity: .4; cursor: default; }
 </style>

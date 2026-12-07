@@ -22,23 +22,24 @@ defineProps({
 .empty-panel {
   padding: 56px 24px;
   text-align: center;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
-/* ◇ 字符实际只有 12px 左右且随字体变形，改用真正的菱形，和品牌标记同一形状 */
+/* 荧光绿方块小标记：和海报里的贴纸同一种语言，不再用柔光 */
 .empty-mark {
   display: block;
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
   margin: 0 auto;
   transform: rotate(45deg);
-  border: 1px solid var(--gold-3);
-  background: rgba(217, 182, 78, .10);
-  box-shadow: 0 0 22px rgba(217, 182, 78, .14);
-  opacity: .75;
+  border: 2px solid var(--ink);
+  background: var(--lime);
 }
 .empty-text {
-  margin: 18px 0 0;
-  color: var(--text-3);
-  letter-spacing: .16em;
-  font-size: 12px;
+  margin: 16px 0 0;
+  color: var(--ink-mute);
+  font-size: 14px;
+  line-height: 1.75;
+  letter-spacing: .02em;
 }
 </style>

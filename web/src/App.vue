@@ -107,12 +107,12 @@ function logout() {
 .fade-leave-to { opacity: 0; }
 
 .nav-user-name {
-  font-size: 12px;
-  color: var(--text-3);
+  font-size: 14px;
+  color: rgba(255, 255, 255, .82);
   text-decoration: none;
-  transition: color .2s ease;
+  transition: color .16s ease;
 }
-.nav-user-name:hover { color: var(--gold-4); }
+.nav-user-name:hover { color: var(--lime); }
 
 .nav-cart { display: inline-flex; align-items: center; gap: 7px; }
 .nav-cart-badge {

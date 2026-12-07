@@ -462,33 +462,46 @@ onMounted(() => load(true))
 </script>
 
 <template>
-  <div class="page">
-    <section style="padding:40px 0 26px">
-      <p class="eyebrow">Orders</p>
-      <h1 class="hero-title" style="font-size:clamp(30px,4vw,46px);margin-top:14px">
-        我的<span class="gold-text">订单</span>
-      </h1>
-      <p class="hero-sub">每一笔都留痕，每一步都可查。</p>
-    </section>
+  <div class="page orders-page">
+    <header class="page-head">
+      <div class="page-title-row">
+        <h1>我的<span class="accent-text">订单</span></h1>
+        <span class="eyebrow">共 {{ loading ? '—' : total }} 笔</span>
+      </div>
+      <p class="page-sub">每一笔都留痕，每一步都可查。待支付订单请留意支付截止时间。</p>
+    </header>
 
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap">
-      <span v-for="t in TABS" :key="t.value" class="chip"
-            :class="{ 'chip-plain': status !== t.value }"
-            style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
-      <button class="btn-ghost" style="margin-left:auto" @click="load(true)">刷新</button>
-      <span class="dim">共 {{ loading ? '—' : total }} 笔</span>
+    <div class="order-filter">
+      <div class="order-tabs" role="group" aria-label="按状态筛选订单">
+        <button
+          v-for="t in TABS"
+          :key="t.value"
+          type="button"
+          class="order-tab"
+          :class="{ on: status === t.value }"
+          :aria-pressed="status === t.value"
+          @click="pick(t.value)"
+        >{{ t.label }}</button>
+      </div>
+      <button type="button" class="btn-ghost btn-sm" @click="load(true)">刷新</button>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="还没有订单">
       <div class="order-list">
-        <article v-for="o in list" :key="o.orderNo" class="order-card"
-                 :class="{ 'is-pending': o.status === 10 }">
+        <article
+          v-for="o in list"
+          :key="o.orderNo"
+          class="order-card"
+          :class="{ 'is-pending': o.status === 10 }"
+        >
           <div class="order-card-head">
-            <div style="flex:1;min-width:0">
+            <div class="order-main">
               <h3 class="order-card-title">{{ orderSummary(o) }}</h3>
               <p class="order-card-meta">
-                {{ o.orderNo }} · 数量 {{ orderQuantity(o) }} · {{ fmtShort(o.createdAt) }}
-                <template v-if="o.status === 10"> · 截止 {{ fmtShort(o.payDeadline) }}</template>
+                <span class="oc-no">{{ o.orderNo }}</span>
+                <span>数量 ×{{ orderQuantity(o) }}</span>
+                <span>{{ fmtShort(o.createdAt) }} 下单</span>
+                <span v-if="o.status === 10" class="oc-deadline">截止 {{ fmtShort(o.payDeadline) }}</span>
               </p>
             </div>
             <span class="status-pill" :class="statusMap[o.status]?.cls">
@@ -497,179 +510,225 @@ onMounted(() => load(true))
           </div>
 
           <div class="order-card-foot">
-            <div class="order-card-amount"><small>¥</small>{{ o.payAmount }}</div>
-
+            <p class="oc-price">
+              <span class="oc-price-label">应付</span>
+              <span class="order-card-amount"><small>¥</small>{{ money(o.payAmount) }}</span>
+            </p>
             <div class="order-card-actions">
-              <button class="btn-text" @click="openDetail(o)">详情</button>
+              <button type="button" class="btn-text" @click="openDetail(o)">查看详情</button>
               <template v-if="o.status === 60">
-                <button v-if="reviewOf(o.orderNo)" class="btn-text" @click="openReview(o)">
-                  已评价
+                <button v-if="reviewOf(o.orderNo)" type="button" class="btn-text" @click="openReview(o)">
+                  查看评价
                 </button>
-                <button v-else class="btn-gold btn-sm" @click="openReview(o)">评价</button>
+                <button v-else type="button" class="btn-primary btn-sm" @click="openReview(o)">评价本单</button>
               </template>
               <template v-if="o.status === 10">
-                <button class="btn-text danger" @click="cancel(o)">取消</button>
-                <button class="btn-gold btn-sm" @click="goPay(o)">去支付</button>
+                <button type="button" class="btn-text danger" @click="cancel(o)">取消</button>
+                <button type="button" class="btn-primary btn-sm" @click="goPay(o)">去支付</button>
               </template>
             </div>
           </div>
         </article>
       </div>
 
-      <div v-if="hasMore" style="text-align:center;margin-top:26px">
+      <div v-if="hasMore" class="orders-more">
         <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
           {{ loadingMore ? '加载中…' : '加载更多' }}
         </button>
       </div>
     </PageState>
 
-    <el-drawer v-model="drawer" title="订单详情" size="min(440px, 92vw)">
-      <el-descriptions v-if="detail" :column="1" border>
-        <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
-        <el-descriptions-item label="套餐">{{ orderSummary(detail) }}</el-descriptions-item>
-        <el-descriptions-item label="数量">{{ orderQuantity(detail) }}</el-descriptions-item>
-        <el-descriptions-item label="原价">¥{{ detail.originalAmount }}</el-descriptions-item>
-        <el-descriptions-item label="优惠">−¥{{ detail.discountAmount }}</el-descriptions-item>
-        <el-descriptions-item label="应付">
-          <span style="font-family:var(--font-serif);color:var(--gold-4);font-size:18px">¥{{ detail.payAmount }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <span class="status-pill" :class="statusMap[detail.status]?.cls">{{ statusMap[detail.status]?.text }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item v-if="detail.refundStatus != null" label="退款状态">
-          <span class="status-pill" :class="'status-' + detail.status">
-            {{ REFUND_STATUS[detail.refundStatus] || detail.refundStatus }}
-          </span>
-        </el-descriptions-item>
-        <el-descriptions-item v-if="detail.refundStatus === 5" label="退款说明">
-          已转人工处理，具体到账结果以平台线下核对为准
-        </el-descriptions-item>
-        <el-descriptions-item v-if="detail.refundReason" label="退款原因">
-          {{ detail.refundReason === 'USER_CANCEL' ? '用户申请' : detail.refundReason }}
-        </el-descriptions-item>
-        <el-descriptions-item v-if="detail.refundedAt" label="退款时间">{{ fmt(detail.refundedAt) }}</el-descriptions-item>
-        <el-descriptions-item v-if="detail.refundLastError" label="失败原因">
-          <span style="color:var(--danger)">{{ detail.refundLastError }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="下单时间">{{ fmt(detail.createdAt) }}</el-descriptions-item>
-        <el-descriptions-item label="支付截止">{{ fmt(detail.payDeadline) }}</el-descriptions-item>
-      </el-descriptions>
-
-      <section v-if="detail" class="order-items">
-        <h3 class="order-items-title">菜品明细</h3>
-        <ul class="order-items-list">
-          <li v-for="(it, idx) in detailItemRows(detail)" :key="idx" class="order-item-row">
-            <div class="order-item-main">
-              <span class="order-item-name">{{ it.productTitle || '套餐' }}</span>
-              <span v-if="it.legacy" class="order-item-note">旧订单按套餐显示</span>
-            </div>
-            <span class="order-item-qty">
-              <template v-if="!it.legacy && it.price != null">¥{{ money(it.price) }} × </template>
-              {{ it.quantity ?? '—' }}
+    <el-drawer v-model="drawer" title="订单详情" class="order-drawer" size="min(460px, 94vw)">
+      <template v-if="detail">
+        <section class="drawer-summary">
+          <div class="ds-top">
+            <span class="status-pill" :class="statusMap[detail.status]?.cls">
+              {{ statusMap[detail.status]?.text || detail.status }}
             </span>
-            <span v-if="!it.legacy && it.amount != null" class="order-item-amount">
-              ¥{{ money(it.amount) }}
+            <span v-if="detail.status === 10" class="ds-deadline">
+              支付截止 {{ fmt(detail.payDeadline) }}
             </span>
-          </li>
-        </ul>
-      </section>
+          </div>
+          <div class="ds-price">
+            <span class="ds-label">应付</span>
+            <span class="ds-amount"><small>¥</small>{{ money(detail.payAmount) }}</span>
+          </div>
+        </section>
 
-      <VoucherCard v-if="voucher" :voucher="voucher" />
-      <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
-      <p v-else-if="voucherFailed" class="drawer-voucher-state is-error">券码加载失败，请关闭后重试</p>
+        <dl class="detail-grid">
+          <div class="dg-row">
+            <dt>订单号</dt>
+            <dd class="is-mono">{{ detail.orderNo }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>套餐</dt>
+            <dd>{{ orderSummary(detail) }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>数量</dt>
+            <dd class="is-num">{{ orderQuantity(detail) }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>原价</dt>
+            <dd class="is-num">¥{{ money(detail.originalAmount) }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>优惠</dt>
+            <dd class="is-num">−¥{{ money(detail.discountAmount) }}</dd>
+          </div>
+          <div class="dg-row is-strong">
+            <dt>应付</dt>
+            <dd class="is-num">¥{{ money(detail.payAmount) }}</dd>
+          </div>
+          <div v-if="detail.refundStatus != null" class="dg-row">
+            <dt>退款状态</dt>
+            <dd>{{ REFUND_STATUS[detail.refundStatus] || detail.refundStatus }}</dd>
+          </div>
+          <div v-if="detail.refundStatus === 5" class="dg-row">
+            <dt>退款说明</dt>
+            <dd>已转人工处理，具体到账结果以平台线下核对为准</dd>
+          </div>
+          <div v-if="detail.refundReason" class="dg-row">
+            <dt>退款原因</dt>
+            <dd>{{ detail.refundReason === 'USER_CANCEL' ? '用户申请' : detail.refundReason }}</dd>
+          </div>
+          <div v-if="detail.refundedAt" class="dg-row">
+            <dt>退款时间</dt>
+            <dd>{{ fmt(detail.refundedAt) }}</dd>
+          </div>
+          <div v-if="detail.refundLastError" class="dg-row">
+            <dt>失败原因</dt>
+            <dd class="is-danger">{{ detail.refundLastError }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>下单时间</dt>
+            <dd>{{ fmt(detail.createdAt) }}</dd>
+          </div>
+          <div class="dg-row">
+            <dt>支付截止</dt>
+            <dd>{{ fmt(detail.payDeadline) }}</dd>
+          </div>
+        </dl>
 
-      <section class="after-sale">
-        <div class="after-sale-head">
-          <h3>售后进度</h3>
-          <button type="button" class="btn-text" @click="contactSupport">联系客服</button>
-        </div>
-
-        <p v-if="afterSaleLoading" class="after-sale-state">售后信息加载中…</p>
-        <p v-else-if="afterSaleFailed" class="after-sale-state is-error">售后信息加载失败，请稍后重试</p>
-        <template v-else-if="afterSale">
-          <template v-if="afterSale.refund">
-            <p class="after-sale-reason">
-              <span class="after-sale-label">申请原因</span>
-              {{ afterSale.userReason ? reasonLabel(afterSale.userReason.code) : '未填写' }}
-              <span v-if="afterSale.userReason?.text" class="after-sale-note">
-                · {{ afterSale.userReason.text }}
+        <section class="drawer-block order-items">
+          <div class="drawer-block-head">
+            <h3>菜品明细</h3>
+            <span class="dim">共 {{ orderQuantity(detail) }} 件</span>
+          </div>
+          <ul class="order-items-list">
+            <li v-for="(it, idx) in detailItemRows(detail)" :key="idx" class="order-item-row">
+              <div class="order-item-main">
+                <span class="order-item-name">{{ it.productTitle || '套餐' }}</span>
+                <span v-if="it.legacy" class="order-item-note">旧订单按套餐显示</span>
+              </div>
+              <span class="order-item-qty">
+                <template v-if="!it.legacy && it.price != null">¥{{ money(it.price) }} × </template>
+                {{ it.quantity ?? '—' }}
               </span>
-            </p>
-            <p class="after-sale-reason">
-              <span class="after-sale-label">退款状态</span>
-              {{ REFUND_STATUS[afterSale.refund.status] || afterSale.refund.status }}
-            </p>
-            <p v-if="afterSale.refund.status === 5" class="after-sale-note">
-              已转人工处理，具体到账结果以平台线下核对为准
-            </p>
-            <ol class="after-sale-timeline">
-              <li v-for="item in afterSale.timeline" :key="item.key">
-                <span class="after-sale-dot" />
-                <div class="after-sale-item">
-                  <p>{{ item.text }}</p>
-                  <small v-if="item.time">{{ fmt(item.time) }}</small>
-                </div>
-              </li>
-            </ol>
+              <span v-if="!it.legacy && it.amount != null" class="order-item-amount">
+                ¥{{ money(it.amount) }}
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <VoucherCard v-if="voucher" :voucher="voucher" />
+        <p v-else-if="voucherLoading" class="drawer-voucher-state">券码加载中…</p>
+        <p v-else-if="voucherFailed" class="drawer-voucher-state is-error">券码加载失败，请关闭后重试</p>
+
+        <section class="drawer-block after-sale">
+          <div class="drawer-block-head">
+            <h3>售后进度</h3>
+            <button type="button" class="btn-text" @click="contactSupport">联系客服</button>
+          </div>
+
+          <p v-if="afterSaleLoading" class="block-state">售后信息加载中…</p>
+          <p v-else-if="afterSaleFailed" class="block-state is-error">售后信息加载失败，请稍后重试</p>
+          <template v-else-if="afterSale">
+            <template v-if="afterSale.refund">
+              <p class="after-sale-reason">
+                <span class="after-sale-label">申请原因</span>
+                {{ afterSale.userReason ? reasonLabel(afterSale.userReason.code) : '未填写' }}
+                <span v-if="afterSale.userReason?.text" class="after-sale-note">
+                  · {{ afterSale.userReason.text }}
+                </span>
+              </p>
+              <p class="after-sale-reason">
+                <span class="after-sale-label">退款状态</span>
+                {{ REFUND_STATUS[afterSale.refund.status] || afterSale.refund.status }}
+              </p>
+              <p v-if="afterSale.refund.status === 5" class="after-sale-note">
+                已转人工处理，具体到账结果以平台线下核对为准
+              </p>
+              <ol class="after-sale-timeline">
+                <li v-for="item in afterSale.timeline" :key="item.key">
+                  <span class="after-sale-dot" />
+                  <div class="after-sale-item">
+                    <p>{{ item.text }}</p>
+                    <small v-if="item.time">{{ fmt(item.time) }}</small>
+                  </div>
+                </li>
+              </ol>
+            </template>
+            <p v-else class="block-state">未申请售后</p>
           </template>
-          <p v-else class="after-sale-state">未申请售后</p>
-        </template>
-        <p v-else class="after-sale-state">未申请售后</p>
-      </section>
+          <p v-else class="block-state">未申请售后</p>
+        </section>
 
-      <section class="ticket-block">
-        <div class="ticket-block-head">
-          <h3>售后工单</h3>
-          <span class="ticket-block-hint">平台处理进度与回复</span>
-        </div>
-
-        <p v-if="ticketsLoading" class="ticket-state">工单加载中…</p>
-        <p v-else-if="ticketsFailed" class="ticket-state is-error">
-          工单加载失败
-          <button type="button" class="btn-text" @click="retryTickets">重试</button>
-        </p>
-        <div v-else-if="ticket" class="ticket-card">
-          <div class="ticket-card-head">
-            <span class="ticket-no">{{ ticket.ticketNo }}</span>
-            <span class="status-pill" :class="ticketStatusCls(ticket.status)">
-              {{ ticketStatusText(ticket.status) }}
-            </span>
-            <span class="ticket-type">{{ ticketTypeText(ticket.type) }}</span>
+        <section class="drawer-block ticket-block">
+          <div class="drawer-block-head">
+            <h3>售后工单</h3>
+            <span class="block-hint">平台处理进度与回复</span>
           </div>
-          <p class="ticket-line">
-            <span class="ticket-label">原因</span>{{ ticket.reason || '—' }}
+
+          <p v-if="ticketsLoading" class="block-state">工单加载中…</p>
+          <p v-else-if="ticketsFailed" class="block-state is-error">
+            工单加载失败
+            <button type="button" class="btn-text" @click="retryTickets">重试</button>
           </p>
-          <div v-if="ticket.adminReply" class="ticket-reply">
-            <span class="ticket-label">平台回复</span>
-            <p>{{ ticket.adminReply }}</p>
+          <div v-else-if="ticket" class="ticket-card">
+            <div class="ticket-card-head">
+              <span class="ticket-no">{{ ticket.ticketNo }}</span>
+              <span class="status-pill" :class="ticketStatusCls(ticket.status)">
+                {{ ticketStatusText(ticket.status) }}
+              </span>
+              <span class="ticket-type">{{ ticketTypeText(ticket.type) }}</span>
+            </div>
+            <p class="ticket-line">
+              <span class="ticket-label">原因</span>{{ ticket.reason || '—' }}
+            </p>
+            <div v-if="ticket.adminReply" class="ticket-reply">
+              <span class="ticket-label">平台回复</span>
+              <p>{{ ticket.adminReply }}</p>
+            </div>
+            <p class="ticket-time">
+              提交于 {{ fmt(ticket.createdAt) }}
+              <template v-if="ticket.updatedAt"> · 更新于 {{ fmt(ticket.updatedAt) }}</template>
+            </p>
           </div>
-          <p class="ticket-time">
-            提交于 {{ fmt(ticket.createdAt) }}
-            <template v-if="ticket.updatedAt"> · 更新于 {{ fmt(ticket.updatedAt) }}</template>
-          </p>
+          <div v-else class="ticket-empty">
+            <p class="block-state">还没有提交过售后工单，有问题可以在这里反馈。</p>
+            <button type="button" class="btn-ghost btn-sm" @click="openTicketDialog">
+              提交售后工单
+            </button>
+          </div>
+        </section>
+
+        <div v-if="detail.status === 10 || detail.status === 20 || detail.status === 60" class="drawer-actions">
+          <template v-if="detail.status === 10">
+            <button type="button" class="btn-primary" @click="goPay(detail)">去支付</button>
+            <button type="button" class="btn-ghost" @click="cancel(detail)">取消订单</button>
+          </template>
+          <template v-else-if="detail.status === 20">
+            <button type="button" class="btn-ghost" @click="applyRefund(detail)">申请退款</button>
+          </template>
+          <template v-else>
+            <button type="button" class="btn-primary" @click="openReview(detail)">
+              {{ reviewOf(detail.orderNo) ? '查看我的评价' : '评价本单' }}
+            </button>
+          </template>
         </div>
-        <div v-else class="ticket-empty">
-          <p class="ticket-state">还没有提交过售后工单，有问题可以在这里反馈。</p>
-          <button type="button" class="btn-ghost btn-sm" @click="openTicketDialog">
-            提交售后工单
-          </button>
-        </div>
-      </section>
-
-      <div v-if="detail && detail.status === 20" class="refund-action">
-        <button class="btn-text danger" @click="applyRefund(detail)">申请退款</button>
-      </div>
-
-      <div v-if="detail && detail.status === 60" class="review-action">
-        <button class="btn-gold btn-sm" @click="openReview(detail)">
-          {{ reviewOf(detail.orderNo) ? '查看我的评价' : '评价本单' }}
-        </button>
-      </div>
-
-      <div v-if="detail && detail.status === 10" style="margin-top:22px;display:flex;gap:10px">
-        <button class="btn-gold" style="flex:1" @click="goPay(detail)">去支付</button>
-        <button class="btn-ghost" style="flex:1" @click="cancel(detail)">取消订单</button>
-      </div>
+      </template>
     </el-drawer>
 
     <el-dialog v-model="refundDialog" title="申请退款" width="min(420px, 92vw)"
@@ -687,7 +746,7 @@ onMounted(() => load(true))
                     placeholder="可以补充说明退款原因，最多 200 字" />
         </el-form-item>
       </el-form>
-      <p class="refund-hint">退款将自动处理，请稍后查看订单；退款成功后券码失效。</p>
+      <p class="dialog-hint">退款将自动处理，请稍后查看订单；退款成功后券码失效。</p>
       <template #footer>
         <el-button :disabled="refundSubmitting" @click="refundDialog = false">再想想</el-button>
         <el-button type="primary" :loading="refundSubmitting" @click="submitRefund">
@@ -711,7 +770,7 @@ onMounted(() => load(true))
                     placeholder="请描述遇到的问题，1-500 字" />
         </el-form-item>
       </el-form>
-      <p class="ticket-hint">
+      <p class="dialog-hint">
         提交后平台会尽快处理，处理结果会展示在订单详情的「售后工单」区；工单不会改变退款申请状态。
       </p>
       <template #footer>
@@ -745,7 +804,7 @@ onMounted(() => load(true))
                       placeholder="说说这次到店体验，最多 500 字" />
           </el-form-item>
         </el-form>
-        <p class="review-hint">核销后才能评价，一单只能评价一次，提交后不可修改。</p>
+        <p class="dialog-hint">核销后才能评价，一单只能评价一次，提交后不可修改。</p>
       </template>
       <template #footer>
         <el-button v-if="reviewView" @click="reviewDialog = false">关闭</el-button>
@@ -761,116 +820,204 @@ onMounted(() => load(true))
 </template>
 
 <style scoped>
-/* 抽屉在手机上只有 ~360px 宽：标签列不折行，避免「订单号 / 下单时间 / 支付截止」被拆成两行 */
-:deep(.el-descriptions__label) { white-space: nowrap; }
+/* ---------- 页头 ---------- */
+.page-head {
+  padding: 0 0 24px;
+  border-bottom: 2px solid var(--ink);
+  margin-bottom: 24px;
+}
+.page-title-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: clamp(32px, 4vw, 46px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 640px;
+  color: var(--ink-mute);
+  font-size: 15px;
+  line-height: 1.8;
+}
 
-.drawer-voucher-state {
-  margin: 22px 0 0;
-  padding: 18px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-md);
-  color: var(--text-3);
-  font-size: 12.5px;
-  letter-spacing: .06em;
+/* ---------- 状态筛选 ---------- */
+.order-filter {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.order-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.order-tab {
+  padding: 8px 16px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .02em;
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.order-tab:hover { background: var(--lime); }
+.order-tab.on { background: var(--ink); color: #fff; }
+
+/* ---------- 订单卡 ---------- */
+.order-card { padding: 24px; }
+.order-main { flex: 1 1 auto; min-width: 0; }
+.order-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.oc-no {
+  flex: 0 0 auto;
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--ink-soft);
+  word-break: break-all;
+}
+.oc-deadline {
+  color: var(--ink);
+  font-weight: 700;
+  box-shadow: inset 0 -7px 0 var(--lime);
+}
+.oc-price {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+.oc-price-label {
+  font-size: 13px;
+  color: var(--ink-mute);
+}
+.orders-more {
+  margin-top: 24px;
   text-align: center;
 }
-.drawer-voucher-state.is-error {
-  color: var(--danger);
-  border-color: rgba(217, 83, 79, .3);
+
+/* ---------- 详情抽屉 ---------- */
+:deep(.el-drawer__header) {
+  margin: 0;
+  padding: 16px 24px;
+  border-bottom: 2px solid var(--ink);
+  color: var(--ink);
 }
-.after-sale {
-  margin-top: 22px;
-  padding: 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+:deep(.el-drawer__title) {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
 }
-.after-sale-head {
+:deep(.el-drawer__body) { padding: 24px; }
+
+.drawer-summary {
+  padding-bottom: 20px;
+  border-bottom: 2px solid var(--ink);
+}
+.ds-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  flex-wrap: wrap;
 }
-.after-sale-head h3 {
-  margin: 0;
+.ds-deadline {
   font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
 }
-.after-sale-state {
-  margin: 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-  letter-spacing: .04em;
-}
-.after-sale-state.is-error { color: var(--danger); }
-.after-sale-reason {
-  margin: 6px 0 0;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.7;
-}
-.after-sale-label {
-  display: inline-block;
-  min-width: 64px;
-  color: var(--text-3);
-  font-size: 12px;
-  letter-spacing: .06em;
-}
-.after-sale-note {
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.after-sale-timeline {
-  margin: 14px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.after-sale-timeline li {
-  position: relative;
+.ds-price {
   display: flex;
-  gap: 10px;
-  padding-bottom: 14px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
 }
-.after-sale-timeline li:last-child { padding-bottom: 0; }
-.after-sale-timeline li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 12px;
-  bottom: 0;
-  width: 1px;
-  background: var(--line-2);
+.ds-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: .08em;
 }
-.after-sale-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin-top: 5px;
-  border-radius: 50%;
-  background: var(--gold-4);
+.ds-amount {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
-.after-sale-item p {
+.ds-amount small {
+  margin-right: 4px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.detail-grid { margin: 8px 0 0; }
+.dg-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dg-row:last-child { border-bottom: 0; }
+.dg-row dt {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--ink-mute);
+}
+.dg-row dd {
   margin: 0;
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.6;
+  min-width: 0;
+  text-align: right;
+  font-size: 14px;
+  color: var(--ink);
+  line-height: 1.7;
+  word-break: break-word;
 }
-.after-sale-item small {
-  color: var(--text-3);
-  font-size: 11px;
-  letter-spacing: .04em;
+.dg-row .is-mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  word-break: break-all;
 }
-/* ---------- 售后工单 ---------- */
-.ticket-block {
-  margin-top: 22px;
-  padding: 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+.dg-row .is-num {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
-.ticket-block-head {
+.dg-row.is-strong dd { font-size: 16px; font-weight: 800; }
+.dg-row .is-danger { color: var(--danger); }
+
+.drawer-block {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 2px solid var(--ink);
+}
+.drawer-block-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -878,172 +1025,21 @@ onMounted(() => load(true))
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.ticket-block-head h3 {
+.drawer-block-head h3 {
   margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
-}
-.ticket-block-hint {
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  color: var(--text-3);
-}
-.ticket-state {
-  margin: 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.7;
-}
-.ticket-state.is-error { color: var(--danger); }
-.ticket-state .btn-text { margin-left: 6px; }
-.ticket-card {
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-sm);
-  background: rgba(255, 255, 255, .02);
-}
-.ticket-card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.ticket-no {
-  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 18px;
   letter-spacing: .02em;
-  color: var(--text-1);
-  word-break: break-all;
 }
-.ticket-type {
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-.ticket-line {
-  margin: 6px 0 0;
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.75;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ticket-label {
-  display: inline-block;
-  min-width: 56px;
-  margin-right: 4px;
-  color: var(--text-3);
-  font-size: 11.5px;
-  letter-spacing: .06em;
-}
-.ticket-reply {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-left: 2px solid var(--line-2);
-  border-radius: 0 var(--r-sm) var(--r-sm) 0;
-  background: rgba(201, 162, 39, .05);
-}
-.ticket-reply .ticket-label { display: block; margin: 0 0 4px; }
-.ticket-reply p {
+.block-hint,
+.block-state {
   margin: 0;
-  color: var(--text-1);
-  font-size: 12.5px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.ticket-time {
-  margin: 10px 0 0;
-  color: var(--text-3);
-  font-size: 11.5px;
-  letter-spacing: .04em;
-}
-.ticket-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-.ticket-empty .ticket-state { flex: 1 1 200px; }
-.status-pill.ticket-status-0 {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .10);
-}
-.status-pill.ticket-status-1 {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .05);
-  border-color: rgba(217, 182, 78, .24);
-}
-.status-pill.ticket-status-2 {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .10);
-  border-color: rgba(127, 174, 106, .30);
-}
-.status-pill.ticket-status-3 {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.ticket-hint {
-  margin: 2px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.refund-hint {
-  margin: 2px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.refund-action {
-  margin-top: 18px;
-  text-align: right;
-}
-.review-action {
-  margin-top: 18px;
-  text-align: right;
-}
-.review-view-text {
-  margin: 12px 0 0;
-  color: var(--text-2);
+  color: var(--ink-mute);
   font-size: 13px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.review-view-text.is-empty {
-  color: var(--text-3);
-}
-.review-view-time {
-  margin: 14px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
-  letter-spacing: .04em;
-}
-.review-hint {
-  margin: 2px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
   line-height: 1.7;
 }
-.order-items {
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
-}
-.order-items-title {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
-}
+.block-state.is-error { color: var(--danger); }
+.block-state .btn-text { margin-left: 4px; }
+
 .order-items-list {
   list-style: none;
   margin: 0;
@@ -1053,32 +1049,243 @@ onMounted(() => load(true))
   display: flex;
   align-items: baseline;
   gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 12.5px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
 }
-.order-item-row:last-child { border-bottom: none; }
+.order-item-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .order-item-main {
   display: flex;
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
 }
 .order-item-name {
-  color: var(--text-1);
+  color: var(--ink);
   line-height: 1.6;
   word-break: break-word;
 }
-.order-item-note { color: var(--text-3); font-size: 11px; }
-.order-item-qty { color: var(--text-2); white-space: nowrap; }
-.order-item-amount {
-  min-width: 76px;
-  text-align: right;
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 14px;
+.order-item-note { color: var(--ink-mute); font-size: 12px; }
+.order-item-qty {
+  color: var(--ink-soft);
+  font-size: 13px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.order-item-amount {
+  min-width: 88px;
+  text-align: right;
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 15px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-voucher-state {
+  margin: 24px 0 0;
+  padding: 16px;
+  border: 2px dashed var(--line-2);
+  color: var(--ink-mute);
+  font-size: 13px;
+  letter-spacing: .04em;
+  text-align: center;
+}
+.drawer-voucher-state.is-error {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+/* ---------- 售后进度 ---------- */
+.after-sale-reason {
+  margin: 8px 0 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.after-sale-label {
+  display: inline-block;
+  min-width: 64px;
+  color: var(--ink-mute);
+  font-size: 13px;
+}
+.after-sale-note {
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.after-sale-timeline {
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.after-sale-timeline li {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding-bottom: 16px;
+}
+.after-sale-timeline li:last-child { padding-bottom: 0; }
+.after-sale-timeline li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 12px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-2);
+}
+.after-sale-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  background: var(--ink);
+}
+.after-sale-timeline li:first-child .after-sale-dot { background: var(--lime); border: 1px solid var(--ink); }
+.after-sale-item p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.after-sale-item small {
+  color: var(--ink-mute);
+  font-size: 12px;
+  letter-spacing: .02em;
+}
+
+/* ---------- 售后工单 ---------- */
+.ticket-card {
+  padding: 16px;
+  border: 1px solid var(--line-2);
+  background: var(--ink-3);
+}
+.ticket-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.ticket-no {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--ink);
+  word-break: break-all;
+}
+.ticket-type {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.ticket-line {
+  margin: 4px 0 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ticket-label {
+  display: inline-block;
+  min-width: 56px;
+  margin-right: 4px;
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+.ticket-reply {
+  margin-top: 12px;
+  padding: 12px;
+  border-left: 4px solid var(--lime);
+  background: var(--ink-1);
+}
+.ticket-reply .ticket-label { display: block; margin: 0 0 4px; }
+.ticket-reply p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ticket-time {
+  margin: 12px 0 0;
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ticket-empty .block-state { flex: 1 1 200px; }
+
+.status-pill.ticket-status-0 { background: var(--lime); }
+.status-pill.ticket-status-1 { background: var(--ink); color: var(--lime); }
+.status-pill.ticket-status-2 { color: var(--ok); border-color: var(--ok); }
+.status-pill.ticket-status-3 { color: var(--ink-mute); border-color: var(--line-2); }
+
+.dialog-hint {
+  margin: 4px 0 0;
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+.drawer-actions > .btn-primary,
+.drawer-actions > .btn-ghost { flex: 1 1 140px; }
+
+/* ---------- 评价弹窗 ---------- */
+.review-view-text {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.review-view-text.is-empty { color: var(--ink-mute); }
+.review-view-time {
+  margin: 16px 0 0;
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 评价星星跟黑白体系：不用 Element Plus 默认金色 */
+:deep(.el-rate) {
+  --el-rate-fill-color: var(--ink);
+  --el-rate-void-color: var(--ink-4);
+  --el-rate-disabled-void-color: var(--ink-4);
+}
+
+@media (max-width: 640px) {
+  .order-filter {
+    gap: 12px;
+    justify-content: space-between;
+  }
+  .order-tabs { flex-basis: 100%; }
+  .order-filter > .btn-ghost { margin-left: auto; }
+  .order-tab { padding: 6px 12px; font-size: 13px; }
+  .order-card { padding: 16px; }
+  .order-card-actions { width: 100%; justify-content: flex-end; }
+  .oc-price { width: 100%; }
+  :deep(.el-drawer__body) { padding: 16px; }
+  .ds-amount { font-size: 34px; }
+  .dg-row { gap: 12px; }
+  .dg-row dd { max-width: 68%; }
 }
 </style>

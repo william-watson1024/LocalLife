@@ -162,7 +162,7 @@ function goOrderPage() {
       </div>
 
       <div class="agent-quote-badges">
-        <span class="agent-mini-chip is-gold">估算，未下单</span>
+        <span class="agent-mini-chip is-lime">估算，未下单</span>
         <span v-if="quote.inStock === false" class="agent-mini-chip is-danger">库存不足</span>
         <span v-else class="agent-mini-chip is-plain">库存 {{ quote.availableStock ?? '—' }}</span>
       </div>
@@ -209,48 +209,51 @@ function goOrderPage() {
 
 <style scoped>
 .agent-card {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, .028);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
   overflow: hidden;
 }
 .agent-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 11px;
-  border-bottom: 1px solid var(--line);
-  color: var(--text-3);
-  font-size: 10.5px;
-  letter-spacing: .13em;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--ink-3);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
 }
 .agent-card-head > span:last-child:not(:first-child) {
-  font-size: 10px;
-  letter-spacing: .04em;
-  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--ink-mute);
 }
 
 .agent-item {
   display: block;
   width: 100%;
-  padding: 10px 11px;
+  padding: 12px;
   border: none;
   background: transparent;
   color: inherit;
   font-family: var(--font-sans);
   text-align: left;
   cursor: pointer;
-  transition: background .18s ease;
+  transition: background .16s ease;
 }
-.agent-item + .agent-item { border-top: 1px solid rgba(196, 158, 58, .10); }
-.agent-item:hover { background: rgba(217, 182, 78, .055); }
+.agent-item + .agent-item { border-top: 1px solid var(--line); }
+.agent-item:hover { background: rgba(217, 255, 74, .22); }
 
 .agent-item-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .agent-item-row.is-foot { margin-top: 4px; align-items: center; }
@@ -259,36 +262,43 @@ function goOrderPage() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-1);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: .02em;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .01em;
 }
 .agent-item-side {
   flex: 0 0 auto;
-  color: var(--gold-4);
-  font-size: 11px;
-  letter-spacing: .04em;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.agent-item-side.is-muted { color: var(--text-3); }
+.agent-item-side.is-muted { color: var(--ink-mute); }
 .agent-item-meta {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
   margin-top: 4px;
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-size: 13px;
   line-height: 1.5;
 }
-.agent-item-meta s { color: var(--text-3); font-size: 10.5px; }
-.agent-price { color: var(--gold-4); font-family: var(--font-serif); font-size: 14px; font-weight: 600; }
+.agent-item-meta s { color: var(--ink-mute); font-size: 12px; }
+.agent-price {
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.01em;
+}
 .agent-item-sub {
   display: block;
   margin-top: 4px;
-  color: var(--text-3);
-  font-size: 11px;
-  line-height: 1.55;
+  color: var(--ink-mute);
+  font-size: 12px;
+  line-height: 1.6;
 }
 .agent-item-sub.is-clamp {
   display: -webkit-box;
@@ -296,108 +306,126 @@ function goOrderPage() {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.agent-item-dim { color: var(--text-3); font-size: 10.5px; }
-.agent-item-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.agent-item-dim { color: var(--ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agent-item-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .agent-item-link {
   display: block;
-  margin-top: 7px;
-  color: var(--gold-3);
-  font-size: 10.5px;
-  letter-spacing: .05em;
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .agent-mini-chip {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  padding: 2px 7px;
-  border: 1px solid rgba(217, 182, 78, .30);
-  border-radius: 999px;
-  background: rgba(217, 182, 78, .07);
-  color: var(--gold-4);
-  font-size: 10px;
-  line-height: 1.5;
-  letter-spacing: .04em;
+  padding: 1px 7px;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: .02em;
   white-space: nowrap;
 }
 .agent-mini-chip.is-plain {
-  border-color: rgba(255, 255, 255, .09);
-  background: rgba(255, 255, 255, .03);
-  color: var(--text-3);
+  border-color: var(--line-2);
+  background: var(--ink-1);
+  color: var(--ink-mute);
 }
-.agent-mini-chip.is-gold { color: var(--gold-4); }
+.agent-mini-chip.is-lime { background: var(--lime); color: var(--ink); }
 .agent-mini-chip.is-danger {
-  border-color: rgba(217, 83, 79, .35);
-  background: rgba(217, 83, 79, .08);
-  color: #e79a97;
+  border-color: var(--danger);
+  background: var(--ink-1);
+  color: var(--danger);
 }
 
 .agent-coupon {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 11px;
+  gap: 12px;
+  padding: 12px;
 }
-.agent-coupon + .agent-coupon { border-top: 1px solid rgba(196, 158, 58, .10); }
+.agent-coupon + .agent-coupon { border-top: 1px solid var(--line); }
 .agent-coupon-amount {
   flex: 0 0 auto;
   min-width: 48px;
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 22px;
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 800;
   line-height: 1;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
-.agent-coupon-amount small { font-size: 11px; margin-right: 1px; opacity: .85; }
-.agent-coupon-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.agent-coupon-threshold { color: var(--text-2); font-size: 11.5px; }
+.agent-coupon-amount small { font-size: 12px; margin-right: 1px; font-weight: 700; }
+.agent-coupon-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.agent-coupon-threshold { color: var(--ink-soft); font-size: 13px; }
 
-.agent-quote { padding: 10px 11px 11px; }
-.agent-quote-title { color: var(--text-1); font-size: 13px; font-weight: 500; }
-.agent-quote-meta { margin-top: 3px; color: var(--text-3); font-size: 10.5px; }
-.agent-quote-lines { margin-top: 8px; padding-top: 7px; border-top: 1px dashed var(--line); }
+.agent-quote { padding: 12px; }
+.agent-quote-title { color: var(--ink); font-size: 14px; font-weight: 600; }
+.agent-quote-meta { margin-top: 4px; color: var(--ink-mute); font-size: 12px; }
+.agent-quote-lines { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-2); }
 .agent-quote-lines > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 16px;
   padding: 2px 0;
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
+.agent-quote-lines > div > span:last-child { font-weight: 600; }
 .agent-quote-lines .is-total {
-  margin-top: 3px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(196, 158, 58, .10);
-  color: var(--text-1);
-  font-size: 12px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
 }
 .agent-quote-lines .is-total b {
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 18px;
-  font-weight: 600;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.02em;
 }
-.agent-quote-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.agent-quote-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 .agent-card-note {
-  margin: 7px 0 0;
-  color: var(--text-2);
-  font-size: 10.5px;
-  line-height: 1.6;
+  margin: 8px 0 0;
+  padding: 0 12px 12px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
 }
-.agent-card-note.is-dim { color: var(--text-3); }
+.agent-card-note.is-dim { color: var(--ink-mute); }
+.agent-quote .agent-card-note { padding: 0; }
 
-.agent-voucher { padding: 10px 11px 11px; }
-.agent-voucher-label { color: var(--text-1); font-size: 13px; font-weight: 500; }
+.agent-voucher { padding: 12px; }
+.agent-voucher-label { color: var(--ink); font-size: 14px; font-weight: 600; }
 .agent-link-btn {
-  margin-top: 8px;
+  margin: 8px 0 0;
   padding: 0;
   border: none;
   background: none;
-  color: var(--gold-3);
+  color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 11px;
-  letter-spacing: .04em;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
-.agent-link-btn:hover { color: var(--gold-4); }
+.agent-link-btn:hover { background: var(--lime); }
 </style>

@@ -32,30 +32,23 @@ async function copyCode() {
 <template>
   <section class="voucher" :class="{ 'is-used': verified }">
     <header class="voucher-head">
-      <div>
-        <p class="voucher-eyebrow">Voucher</p>
-        <h3 class="voucher-title">到店券</h3>
-      </div>
-      <span class="voucher-status" :class="statusClass">
-        <i class="voucher-dot"></i>{{ statusText }}
-      </span>
+      <span class="voucher-stamp">到店券</span>
+      <span class="voucher-status" :class="statusClass">{{ statusText }}</span>
     </header>
 
-    <div class="voucher-code-area">
-      <template v-if="voucher.voucherCode">
-        <p class="voucher-label">券码</p>
-        <div class="voucher-code-row">
-          <span class="voucher-code">{{ codeText }}</span>
-          <button type="button" class="voucher-copy" @click="copyCode">复制</button>
-        </div>
-      </template>
-      <div v-else class="voucher-code-empty">
-        <p>历史订单暂无券码</p>
-        <span>券码功能上线前的订单不补发</span>
+    <div v-if="hasCode" class="voucher-code-area">
+      <p class="voucher-label">券码</p>
+      <div class="voucher-code-row">
+        <span class="voucher-code">{{ codeText }}</span>
+        <button type="button" class="voucher-copy" @click="copyCode">复制</button>
       </div>
     </div>
+    <div v-else class="voucher-code-empty">
+      <p>这张订单没有券码</p>
+      <span>券码功能上线前的订单不补发，凭订单号到店核销</span>
+    </div>
 
-    <div class="voucher-tear"></div>
+    <div class="voucher-tear" aria-hidden="true"></div>
 
     <div class="voucher-summary">
       <span class="voucher-product">{{ voucher.productTitle }} × {{ voucher.quantity }}</span>
@@ -83,67 +76,61 @@ async function copyCode() {
 </template>
 
 <style scoped>
+/* 白底黑边的到店券：白页面、对话框、深色助手抽屉里都能立住 */
 .voucher {
   --voucher-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   position: relative;
   margin-top: 22px;
-  padding: 20px 20px 18px;
+  padding: 0;
   text-align: left;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-md);
-  background:
-    radial-gradient(340px 160px at 100% 0, rgba(217, 182, 78, .10), transparent 70%),
-    linear-gradient(180deg, rgba(217, 182, 78, .05), rgba(5, 5, 6, .18));
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
   overflow: hidden;
+  color: var(--ink);
 }
 
+/* ---------- 券头 ---------- */
 .voucher-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 16px 20px 0;
 }
-.voucher-eyebrow {
-  margin: 0;
-  font-size: 9px;
-  letter-spacing: .3em;
-  text-transform: uppercase;
-  color: var(--gold-3);
-  opacity: .8;
+.voucher-stamp {
+  display: inline-block;
+  padding: 3px 10px;
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.6;
 }
-.voucher-title {
-  margin: 6px 0 0;
-  font-size: 17px;
-  letter-spacing: .12em;
-}
-
 .voucher-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   flex: 0 0 auto;
-  padding: 4px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--line-2);
-  font-size: 11px;
-  letter-spacing: .1em;
+  padding: 2px 9px;
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  line-height: 1.6;
 }
-.voucher-status.is-ready { color: var(--gold-4); background: rgba(217, 182, 78, .10); }
-.voucher-status.is-used { color: var(--text-3); border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
-.voucher-status.is-empty { color: var(--text-3); border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
-.voucher-dot {
-  width: 5px;
-  height: 5px;
-  transform: rotate(45deg);
-  background: currentColor;
-}
+.voucher-status.is-ready { background: var(--lime); color: var(--ink); }
+.voucher-status.is-used { background: var(--ink-4); border-color: var(--line-2); color: var(--ink-mute); }
+.voucher-status.is-empty { border-color: var(--line-2); color: var(--ink-mute); }
 
-.voucher-code-area { margin-top: 20px; }
+/* ---------- 券码 ---------- */
+.voucher-code-area { padding: 16px 20px 0; }
 .voucher-label {
-  margin: 0 0 8px;
-  font-size: 10px;
-  letter-spacing: .24em;
-  color: var(--text-3);
+  margin: 0 0 6px;
+  font-size: 12px;
+  letter-spacing: .08em;
+  color: var(--ink-mute);
 }
 .voucher-code-row {
   display: flex;
@@ -153,151 +140,170 @@ async function copyCode() {
 }
 .voucher-code {
   font-family: var(--voucher-mono);
-  font-size: clamp(30px, 7.2vw, 42px);
-  line-height: 1.05;
-  letter-spacing: .08em;
-  color: var(--gold-5);
-  text-shadow: 0 0 24px rgba(217, 182, 78, .28);
+  font-size: clamp(28px, 7vw, 38px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: .06em;
+  color: var(--ink);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .voucher-copy {
   flex: 0 0 auto;
   padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line-2);
-  background: rgba(201, 162, 39, .07);
-  color: var(--gold-4);
-  font-size: 11.5px;
-  letter-spacing: .1em;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
   cursor: pointer;
-  transition: background .2s ease, border-color .2s ease;
+  transition: background .16s ease, color .16s ease;
 }
-.voucher-copy:hover { background: rgba(201, 162, 39, .14); border-color: var(--gold-3); }
+.voucher-copy:hover { background: var(--lime); color: var(--ink); }
 
 .voucher-code-empty {
-  margin: 0;
+  margin: 16px 20px 0;
   padding: 14px 12px;
-  border: 1px dashed rgba(255, 255, 255, .12);
-  border-radius: 10px;
+  border: 2px dashed var(--line-2);
   text-align: center;
 }
 .voucher-code-empty p {
   margin: 0;
-  color: var(--text-2);
-  font-size: 13px;
-  letter-spacing: .06em;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 700;
 }
 .voucher-code-empty span {
   display: block;
-  margin-top: 6px;
-  color: var(--text-3);
-  font-size: 11.5px;
-  letter-spacing: .04em;
+  margin-top: 4px;
+  color: var(--ink-mute);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
+/* ---------- 撕口 ---------- */
 .voucher-tear {
   position: relative;
-  margin: 20px -20px 16px;
-  border-top: 1px dashed var(--line-2);
+  margin-top: 16px;
+  border-top: 2px dashed var(--ink);
 }
 .voucher-tear::before,
 .voucher-tear::after {
   content: "";
   position: absolute;
-  top: -8px;
-  width: 14px;
-  height: 14px;
+  top: -9px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ink);
   border-radius: 50%;
-  background: var(--ink-2);
-  border: 1px dashed var(--line-2);
+  background: var(--ink-1);
 }
-.voucher-tear::before { left: -8px; }
-.voucher-tear::after { right: -8px; }
+.voucher-tear::before { left: -10px; }
+.voucher-tear::after { right: -10px; }
 
+/* ---------- 订单摘要 ---------- */
 .voucher-summary {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 14px;
+  padding: 14px 20px 0;
 }
 .voucher-product {
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
-  color: var(--text-1);
-  letter-spacing: .03em;
+  color: var(--ink-soft);
 }
 .voucher-amount {
   flex: 0 0 auto;
-  font-family: var(--font-serif);
-  font-size: 22px;
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 800;
   line-height: 1;
-  color: var(--gold-4);
+  letter-spacing: -.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.voucher-amount small { margin-right: 2px; font-size: 12px; opacity: .8; }
+.voucher-amount small { margin-right: 2px; font-size: 13px; font-weight: 700; }
 
+/* ---------- 门店 ---------- */
 .voucher-merchant {
-  margin-top: 16px;
+  margin: 16px 20px 0;
   padding-top: 14px;
-  border-top: 1px solid rgba(196, 158, 58, .12);
+  border-top: 1px solid var(--line);
 }
 .voucher-merchant-name {
-  margin: 0 0 8px;
-  font-family: var(--font-serif);
-  font-size: 14.5px;
-  letter-spacing: .04em;
-  color: var(--text-1);
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--ink);
 }
 .voucher-line {
-  margin: 5px 0 0;
-  font-size: 12px;
+  margin: 4px 0 0;
+  font-size: 13px;
   line-height: 1.8;
-  color: var(--text-2);
+  color: var(--ink-soft);
   word-break: break-word;
 }
 .voucher-line a {
-  color: var(--gold-4);
-  text-decoration: none;
-  border-bottom: 1px dotted var(--line-2);
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
-.voucher-sep { margin: 0 7px; color: var(--text-3); }
+.voucher-line a:hover { background: var(--lime); }
+.voucher-sep { margin: 0 6px; color: var(--ink-mute); }
 
+/* ---------- 使用说明 ---------- */
 .voucher-usage {
-  margin: 16px 0 0;
+  margin: 16px 20px 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, .03);
-  font-size: 11.5px;
-  line-height: 1.9;
-  color: var(--text-3);
+  border-left: 4px solid var(--lime);
+  background: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--ink-soft);
 }
 .voucher-usage-tag {
   display: inline-block;
   margin-right: 8px;
-  padding: 1px 6px;
-  border: 1px solid var(--line-2);
-  border-radius: 4px;
-  font-size: 10px;
-  letter-spacing: .08em;
-  color: var(--gold-4);
+  padding: 0 6px;
+  border: 1.5px solid var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  color: var(--ink);
+  vertical-align: 1px;
 }
 
 .voucher-verified-at {
-  margin: 12px 0 0;
-  font-size: 11px;
-  letter-spacing: .06em;
-  color: var(--text-3);
+  margin: 12px 20px 16px;
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
 }
+.voucher:not(.is-used) .voucher-verified-at { margin-bottom: 16px; }
+.voucher.is-used .voucher-code { color: var(--ink-mute); }
 
-.voucher.is-used .voucher-code {
-  color: var(--text-3);
-  text-shadow: none;
-}
+/* 顶部有 padding 的元素之外，底部统一留白 */
+.voucher > :last-child { margin-bottom: 16px; }
+.voucher > .voucher-usage:last-child { margin-bottom: 18px; }
 
 @media (max-width: 520px) {
-  .voucher { margin-top: 18px; padding: 16px 15px 15px; }
-  .voucher-code { letter-spacing: .05em; }
-  .voucher-tear { margin-left: -15px; margin-right: -15px; }
+  .voucher { margin-top: 18px; }
+  .voucher-head { padding: 14px 16px 0; }
+  .voucher-code-area { padding: 14px 16px 0; }
+  .voucher-code-empty { margin: 14px 16px 0; }
+  .voucher-summary { padding: 12px 16px 0; }
+  .voucher-merchant { margin: 14px 16px 0; }
+  .voucher-usage { margin: 14px 16px 0; }
+  .voucher-verified-at { margin: 12px 16px 14px; }
+  .voucher-code { letter-spacing: .04em; }
 }
 </style>

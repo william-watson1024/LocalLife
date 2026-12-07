@@ -131,51 +131,58 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px">
-      <button class="btn-ghost" @click="router.back()">返回</button>
-      <span class="dim">确认订单</span>
-    </div>
+  <div class="page ck-page">
+    <header class="page-head">
+      <button type="button" class="btn-text ck-back" @click="router.back()">← 返回</button>
+      <h1>确认<span class="accent-text">订单</span></h1>
+      <p class="page-sub">核对套餐、数量与优惠券；提交后 15 分钟内完成支付。</p>
+    </header>
 
     <PageState :loading="loading" :empty="!product" empty-text="套餐不存在或已下架">
       <div class="ck-grid">
-        <div>
-          <section class="panel" style="padding:28px">
-            <p class="eyebrow">Package</p>
-            <h1 style="font-size:26px;margin:12px 0 0">{{ product.title }}</h1>
-            <p class="muted" style="margin-top:10px;line-height:1.9">{{ product.description }}</p>
+        <div class="ck-main">
+          <section class="panel ck-product">
+            <p class="eyebrow">套餐</p>
+            <h2 class="ck-product-title">{{ product.title }}</h2>
+            <p class="ck-product-desc">{{ product.description }}</p>
 
-            <div style="display:flex;align-items:flex-end;gap:14px;margin-top:22px">
-              <span class="p-price"><small>¥</small>{{ Number(product.salePrice).toFixed(2) }}</span>
-              <span class="p-origin">¥{{ Number(product.originalPrice).toFixed(2) }}</span>
-              <span class="chip" :class="{ 'chip-plain': product.stock <= 0 }" style="margin-left:auto">
-                {{ product.stock > 0 ? '余 ' + product.stock : '售罄' }}
+            <div class="ck-product-foot">
+              <div class="ck-price-group">
+                <span class="p-price"><small>¥</small>{{ Number(product.salePrice).toFixed(2) }}</span>
+                <span class="p-origin">¥{{ Number(product.originalPrice).toFixed(2) }}</span>
+              </div>
+              <span class="chip" :class="{ 'chip-plain': product.stock <= 0 }">
+                {{ product.stock > 0 ? '余 ' + product.stock + ' 份' : '售罄' }}
               </span>
             </div>
           </section>
 
-          <section class="panel" style="padding:24px;margin-top:18px">
+          <section class="panel ck-block">
+            <div class="ck-block-head">
+              <h3>购买数量</h3>
+              <span class="ck-hint">当前 {{ quantity }} 份，小计 ¥{{ originalAmount.toFixed(2) }}</span>
+            </div>
             <div class="ck-row">
-              <span class="ck-label">购买数量</span>
+              <span class="ck-label">份数</span>
               <div class="ck-stepper">
-                <button type="button" :disabled="quantity <= 1" @click="quantity--">−</button>
+                <button type="button" aria-label="减少数量" :disabled="quantity <= 1" @click="quantity--">−</button>
                 <span>{{ quantity }}</span>
-                <button type="button" :disabled="quantity >= maxQuantity" @click="quantity++">＋</button>
+                <button type="button" aria-label="增加数量" :disabled="quantity >= maxQuantity" @click="quantity++">＋</button>
               </div>
             </div>
           </section>
 
-          <section class="panel" style="padding:24px;margin-top:18px">
-            <div style="display:flex;align-items:baseline;justify-content:space-between">
-              <h3 style="font-size:15px;margin:0">优惠券</h3>
-              <span class="dim">{{ usableCount }} 张可用于本单</span>
+          <section class="panel ck-block">
+            <div class="ck-block-head">
+              <h3>优惠券</h3>
+              <span class="ck-hint">{{ usableCount }} 张可用于本单</span>
             </div>
 
             <div class="ck-coupons">
               <button type="button" class="ck-coupon" :class="{ on: !selectedCouponId }"
                       @click="pickCoupon(null)">
                 <span class="ck-radio" :class="{ on: !selectedCouponId }"></span>
-                <span>不使用优惠券</span>
+                <span class="ck-coupon-plain">不使用优惠券</span>
               </button>
 
               <button v-for="v in couponViews" :key="v.coupon.id" type="button" class="ck-coupon"
@@ -192,43 +199,37 @@ onMounted(load)
                     </span>
                   </span>
                 </span>
-                <span class="dim ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
+                <span class="ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
               </button>
 
-              <p v-if="!couponViews.length" class="dim" style="margin:16px 0 0">
+              <p v-if="!couponViews.length" class="ck-empty">
                 还没有优惠券，去「优惠券」页领一张再来。
               </p>
             </div>
           </section>
         </div>
 
-        <aside>
-          <div class="panel" style="padding:26px;position:sticky;top:88px">
-            <p class="eyebrow">Summary</p>
+        <aside class="ck-aside">
+          <div class="panel ck-summary">
+            <h3 class="ck-summary-title">金额明细</h3>
 
             <div class="ck-line"><span>原价</span><span>¥{{ originalAmount.toFixed(2) }}</span></div>
             <div class="ck-line">
               <span>优惠</span>
-              <span :style="{ color: discountAmount ? 'var(--ok)' : 'var(--text-3)' }">
-                −¥{{ discountAmount.toFixed(2) }}
-              </span>
+              <span :class="{ 'is-discount': discountAmount }">−¥{{ discountAmount.toFixed(2) }}</span>
             </div>
 
-            <div class="hairline" style="margin:18px 0"></div>
-
-            <div class="ck-line ck-total">
+            <div class="ck-total">
               <span>应付</span>
               <b>¥{{ payAmount.toFixed(2) }}</b>
             </div>
 
-            <button class="btn-gold" style="width:100%;margin-top:22px;padding:13px 22px"
+            <button class="btn-primary ck-submit"
                     :disabled="submitting || product.stock <= 0" @click="submit">
               {{ product.stock <= 0 ? '已售罄' : submitting ? '提交中…' : '提交订单' }}
             </button>
 
-            <p class="dim" style="margin-top:16px;line-height:1.9">
-              下单后 15 分钟内未支付会自动关闭，库存与优惠券一并退回。
-            </p>
+            <p class="ck-note">下单后 15 分钟内未支付会自动关闭，库存与优惠券一并退回。</p>
           </div>
         </aside>
       </div>
@@ -237,75 +238,311 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* ---------- 页头 ---------- */
+.page-head {
+  padding: 0 0 24px;
+  border-bottom: 2px solid var(--ink);
+  margin-bottom: 24px;
+}
+.ck-back {
+  padding: 0 0 4px;
+  margin-bottom: 8px;
+  color: var(--ink-mute);
+}
+.page-head h1 {
+  margin: 0;
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 8px 0 0;
+  max-width: 640px;
+  color: var(--ink-mute);
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+/* ---------- 布局 ---------- */
 .ck-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
   align-items: start;
 }
-.ck-row { display: flex; align-items: center; justify-content: space-between; }
-.ck-label { font-size: 13px; color: var(--text-2); letter-spacing: .08em; }
+
+/* ---------- 套餐 ---------- */
+.ck-product { padding: 24px; }
+.ck-product-title {
+  margin: 12px 0 0;
+  font-size: 28px;
+  line-height: 1.35;
+  letter-spacing: .01em;
+}
+.ck-product-desc {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.9;
+}
+.ck-product-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 2px solid var(--ink);
+}
+.ck-price-group {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 分块 ---------- */
+.ck-block {
+  padding: 20px 24px;
+  margin-top: 16px;
+}
+.ck-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.ck-block-head h3 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: .02em;
+}
+.ck-hint {
+  font-size: 13px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.ck-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ck-label {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
 
 .ck-stepper {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  overflow: hidden;
+  flex: 0 0 auto;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
 .ck-stepper button {
-  width: 36px; height: 34px;
-  border: none; background: transparent;
-  color: var(--gold-4); font-size: 15px; cursor: pointer;
-  transition: background .2s ease;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .16s ease;
 }
-.ck-stepper button:hover:not(:disabled) { background: rgba(201, 162, 39, .1); }
+.ck-stepper button:hover:not(:disabled) { background: var(--lime); }
 .ck-stepper button[disabled] { opacity: .3; cursor: not-allowed; }
-.ck-stepper span { min-width: 46px; text-align: center; font-size: 14px; }
-
-.ck-coupons { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
-.ck-coupon {
-  display: flex; align-items: center; gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, .02);
-  color: var(--text-1);
-  font-size: 13px; text-align: left; cursor: pointer;
-  transition: border-color .2s ease, background .2s ease;
+.ck-stepper span {
+  min-width: 40px;
+  border-left: 2px solid var(--ink);
+  border-right: 2px solid var(--ink);
+  line-height: 28px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
-.ck-coupon:hover:not(:disabled) { border-color: var(--line-2); background: rgba(201, 162, 39, .05); }
-.ck-coupon.on { border-color: var(--gold-3); background: rgba(201, 162, 39, .10); }
+
+/* ---------- 优惠券 ---------- */
+.ck-coupons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ck-coupon {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid var(--line-2);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease;
+}
+.ck-coupon:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink-3);
+}
+.ck-coupon.on {
+  border-color: var(--ink);
+  background: var(--lime-soft);
+  box-shadow: inset 4px 0 0 var(--ink);
+}
 .ck-coupon.off { opacity: .45; cursor: not-allowed; }
 
 .ck-radio {
-  width: 14px; height: 14px; flex: 0 0 14px;
-  border-radius: 50%;
-  border: 1px solid var(--line-2);
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  position: relative;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
-.ck-radio.on {
-  border-color: var(--gold-3);
-  background: radial-gradient(circle, var(--gold-3) 0 40%, transparent 46%);
+.ck-radio.on { background: var(--ink); }
+.ck-radio.on::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  background: var(--lime);
 }
 
-.ck-coupon-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
-.ck-coupon-main b { font-family: var(--font-serif); font-size: 18px; color: var(--gold-4); flex: 0 0 auto; }
-.ck-coupon-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ck-coupon-plain { font-weight: 600; }
+.ck-coupon-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ck-coupon-main b {
+  flex: 0 0 auto;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ck-coupon-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .ck-coupon-name {
-  color: var(--text-1); font-size: 13px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.ck-coupon-sub { color: var(--text-3); font-size: 12px; }
-.ck-coupon-note { flex: 0 0 auto; text-align: right; }
+.ck-coupon-sub {
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.ck-coupon-note {
+  flex: 0 0 auto;
+  max-width: 40%;
+  font-size: 12px;
+  color: var(--ink-mute);
+  text-align: right;
+  line-height: 1.5;
+}
+.ck-empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-mute);
+}
 
-.ck-line {
-  display: flex; align-items: baseline; justify-content: space-between;
-  padding: 7px 0; font-size: 13px; color: var(--text-2);
+/* ---------- 金额 ---------- */
+.ck-summary {
+  position: sticky;
+  top: 88px;
+  padding: 24px;
 }
-.ck-total { font-size: 14px; color: var(--text-1); }
-.ck-total b { font-family: var(--font-serif); font-size: 30px; color: var(--gold-4); }
+.ck-summary-title {
+  margin: 0 0 16px;
+  font-size: 20px;
+  letter-spacing: .02em;
+}
+.ck-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+.ck-line > span:last-child {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ck-line .is-discount { color: var(--ok); }
+.ck-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 2px solid var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+.ck-total b {
+  padding: 2px 8px;
+  background: var(--lime);
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.ck-submit {
+  width: 100%;
+  margin-top: 24px;
+  padding: 13px 22px;
+  font-size: 16px;
+}
+.ck-note {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
 
 @media (max-width: 900px) {
   .ck-grid { grid-template-columns: 1fr; }
+  .ck-summary { position: static; }
+}
+@media (max-width: 640px) {
+  .page-head { align-items: flex-start; }
+  .ck-product { padding: 20px; }
+  .ck-product-title { font-size: 24px; }
+  .ck-block { padding: 16px 20px; }
+  .ck-summary { padding: 20px; }
+  .ck-coupon {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .ck-coupon-note {
+    max-width: none;
+    width: 100%;
+    text-align: left;
+    padding-left: 28px;
+  }
+  .ck-total b { font-size: 28px; }
 }
 </style>

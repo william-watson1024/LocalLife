@@ -24,51 +24,52 @@ defineEmits(['toggle'])
 </template>
 
 <style scoped>
+/* 方角贴纸按钮：白底黑描边；收藏后翻成荧光绿，不用圆角和柔光 */
 .fav-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  width: 34px;
-  height: 34px;
+  gap: 8px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border-radius: 50%;
-  border: 1px solid var(--line-2);
-  background: rgba(5, 5, 6, .62);
-  color: var(--text-2);
-  font-size: 13px;
-  letter-spacing: .06em;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-size: 14px;
+  letter-spacing: .02em;
   cursor: pointer;
-  backdrop-filter: blur(6px);
-  transition: color .2s ease, border-color .2s ease, background .2s ease, transform .2s ease;
+  transition: background .16s ease, color .16s ease;
 }
 .fav-btn:hover {
-  color: var(--gold-4);
-  border-color: var(--gold-3);
-  transform: translateY(-1px);
+  background: var(--lime);
+  color: var(--ink);
 }
 .fav-btn.is-active {
-  color: var(--gold-4);
-  border-color: var(--gold-3);
-  background: rgba(201, 162, 39, .14);
+  background: var(--lime);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.fav-btn.is-active:hover {
+  background: var(--ink);
+  color: var(--lime);
 }
 .fav-btn:disabled {
-  opacity: .55;
+  opacity: .4;
   cursor: wait;
-  transform: none;
 }
 .fav-btn.has-label {
   width: auto;
   height: auto;
   padding: 8px 16px;
-  border-radius: 999px;
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: 600;
 }
 .fav-heart {
   font-size: 16px;
   line-height: 1;
 }
-.fav-btn.is-active .fav-heart {
-  color: var(--gold-4);
-  text-shadow: 0 0 14px rgba(217, 182, 78, .5);
-}
+.fav-btn.is-active .fav-heart { color: inherit; }
 </style>

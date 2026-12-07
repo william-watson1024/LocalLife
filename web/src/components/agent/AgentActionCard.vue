@@ -223,7 +223,7 @@ onBeforeUnmount(() => {
   <section class="agent-action" :class="'is-' + status.toLowerCase()">
     <header class="agent-action-head">
       <div class="agent-action-title">
-        <p>待确认下单</p>
+        <p class="agent-action-kicker">待确认下单</p>
         <h4>{{ productTitle }}</h4>
       </div>
       <span class="agent-action-status" :class="statusClass">{{ statusText }}</span>
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
 
     <div v-if="executed" class="agent-action-done">
       <p>订单已创建<template v-if="orderNo"> · <span class="agent-action-order">{{ orderNo }}</span></template></p>
-      <button type="button" class="btn-gold btn-sm" @click="goPay">
+      <button type="button" class="btn-primary btn-sm" @click="goPay">
         {{ payUrl ? '去支付' : '查看订单' }}
       </button>
     </div>
@@ -262,7 +262,7 @@ onBeforeUnmount(() => {
     <div v-else class="agent-action-buttons">
       <button
         type="button"
-        class="btn-gold btn-sm"
+        class="btn-primary btn-sm"
         :disabled="!canConfirm"
         @click="confirm"
       >{{ confirmLabel }}</button>
@@ -279,112 +279,122 @@ onBeforeUnmount(() => {
 <style scoped>
 .agent-action {
   width: 100%;
-  padding: 12px;
-  border: 1px solid rgba(217, 182, 78, .38);
-  border-radius: 13px;
-  background:
-    linear-gradient(135deg, rgba(217, 182, 78, .10), rgba(217, 182, 78, .02) 58%),
-    rgba(255, 255, 255, .02);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .04);
+  padding: 16px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
 }
 .agent-action.is-executed,
 .agent-action.is-cancelled,
-.agent-action.is-expired { border-color: var(--line); background: rgba(255, 255, 255, .025); }
+.agent-action.is-expired { border-color: var(--line-2); }
 
 .agent-action-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 .agent-action-title { min-width: 0; }
-.agent-action-title p {
+.agent-action-kicker {
+  display: inline-block;
   margin: 0;
-  color: var(--gold-3);
-  font-size: 9.5px;
-  letter-spacing: .22em;
-  text-transform: uppercase;
+  padding: 2px 8px;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: .06em;
 }
 .agent-action-title h4 {
-  margin: 5px 0 0;
-  color: var(--text-1);
-  font-family: var(--font-serif);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.45;
-  letter-spacing: .02em;
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .01em;
 }
 .agent-action-status {
   flex: 0 0 auto;
   padding: 2px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  font-size: 10px;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  font-size: 11px;
+  font-weight: 700;
   line-height: 1.6;
-  letter-spacing: .05em;
+  letter-spacing: .04em;
   white-space: nowrap;
 }
-.agent-action-status.is-pending { color: var(--gold-4); background: rgba(217, 182, 78, .08); }
-.agent-action-status.is-ok { color: var(--ok); border-color: rgba(127, 174, 106, .32); background: rgba(127, 174, 106, .08); }
-.agent-action-status.is-muted { color: var(--text-3); border-color: rgba(255, 255, 255, .09); background: rgba(255, 255, 255, .03); }
-.agent-action-status.is-danger { color: #e79a97; border-color: rgba(217, 83, 79, .3); background: rgba(217, 83, 79, .08); }
+.agent-action-status.is-pending { background: var(--lime); color: var(--ink); }
+.agent-action-status.is-ok { background: var(--ink); color: var(--lime); }
+.agent-action-status.is-muted { border-color: var(--line-2); color: var(--ink-mute); }
+.agent-action-status.is-danger { border-color: var(--danger); color: var(--danger); }
 
 .agent-action-meta {
-  margin: 6px 0 0;
-  color: var(--text-3);
-  font-size: 10.5px;
-  letter-spacing: .03em;
+  margin: 8px 0 0;
+  color: var(--ink-mute);
+  font-size: 13px;
+  letter-spacing: .02em;
 }
 
 .agent-action-lines {
-  margin-top: 9px;
-  padding-top: 7px;
-  border-top: 1px dashed var(--line);
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-2);
 }
 .agent-action-lines > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 16px;
   padding: 2px 0;
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
+.agent-action-lines > div > span:last-child { font-weight: 600; }
 .agent-action-lines .is-total {
-  margin-top: 3px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(196, 158, 58, .10);
-  color: var(--text-1);
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
 }
 .agent-action-lines .is-total b {
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 19px;
-  font-weight: 600;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.02em;
 }
 
 .agent-action-note {
   margin: 8px 0 0;
-  color: var(--text-2);
-  font-size: 10.5px;
-  line-height: 1.6;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.7;
 }
 .agent-action-expiry {
-  margin: 3px 0 0;
-  color: var(--text-3);
-  font-size: 10.5px;
-  line-height: 1.6;
+  margin: 4px 0 0;
+  color: var(--ink-mute);
+  font-size: 12px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
 }
-.agent-action-expiry.is-expired { color: #e79a97; }
+.agent-action-expiry.is-expired { color: var(--danger); }
 
 .agent-action-error {
   margin: 8px 0 0;
-  padding: 6px 8px;
-  border: 1px solid rgba(217, 83, 79, .26);
-  border-radius: 8px;
-  background: rgba(217, 83, 79, .07);
-  color: #e79a97;
-  font-size: 11px;
-  line-height: 1.6;
+  padding: 8px 10px;
+  border: 1.5px solid var(--danger);
+  border-left-width: 6px;
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .agent-action-buttons,
@@ -392,21 +402,22 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 11px;
+  margin-top: 12px;
 }
-.agent-action-buttons .btn-gold { flex: 1 1 auto; }
+.agent-action-buttons .btn-primary { flex: 1 1 auto; }
 .agent-action-buttons .btn-ghost { flex: 0 0 auto; }
 
 .agent-action-done { flex-wrap: wrap; justify-content: space-between; }
 .agent-action-done p {
   margin: 0;
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-size: 13px;
   line-height: 1.6;
 }
 .agent-action-order {
-  color: var(--text-3);
-  font-size: 10.5px;
-  letter-spacing: .03em;
+  color: var(--ink-mute);
+  font-size: 12px;
+  letter-spacing: .02em;
+  word-break: break-all;
 }
 </style>

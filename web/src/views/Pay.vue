@@ -145,19 +145,29 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <div class="page">
+  <div class="page pay-page">
     <div class="pay-head">
-      <button class="btn-text" @click="router.back()">← 返回</button>
-      <span class="dim">支付</span>
+      <button type="button" class="btn-text pay-back" @click="router.back()">← 返回</button>
+      <span class="pay-head-tag">收银台</span>
     </div>
 
     <PageState :loading="loading" :empty="!order" empty-text="订单不存在">
-      <section class="pay-receipt panel">
-        <p class="eyebrow">Payment</p>
-        <h1 class="pay-title">{{ payTitle }}</h1>
-        <p class="pay-sub">{{ order.orderNo }} · 数量 {{ payQuantity }}</p>
+      <section class="pay-receipt">
+        <header class="pay-receipt-head">
+          <p class="eyebrow">
+            {{ order.status === 10 ? (expired ? '已超时' : '待支付') : '支付回执' }}
+          </p>
+          <h1 class="pay-title">{{ payTitle }}</h1>
+          <p class="pay-sub">
+            <span class="pay-no">{{ order.orderNo }}</span>
+            <span>数量 {{ payQuantity }}</span>
+          </p>
+        </header>
 
-        <div class="pay-amount"><small>¥</small>{{ Number(order.payAmount).toFixed(2) }}</div>
+        <div class="pay-amount-row">
+          <span class="pay-amount-label">应付金额</span>
+          <div class="pay-amount"><small>¥</small>{{ Number(order.payAmount).toFixed(2) }}</div>
+        </div>
 
         <!-- 待支付 -->
         <template v-if="pending">
@@ -169,25 +179,27 @@ onBeforeUnmount(() => clearInterval(timer))
             <div class="pay-bar" :class="{ urgent: remains <= 60 }"><i :style="{ width: percent + '%' }"></i></div>
           </div>
 
-          <button class="btn-gold pay-cta" :disabled="paying" @click="pay">
+          <button class="btn-primary pay-cta" :disabled="paying" @click="pay">
             {{ paying ? '处理中…' : '确认支付' }}
           </button>
-          <button class="pay-link" @click="cancel">取消订单</button>
+          <div class="pay-cancel-row">
+            <button type="button" class="btn-text" @click="cancel">取消订单</button>
+          </div>
 
           <p class="pay-note">mock 渠道：后端会签一条回调报文，走的是真实的回调处理链路。</p>
         </template>
 
         <!-- 已超时 -->
         <template v-else-if="expired">
-          <div class="pay-badge muted-badge">已超时</div>
+          <div class="pay-badge is-muted">已超时</div>
           <p class="pay-note">库存与优惠券已退回，需要的话重新下单即可。</p>
-          <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">返回订单</button>
+          <button class="btn-ghost pay-orders" @click="router.replace('/orders')">返回订单</button>
         </template>
 
         <!-- 已支付 / 已核销 -->
         <template v-else-if="order.status === 20 || order.status === 60">
-          <div class="pay-badge" :class="order.status === 60 ? 'used-badge' : 'ok-badge'">
-            {{ order.status === 60 ? '✓ 已核销' : '✓ 支付成功' }}
+          <div class="pay-badge" :class="order.status === 60 ? 'is-used' : 'is-ok'">
+            {{ order.status === 60 ? '已核销' : '支付成功' }}
           </div>
           <p class="pay-note">
             <template v-if="order.status === 60">
@@ -197,28 +209,28 @@ onBeforeUnmount(() => clearInterval(timer))
           </p>
 
           <VoucherCard v-if="voucher" :voucher="voucher" />
-          <p v-else-if="voucherFailed" class="pay-voucher-pending is-error">券码加载失败，请刷新重试</p>
-          <p v-else class="pay-voucher-pending">券码加载中…</p>
+          <p v-else-if="voucherFailed" class="pay-voucher-state is-error">券码加载失败，请刷新重试</p>
+          <p v-else class="pay-voucher-state">券码加载中…</p>
 
           <button class="btn-ghost pay-orders" @click="router.replace('/orders')">查看订单</button>
         </template>
 
         <!-- 退款中 / 已退款 -->
         <template v-else-if="order.status === 70 || order.status === 80">
-          <div class="pay-badge muted-badge">{{ order.status === 70 ? '退款中' : '已退款' }}</div>
+          <div class="pay-badge is-muted">{{ order.status === 70 ? '退款中' : '已退款' }}</div>
           <p class="pay-note">
             <template v-if="order.status === 80">
               {{ order.refundedAt ? String(order.refundedAt).replace('T', ' ').slice(0, 19) + ' 退款完成' : '退款已完成' }}
             </template>
             <template v-else>退款将自动处理，请稍后查看订单。</template>
           </p>
-          <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">查看订单</button>
+          <button class="btn-ghost pay-orders" @click="router.replace('/orders')">查看订单</button>
         </template>
 
         <!-- 已取消 / 异常 -->
         <template v-else>
-          <div class="pay-badge muted-badge">{{ closedText }}</div>
-          <button class="btn-ghost" style="margin-top:18px" @click="router.replace('/orders')">返回订单</button>
+          <div class="pay-badge is-muted">{{ closedText }}</div>
+          <button class="btn-ghost pay-orders" @click="router.replace('/orders')">返回订单</button>
         </template>
       </section>
     </PageState>
@@ -229,137 +241,170 @@ onBeforeUnmount(() => clearInterval(timer))
 .pay-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  max-width: 460px;
-  margin: 26px auto 0;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 480px;
+  margin: 0 auto;
 }
-.pay-head .btn-text { padding-left: 0; }
+.pay-back { padding-left: 0; }
+.pay-head-tag {
+  font-size: 12px;
+  letter-spacing: .14em;
+  color: var(--ink-mute);
+}
 
 .pay-receipt {
+  --pay-pad: 32px;
   position: relative;
-  max-width: 460px;
-  margin: 26px auto 0;
-  padding: 40px 36px 32px;
-  text-align: center;
-  overflow: hidden;
+  max-width: 480px;
+  margin: 24px auto 0;
+  padding: var(--pay-pad);
+  background: var(--ink-1);
+  border: 2px solid var(--ink);
+  box-shadow: var(--sh-hard);
 }
-/* 顶部一道细金线，像小票的压边 */
-.pay-receipt::before {
-  content: "";
-  position: absolute;
-  left: 50%; top: 0;
-  width: 120px; height: 1px;
-  transform: translateX(-50%);
-  background: linear-gradient(90deg, transparent, var(--gold-3), transparent);
-}
-
+.pay-receipt-head { min-width: 0; }
 .pay-title {
-  font-size: 19px;
-  margin: 14px 0 0;
-  letter-spacing: .03em;
-  line-height: 1.5;
-}
-.pay-sub { margin: 8px 0 0; font-size: 12px; color: var(--text-3); letter-spacing: .06em; }
-
-.pay-amount {
-  margin-top: 26px;
-  font-family: var(--font-serif);
-  font-size: 56px;
-  line-height: 1;
-  color: var(--gold-4);
+  margin: 16px 0 0;
+  font-size: 26px;
+  line-height: 1.35;
   letter-spacing: .01em;
+  word-break: break-word;
 }
-.pay-amount small { font-size: 24px; margin-right: 3px; opacity: .8; }
+.pay-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  color: var(--ink-mute);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.pay-no {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  word-break: break-all;
+}
 
-.pay-clock { margin-top: 30px; text-align: left; }
+.pay-amount-row {
+  margin: 24px calc(var(--pay-pad) * -1) 0;
+  padding: 20px var(--pay-pad);
+  background: var(--ink);
+  color: #fff;
+}
+.pay-amount-label {
+  display: block;
+  font-size: 12px;
+  letter-spacing: .16em;
+  color: rgba(255, 255, 255, .62);
+}
+.pay-amount {
+  margin-top: 4px;
+  font-size: 56px;
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -.03em;
+  color: var(--lime);
+  font-variant-numeric: tabular-nums;
+}
+.pay-amount small {
+  margin-right: 4px;
+  font-size: 24px;
+  font-weight: 700;
+  opacity: .85;
+}
+
+.pay-clock { margin-top: 24px; }
 .pay-clock-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 12px;
-  letter-spacing: .08em;
-  color: var(--text-3);
+  gap: 16px;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 .pay-clock-row b {
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .04em;
-  color: var(--gold-4);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .pay-bar {
   margin-top: 12px;
-  height: 3px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, .10);
+  height: 10px;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
   overflow: hidden;
 }
 .pay-bar i {
   display: block;
   height: 100%;
-  border-radius: 3px;
-  background: linear-gradient(90deg, var(--gold-2), var(--gold-4));
-  box-shadow: 0 0 8px rgba(217, 182, 78, .35);
+  background: var(--lime);
   transition: width .9s linear;
 }
-.pay-bar.urgent i {
-  background: linear-gradient(90deg, #9e3a35, var(--danger));
-  box-shadow: 0 0 8px rgba(217, 83, 79, .3);
-}
+.pay-bar.urgent i { background: var(--danger); }
 
-.pay-cta { width: 100%; margin-top: 28px; padding: 13px 22px; }
-
-.pay-link {
-  margin-top: 14px;
-  border: none;
-  background: none;
-  color: var(--text-3);
-  font-size: 12.5px;
-  letter-spacing: .08em;
-  cursor: pointer;
-  transition: color .2s ease;
+.pay-cta {
+  width: 100%;
+  margin-top: 24px;
+  padding: 13px 22px;
+  font-size: 16px;
 }
-.pay-link:hover { color: var(--danger); }
+.pay-cancel-row {
+  margin-top: 12px;
+  text-align: center;
+}
+.pay-cancel-row .btn-text { color: var(--ink-mute); }
+.pay-cancel-row .btn-text:hover { color: var(--danger); }
 
 .pay-note {
-  margin: 18px 0 0;
-  font-size: 11.5px;
-  line-height: 1.9;
-  color: var(--text-3);
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-mute);
 }
 
-.pay-voucher-pending {
-  margin: 22px 0 0;
-  padding: 18px;
-  border: 1px dashed var(--line-2);
-  border-radius: var(--r-md);
-  color: var(--text-3);
-  font-size: 12.5px;
-  letter-spacing: .06em;
+.pay-voucher-state {
+  margin: 24px 0 0;
+  padding: 16px;
+  border: 2px dashed var(--line-2);
+  color: var(--ink-mute);
+  font-size: 13px;
+  letter-spacing: .04em;
+  text-align: center;
 }
-.pay-voucher-pending.is-error {
+.pay-voucher-state.is-error {
   color: var(--danger);
-  border-color: rgba(217, 83, 79, .3);
+  border-color: var(--danger);
 }
 
-.pay-orders { margin-top: 24px; }
+.pay-orders {
+  margin-top: 24px;
+  width: 100%;
+}
 
 .pay-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 26px;
-  padding: 7px 18px;
-  border-radius: 999px;
-  font-size: 13px;
-  letter-spacing: .1em;
-  border: 1px solid var(--line-2);
+  margin-top: 24px;
+  padding: 8px 16px;
+  border: 2px solid var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .08em;
 }
-.ok-badge { color: var(--ok); border-color: rgba(127, 174, 106, .35); background: rgba(127, 174, 106, .08); }
-.used-badge { color: var(--gold-4); border-color: rgba(217, 182, 78, .35); background: rgba(217, 182, 78, .08); }
-.muted-badge { color: var(--text-3); border-color: rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .03); }
+.pay-badge.is-ok { background: var(--ink); color: #fff; }
+.pay-badge.is-used { background: var(--lime); color: var(--ink); }
+.pay-badge.is-muted { border-color: var(--line-2); color: var(--ink-mute); }
 
 @media (max-width: 520px) {
-  .pay-receipt { margin-top: 12px; padding: 32px 22px 26px; }
-  .pay-amount { font-size: 46px; }
+  .pay-receipt { --pay-pad: 24px; margin-top: 16px; }
+  .pay-title { font-size: 22px; }
+  .pay-amount { font-size: 44px; }
+  .pay-amount small { font-size: 20px; }
+  .pay-cta { font-size: 15px; }
 }
 </style>

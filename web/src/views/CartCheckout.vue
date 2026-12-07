@@ -257,11 +257,12 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page">
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:26px">
-      <button class="btn-ghost" @click="router.push('/cart')">返回购物车</button>
-      <span class="dim">确认订单</span>
-    </div>
+  <div class="page cc-page">
+    <header class="page-head">
+      <button type="button" class="btn-text cc-back" @click="router.push('/cart')">← 购物车</button>
+      <h1>确认<span class="accent-text">订单</span></h1>
+      <p class="page-sub">核对菜品、优惠券与金额；提交后会创建订单并跳转支付。</p>
+    </header>
 
     <div v-if="loadFailed && !loading" class="cc-error panel">
       <p>结算信息加载失败，请检查网络后重试</p>
@@ -275,42 +276,40 @@ onMounted(load)
         </div>
 
         <div class="cc-grid">
-          <div>
-            <section class="panel" style="padding:28px">
-              <p class="eyebrow">Cart Checkout</p>
+          <div class="cc-main">
+            <section class="panel cc-merchant-panel">
+              <p class="eyebrow">到店自取</p>
               <div class="cc-merchant">
-                <h1 style="font-size:26px;margin:12px 0 0">{{ group.merchantName || '商家' }}</h1>
+                <h2>{{ group.merchantName || '商家' }}</h2>
                 <span class="chip" :class="{ 'chip-plain': !isOpen }">
                   {{ Number(group.openStatus) === 1 ? '营业中' : (Number(group.openStatus) === 2 ? '已停业' : '待开业') }}
                 </span>
               </div>
-              <p class="muted" style="margin-top:10px">
-                共 {{ totalItems }} 件，菜品与数量以购物车为准。
-              </p>
+              <p class="cc-merchant-note">共 {{ totalItems }} 件，菜品与数量以购物车为准。</p>
 
               <ul class="cc-items">
                 <li v-for="item in group.items" :key="item.cartItemId || item.productId" class="cc-item">
                   <div class="cc-item-main">
                     <span class="cc-item-title">{{ item.productTitle }}</span>
-                    <span v-if="stockWarning(item)" class="cc-stock-warn">{{ stockWarning(item) }}</span>
                     <span class="cc-item-price">¥{{ money(item.price) }} × {{ item.quantity }}</span>
+                    <span v-if="stockWarning(item)" class="cc-stock-warn">{{ stockWarning(item) }}</span>
                   </div>
                   <span class="cc-item-amount">¥{{ money(item.amount) }}</span>
                 </li>
               </ul>
             </section>
 
-            <section v-if="isOpen" class="panel" style="padding:24px;margin-top:18px">
-              <div style="display:flex;align-items:baseline;justify-content:space-between">
-                <h3 style="font-size:15px;margin:0">优惠券</h3>
-                <span class="dim">{{ couponsLoading ? '加载中…' : usableCount + ' 张可用于本单' }}</span>
+            <section v-if="isOpen" class="panel cc-block">
+              <div class="cc-block-head">
+                <h3>优惠券</h3>
+                <span class="cc-hint">{{ couponsLoading ? '加载中…' : usableCount + ' 张可用于本单' }}</span>
               </div>
 
               <div class="cc-coupons">
                 <button type="button" class="cc-coupon" :class="{ on: !selectedCouponId }"
                         :disabled="quoting || submitting" @click="pickCoupon(null)">
                   <span class="cc-radio" :class="{ on: !selectedCouponId }"></span>
-                  <span>不使用优惠券</span>
+                  <span class="cc-coupon-plain">不使用优惠券</span>
                 </button>
 
                 <button v-for="v in couponViews" :key="v.coupon.id" type="button" class="cc-coupon"
@@ -327,10 +326,10 @@ onMounted(load)
                       </span>
                     </span>
                   </span>
-                  <span class="dim cc-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
+                  <span class="cc-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
                 </button>
 
-                <p v-if="!couponsLoading && !couponViews.length" class="dim" style="margin:16px 0 0">
+                <p v-if="!couponsLoading && !couponViews.length" class="cc-empty">
                   还没有优惠券，去「优惠券」页领一张再来。
                 </p>
                 <p v-if="couponReason" class="cc-coupon-reason">{{ couponReason }}</p>
@@ -338,27 +337,23 @@ onMounted(load)
             </section>
           </div>
 
-          <aside>
-            <div class="panel" style="padding:26px;position:sticky;top:88px">
-              <p class="eyebrow">Summary</p>
+          <aside class="cc-aside">
+            <div class="panel cc-summary">
+              <h3 class="cc-summary-title">金额明细</h3>
 
               <div class="cc-line"><span>原价</span><span>¥{{ money(originalAmount) }}</span></div>
               <div class="cc-line">
                 <span>优惠</span>
-                <span :style="{ color: discountAmount ? 'var(--ok)' : 'var(--text-3)' }">
-                  −¥{{ money(discountAmount) }}
-                </span>
+                <span :class="{ 'is-discount': discountAmount }">−¥{{ money(discountAmount) }}</span>
               </div>
               <div class="cc-line">
                 <span>库存</span>
-                <span :style="{ color: quote && !inStock ? 'var(--danger)' : 'var(--text-2)' }">
+                <span :class="{ 'is-danger': quote && !inStock }">
                   {{ isOpen ? (quote ? (inStock ? '充足' : '部分不足') : '核算中') : '暂不可下单' }}
                 </span>
               </div>
 
-              <div class="hairline" style="margin:18px 0"></div>
-
-              <div class="cc-line cc-total">
+              <div class="cc-total">
                 <span>应付</span>
                 <b>¥{{ money(payAmount) }}</b>
               </div>
@@ -372,7 +367,7 @@ onMounted(load)
                 部分菜品库存不足，请回购物车调整数量
               </p>
 
-              <button class="btn-gold" style="width:100%;margin-top:22px;padding:13px 22px"
+              <button class="btn-primary cc-submit"
                       :disabled="!canSubmit || quoteFailed" @click="submit">
                 {{
                   !isOpen ? '商家休息中'
@@ -385,9 +380,7 @@ onMounted(load)
                 }}
               </button>
 
-              <p class="dim" style="margin-top:16px;line-height:1.9">
-                下单后 15 分钟内未支付会自动关闭；支付成功后购物车中的该商家菜品会被清空。
-              </p>
+              <p class="cc-note">下单后 15 分钟内未支付会自动关闭；支付成功后购物车中的该商家菜品会被清空。</p>
             </div>
           </aside>
         </div>
@@ -395,187 +388,369 @@ onMounted(load)
     </PageState>
 
     <div v-if="!loading && !loadFailed && !group" class="cc-empty-action">
-      <button class="btn-gold" @click="router.push('/cart')">返回购物车</button>
+      <button class="btn-primary" @click="router.push('/cart')">返回购物车</button>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* ---------- 页头 ---------- */
+.page-head {
+  padding: 0 0 24px;
+  border-bottom: 2px solid var(--ink);
+  margin-bottom: 24px;
+}
+.cc-back {
+  padding: 0 0 4px;
+  margin-bottom: 8px;
+  color: var(--ink-mute);
+}
+.page-head h1 {
+  margin: 0;
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 8px 0 0;
+  max-width: 640px;
+  color: var(--ink-mute);
+  font-size: 15px;
+  line-height: 1.8;
+}
+
 .cc-error {
-  padding: 28px;
+  padding: 32px;
   text-align: center;
 }
 .cc-error p {
   margin: 0 0 16px;
   color: var(--danger);
-  font-size: 13px;
-  letter-spacing: .04em;
+  font-size: 14px;
 }
 
 .cc-notice {
-  margin-bottom: 18px;
-  padding: 14px 18px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line-2);
-  background: rgba(201, 162, 39, .06);
-  color: var(--text-2);
-  font-size: 12.5px;
+  margin-bottom: 16px;
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
+  border-left: 8px solid var(--danger);
+  background: var(--ink-3);
+  color: var(--ink);
+  font-size: 14px;
   line-height: 1.8;
-}
-.cc-notice.is-warn {
-  border-color: rgba(217, 83, 79, .32);
-  background: rgba(217, 83, 79, .07);
-  color: var(--danger);
 }
 
 .cc-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 22px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 24px;
   align-items: start;
 }
 
+/* ---------- 商家与菜品 ---------- */
+.cc-merchant-panel { padding: 24px; }
 .cc-merchant {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  margin-top: 12px;
+}
+.cc-merchant h2 {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.3;
+  letter-spacing: .01em;
+}
+.cc-merchant-note {
+  margin: 8px 0 0;
+  color: var(--ink-mute);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .cc-items {
   list-style: none;
   margin: 20px 0 0;
   padding: 0;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--ink);
 }
 .cc-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 14px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
 }
-.cc-item:last-child { border-bottom: none; }
+.cc-item:last-child { border-bottom: none; padding-bottom: 0; }
 .cc-item-main {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   min-width: 0;
 }
 .cc-item-title {
-  font-family: var(--font-serif);
-  font-size: 14.5px;
-  letter-spacing: .03em;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
 }
-.cc-item-price { font-size: 12px; color: var(--text-3); }
+.cc-item-price {
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
 .cc-stock-warn {
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  background: rgba(217, 83, 79, .08);
+  display: inline-flex;
+  padding: 2px 8px;
+  border: 1.5px solid var(--danger);
   color: var(--danger);
-  font-size: 10.5px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 .cc-item-amount {
   flex: 0 0 auto;
-  font-family: var(--font-serif);
+  min-width: 88px;
+  text-align: right;
   font-size: 17px;
-  color: var(--gold-4);
+  font-weight: 800;
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
 }
 
-.cc-coupons { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+/* ---------- 分块 ---------- */
+.cc-block {
+  padding: 20px 24px;
+  margin-top: 16px;
+}
+.cc-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.cc-block-head h3 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: .02em;
+}
+.cc-hint {
+  font-size: 13px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 优惠券 ---------- */
+.cc-coupons {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .cc-coupon {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, .02);
-  color: var(--text-1);
-  font-size: 13px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid var(--line-2);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
   text-align: left;
   cursor: pointer;
-  transition: border-color .2s ease, background .2s ease;
+  transition: border-color .16s ease, background .16s ease;
 }
-.cc-coupon:hover:not(:disabled) { border-color: var(--line-2); background: rgba(201, 162, 39, .05); }
-.cc-coupon.on { border-color: var(--gold-3); background: rgba(201, 162, 39, .10); }
+.cc-coupon:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink-3);
+}
+.cc-coupon.on {
+  border-color: var(--ink);
+  background: var(--lime-soft);
+  box-shadow: inset 4px 0 0 var(--ink);
+}
 .cc-coupon.off { opacity: .45; cursor: not-allowed; }
 .cc-coupon:disabled { cursor: not-allowed; }
 
 .cc-radio {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  border-radius: 50%;
-  border: 1px solid var(--line-2);
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  position: relative;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
-.cc-radio.on {
-  border-color: var(--gold-3);
-  background: radial-gradient(circle, var(--gold-3) 0 40%, transparent 46%);
+.cc-radio.on { background: var(--ink); }
+.cc-radio.on::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  background: var(--lime);
 }
 
-.cc-coupon-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
-.cc-coupon-main b {
-  font-family: var(--font-serif);
-  font-size: 18px;
-  color: var(--gold-4);
-  flex: 0 0 auto;
+.cc-coupon-plain { font-weight: 600; }
+.cc-coupon-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.cc-coupon-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cc-coupon-main b {
+  flex: 0 0 auto;
+  font-size: 20px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.cc-coupon-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
 .cc-coupon-name {
-  color: var(--text-1);
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cc-coupon-sub { color: var(--text-3); font-size: 12px; }
-.cc-coupon-note { flex: 0 0 auto; text-align: right; }
+.cc-coupon-sub {
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+.cc-coupon-note {
+  flex: 0 0 auto;
+  max-width: 40%;
+  font-size: 12px;
+  color: var(--ink-mute);
+  text-align: right;
+  line-height: 1.5;
+}
+.cc-empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-mute);
+}
 .cc-coupon-reason {
   margin: 4px 0 0;
   color: var(--danger);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
 }
 
+/* ---------- 金额 ---------- */
+.cc-summary {
+  position: sticky;
+  top: 88px;
+  padding: 24px;
+}
+.cc-summary-title {
+  margin: 0 0 16px;
+  font-size: 20px;
+  letter-spacing: .02em;
+}
 .cc-line {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 7px 0;
-  font-size: 13px;
-  color: var(--text-2);
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--ink-soft);
 }
-.cc-total { font-size: 14px; color: var(--text-1); }
+.cc-line > span:last-child {
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.cc-line .is-discount { color: var(--ok); }
+.cc-line .is-danger { color: var(--danger); }
+.cc-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 2px solid var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
 .cc-total b {
-  font-family: var(--font-serif);
-  font-size: 30px;
-  color: var(--gold-4);
+  padding: 2px 8px;
+  background: var(--lime);
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
-
 .cc-quote-state {
-  margin: 14px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
+  margin: 16px 0 0;
+  color: var(--ink-mute);
+  font-size: 13px;
   line-height: 1.7;
 }
 .cc-quote-state.is-error { color: var(--danger); }
 .cc-retry {
   padding: 0 2px;
-  color: var(--gold-4);
-  font-size: 12px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+.cc-submit {
+  width: 100%;
+  margin-top: 24px;
+  padding: 13px 22px;
+  font-size: 16px;
+}
+.cc-note {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-mute);
 }
 
 .cc-empty-action {
-  margin-top: -22px;
-  padding-bottom: 20px;
+  margin-top: 16px;
   text-align: center;
 }
 
 @media (max-width: 900px) {
   .cc-grid { grid-template-columns: 1fr; }
+  .cc-summary { position: static; }
+}
+@media (max-width: 640px) {
+  .page-head { align-items: flex-start; }
+  .cc-merchant-panel { padding: 20px; }
+  .cc-merchant h2 { font-size: 24px; }
+  .cc-block { padding: 16px 20px; }
+  .cc-summary { padding: 20px; }
+  .cc-coupon {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .cc-coupon-note {
+    max-width: none;
+    width: 100%;
+    text-align: left;
+    padding-left: 28px;
+  }
+  .cc-total b { font-size: 28px; }
 }
 </style>

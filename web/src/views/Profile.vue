@@ -97,28 +97,26 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section style="padding:40px 0 26px">
-      <p class="eyebrow">Member</p>
-      <h1 class="hero-title" style="font-size:clamp(30px,4vw,46px);margin-top:14px">
-        我的<span class="gold-text">账户</span>
-      </h1>
-      <p class="hero-sub">资料、密码与登录状态，都在这里管理。</p>
-    </section>
+    <header class="pf-head">
+      <p class="eyebrow">会员中心</p>
+      <h1 class="pf-title">我的<span class="accent-text">账户</span></h1>
+      <p class="pf-head-sub">资料、密码与登录状态，都在这里管理。</p>
+    </header>
 
     <PageState :loading="loading" :empty="!profile" empty-text="资料加载失败，请刷新重试">
       <section class="panel pf-hero">
-        <div class="pf-monogram">{{ monogram }}</div>
+        <div class="pf-monogram" aria-hidden="true">{{ monogram }}</div>
 
         <div class="pf-identity">
           <div class="pf-name-line">
             <h2 class="pf-name">{{ profile.nickname || '未设置昵称' }}</h2>
             <span v-if="profile.isAdmin" class="chip">管理员</span>
           </div>
-          <p class="pf-meta">手机号 {{ profile.phone }}</p>
-          <p class="pf-meta">注册于 {{ fmt(profile.createdAt) }}</p>
+          <p class="pf-meta">手机号 <span class="pf-num">{{ profile.phone }}</span></p>
+          <p class="pf-meta">注册于 <span class="pf-num">{{ fmt(profile.createdAt) }}</span></p>
         </div>
 
-        <button class="btn-ghost" @click="logout">退出登录</button>
+        <button class="btn-ghost pf-logout" @click="logout">退出登录</button>
       </section>
 
       <div class="pf-grid">
@@ -134,7 +132,7 @@ onMounted(load)
                         placeholder="请输入昵称" />
             </el-form-item>
             <div class="pf-actions">
-              <button class="btn-gold btn-sm" type="submit" :disabled="savingNickname">
+              <button class="btn-primary pf-btn" type="submit" :disabled="savingNickname">
                 {{ savingNickname ? '保存中…' : '保存昵称' }}
               </button>
             </div>
@@ -162,7 +160,7 @@ onMounted(load)
                         @keyup.enter="changePassword" />
             </el-form-item>
             <div class="pf-actions">
-              <button class="btn-gold btn-sm" type="submit" :disabled="changingPassword">
+              <button class="btn-primary pf-btn" type="submit" :disabled="changingPassword">
                 {{ changingPassword ? '提交中…' : '修改密码' }}
               </button>
             </div>
@@ -174,52 +172,94 @@ onMounted(load)
 </template>
 
 <style scoped>
+.pf-head { padding: 8px 0 32px; }
+.pf-title {
+  margin: 16px 0 0;
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.15;
+}
+.pf-head-sub { margin: 12px 0 0; font-size: 15px; line-height: 1.8; color: var(--ink-mute); }
+
+/* 资料卡：方角黑描边，左侧邮箱风的首字方块改成荧光绿贴纸 */
 .pf-hero {
   display: flex;
   align-items: center;
   gap: 20px;
-  padding: 26px 28px;
-  margin-bottom: 18px;
+  padding: 24px;
+  margin-bottom: 24px;
   flex-wrap: wrap;
 }
 .pf-monogram {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 62px;
-  width: 62px;
-  height: 62px;
-  border-radius: 50%;
-  font-family: var(--font-serif);
-  font-size: 26px;
-  color: #241c05;
-  background: linear-gradient(135deg, var(--gold-2), var(--gold-4) 50%, var(--gold-2));
-  box-shadow: 0 8px 24px rgba(201, 162, 39, .22), inset 0 1px 0 rgba(255, 255, 255, .4);
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  border: 2px solid var(--ink);
+  background: var(--lime);
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink);
 }
 .pf-identity { flex: 1; min-width: 0; }
-.pf-name-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pf-name-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .pf-name {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 22px;
-  letter-spacing: .04em;
+  font-size: 24px;
+  letter-spacing: .02em;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.pf-meta { margin: 7px 0 0; font-size: 12.5px; letter-spacing: .06em; color: var(--text-3); }
+.pf-meta { margin: 8px 0 0; font-size: 14px; letter-spacing: .02em; color: var(--ink-mute); }
+.pf-num { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.pf-logout { flex: 0 0 auto; }
 
-/* 两栏各自内容高度差很大：不要互相拉满，否则「昵称」卡底部会留一大片空白 */
-.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-.pf-panel { padding: 24px 24px 20px; }
-.pf-panel-head { margin-bottom: 18px; }
-.pf-panel-title { margin: 0; font-size: 17px; letter-spacing: .05em; }
-.pf-panel-sub { margin: 7px 0 0; font-size: 12px; line-height: 1.8; color: var(--text-3); }
-.pf-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+/* 两栏各自内容高度差很大：不要互相拉满，否则「昵称」卡底部会留一大片空白。
+   grid 的 align-items + 子项 align-self 双保险，任何重排都不会把左卡拉高。 */
+.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.pf-panel { padding: 24px; align-self: start; height: auto; }
+.pf-panel-head { margin-bottom: 20px; }
+.pf-panel-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.4;
+}
+.pf-panel-title::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border: 2px solid var(--ink);
+  background: var(--lime);
+  vertical-align: 2px;
+}
+.pf-panel-sub { margin: 8px 0 0; font-size: 14px; line-height: 1.75; color: var(--ink-mute); }
+.pf-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.pf-btn { min-width: 128px; }
 
-@media (max-width: 760px) {
+:deep(.el-form-item) { margin-bottom: 18px; }
+:deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+:deep(.el-input__wrapper) { min-height: 46px; padding: 0 12px; }
+
+@media (max-width: 860px) {
   .pf-grid { grid-template-columns: 1fr; }
-  .pf-panel { padding: 20px 16px 18px; }
+  .pf-panel { padding: 20px 16px; }
   .pf-hero { padding: 20px 16px; }
-  .pf-hero .btn-ghost { width: 100%; justify-content: center; }
+  .pf-logout { width: 100%; justify-content: center; }
+  .pf-btn { width: 100%; }
+}
+@media (max-width: 430px) {
+  .pf-monogram { flex-basis: 56px; width: 56px; height: 56px; font-size: 24px; }
+  .pf-name { font-size: 21px; }
 }
 </style>

@@ -75,11 +75,30 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .agent-voucher-card { min-width: 0; }
-.agent-voucher-meta, .agent-voucher-error { margin: 8px 10px; font-size: 12px; line-height: 1.7; }
-.agent-voucher-meta { color: var(--text-3); }
-.agent-voucher-error { color: #e79a97; }
-.agent-link-btn { margin: 0 10px 10px; padding: 4px 0; background: none; border: 0; color: var(--gold-4); cursor: pointer; font-size: 12px; }
-.agent-voucher-card :deep(.voucher) { padding: 15px 12px; }
+.agent-voucher-meta,
+.agent-voucher-error {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.agent-voucher-meta { color: var(--ink-mute); }
+.agent-voucher-error { color: var(--danger); }
+.agent-link-btn {
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--lime);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.agent-voucher-card :deep(.voucher) { padding: 16px 12px; }
 .agent-voucher-card :deep(.voucher-code) { font-size: clamp(24px, 6vw, 32px); }
-.agent-voucher-card :deep(.voucher-code-row) { gap: 9px; }
+.agent-voucher-card :deep(.voucher-code-row) { gap: 8px; }
 </style>

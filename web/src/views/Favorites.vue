@@ -68,24 +68,22 @@ onMounted(() => load(true))
 
 <template>
   <div class="page">
-    <section style="padding:40px 0 26px">
-      <p class="eyebrow">Favorites</p>
-      <h1 class="hero-title" style="font-size:clamp(30px,4vw,46px);margin-top:14px">
-        我的<span class="gold-text">收藏</span>
-      </h1>
-      <p class="hero-sub">心动的店与套餐，都在这里。</p>
-    </section>
+    <header class="fav-page-head">
+      <p class="eyebrow">收藏夹</p>
+      <h1 class="fav-page-title">我的<span class="accent-text">收藏</span></h1>
+      <p class="fav-page-sub">心动的店与套餐，都在这里。</p>
+    </header>
 
-    <div style="display:flex;gap:10px;align-items:center;margin-bottom:22px;flex-wrap:wrap">
-      <span
+    <div class="fav-filters">
+      <button
         v-for="t in TABS"
         :key="t.value"
-        class="chip"
+        type="button"
+        class="chip fav-chip"
         :class="{ 'chip-plain': tab !== t.value }"
-        style="cursor:pointer"
         @click="pick(t.value)"
-      >{{ t.label }}</span>
-      <span class="dim" style="margin-left:auto">共 {{ loading ? '—' : total }} 个收藏</span>
+      >{{ t.label }}</button>
+      <span class="fav-count">共 <b>{{ loading ? '—' : total }}</b> 个收藏</span>
     </div>
 
     <PageState
@@ -101,15 +99,13 @@ onMounted(() => load(true))
           :class="{ 'is-clickable': canOpen(row) }"
           @click="openTarget(row)"
         >
-          <div class="fav-head">
-            <span class="chip" :class="{ 'chip-plain': row.targetType !== 'MERCHANT' }">
-              {{ row.targetType === 'MERCHANT' ? '商家' : '套餐' }}
-            </span>
-            <button class="btn-text danger" @click.stop="remove(row)">取消收藏</button>
+          <div class="fav-card-head">
+            <span class="fav-type">{{ row.targetType === 'MERCHANT' ? '商家' : '套餐' }}</span>
+            <button class="btn-text danger fav-remove" @click.stop="remove(row)">取消收藏</button>
           </div>
 
           <template v-if="row.targetType === 'MERCHANT'">
-            <h3 class="fav-title" :class="{ 'is-gone': merchantGone(row) }">
+            <h3 class="fav-name" :class="{ 'is-gone': merchantGone(row) }">
               {{ merchantGone(row) ? '商家已下架或不存在' : row.merchantName }}
             </h3>
             <p class="fav-meta">
@@ -123,14 +119,14 @@ onMounted(() => load(true))
               <span class="fav-rating">
                 {{ !merchantGone(row) && Number(row.rating) > 0 ? row.rating + ' 分' : '—' }}
               </span>
-              <span class="chip" :class="{ 'chip-plain': !merchantOpen(row) }">
+              <span class="fav-state" :class="{ 'is-off': !merchantOpen(row) }">
                 {{ merchantGone(row) ? '已下架' : openText(row) }}
               </span>
             </div>
           </template>
 
           <template v-else>
-            <h3 class="fav-title" :class="{ 'is-gone': productGone(row) }">
+            <h3 class="fav-name" :class="{ 'is-gone': productGone(row) }">
               {{ productGone(row) ? '套餐已下架或不存在' : row.productTitle }}
             </h3>
             <p class="fav-meta">
@@ -141,7 +137,7 @@ onMounted(() => load(true))
             </p>
             <div class="fav-foot">
               <span class="fav-price"><small>¥</small>{{ row.price ?? '—' }}</span>
-              <span class="chip" :class="{ 'chip-plain': !productOnSale(row) }">
+              <span class="fav-state" :class="{ 'is-off': !productOnSale(row) }">
                 {{ productGone(row) ? '已下架' : (productOnSale(row) ? '在售' : '已下架') }}
               </span>
             </div>
@@ -149,7 +145,7 @@ onMounted(() => load(true))
         </article>
       </div>
 
-      <div v-if="hasMore" style="text-align:center;margin-top:28px">
+      <div v-if="hasMore" class="fav-more">
         <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
           {{ loadingMore ? '加载中…' : '加载更多' }}
         </button>
@@ -159,69 +155,145 @@ onMounted(() => load(true))
 </template>
 
 <style scoped>
+.fav-page-head { padding: 8px 0 28px; }
+.fav-page-title {
+  margin: 16px 0 0;
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.15;
+}
+.fav-page-sub { margin: 12px 0 0; font-size: 15px; line-height: 1.8; color: var(--ink-mute); }
+
+.fav-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.fav-chip {
+  padding: 8px 16px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  cursor: pointer;
+}
+.fav-chip.chip-plain { border-color: var(--ink); background: #fff; color: var(--ink); }
+.fav-chip.chip-plain:hover { background: var(--lime); }
+.fav-count {
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+.fav-count b { color: var(--ink); font-size: 16px; }
+
 .fav-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 20px;
+  gap: 24px;
 }
+/* 展示卡片：2px 黑描边 + 8px 硬投影，悬浮只做硬位移，不发光不上浮 */
 .fav-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 20px 22px;
-  border-radius: var(--r-lg);
-  border: 1px solid var(--line);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
-  transition: border-color .25s ease, transform .25s ease, box-shadow .25s ease;
+  gap: 12px;
+  padding: 20px 24px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-1);
+  box-shadow: var(--sh-hard);
+  transition: transform .16s ease;
 }
 .fav-card.is-clickable { cursor: pointer; }
-.fav-card.is-clickable:hover {
-  border-color: var(--line-2);
-  transform: translateY(-2px);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, .55);
-}
-.fav-head {
+.fav-card.is-clickable:hover { transform: translate(-2px, -2px); }
+.fav-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
-.fav-title {
+.fav-type {
+  padding: 2px 8px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+}
+.fav-remove { padding: 4px 0; font-size: 14px; }
+.fav-name {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 17px;
-  letter-spacing: .03em;
-  line-height: 1.45;
+  font-size: 19px;
+  line-height: 1.4;
+  letter-spacing: .01em;
+  overflow-wrap: anywhere;
 }
-.fav-title.is-gone { color: var(--text-3); }
+.fav-name.is-gone { color: var(--ink-mute); }
 .fav-meta {
   margin: 0;
   flex: 1;
-  font-size: 12.5px;
-  line-height: 1.8;
-  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink-soft);
 }
 .fav-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .fav-rating {
-  font-family: var(--font-serif);
-  font-size: 15px;
-  color: var(--gold-4);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .fav-price {
-  font-family: var(--font-serif);
-  font-size: 22px;
-  line-height: 1;
-  color: var(--gold-4);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 2px 8px;
+  border: 1.5px solid var(--ink);
+  background: var(--lime);
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.fav-price small {
+.fav-price small { font-size: 13px; font-weight: 700; }
+.fav-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1.5px solid var(--ink);
   font-size: 12px;
-  margin-right: 2px;
-  opacity: .8;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.fav-state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--lime);
+  border: 1px solid var(--ink);
+}
+.fav-state.is-off { color: var(--ink-mute); border-color: var(--line-2); }
+.fav-state.is-off::before { background: var(--ink-4); border-color: var(--line-2); }
+.fav-more { text-align: center; margin-top: 32px; }
+
+@media (max-width: 900px) {
+  .fav-count { margin-left: 0; width: 100%; }
+}
+@media (max-width: 430px) {
+  .fav-page-head { padding-bottom: 24px; }
+  .fav-grid { grid-template-columns: 1fr; }
+  .fav-card { padding: 16px; }
 }
 </style>

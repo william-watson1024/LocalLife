@@ -28,90 +28,90 @@ function onClick(e) {
 
 <style scoped>
 .agent-markdown {
-  color: var(--text-1);
-  font-size: 13.5px;
-  line-height: 1.75;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.8;
   word-break: break-word;
 }
 .agent-markdown :deep(> :first-child) { margin-top: 0; }
 .agent-markdown :deep(> :last-child) { margin-bottom: 0; }
 
-.agent-markdown :deep(p) { margin: 0 0 9px; }
+.agent-markdown :deep(p) { margin: 0 0 8px; }
 .agent-markdown :deep(h1),
 .agent-markdown :deep(h2),
 .agent-markdown :deep(h3),
 .agent-markdown :deep(h4) {
-  margin: 12px 0 6px;
-  font-family: var(--font-serif);
-  font-weight: 600;
-  line-height: 1.45;
-  letter-spacing: .02em;
+  margin: 16px 0 8px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .01em;
 }
-.agent-markdown :deep(h1) { font-size: 18px; }
-.agent-markdown :deep(h2) { font-size: 16px; }
+.agent-markdown :deep(h1) { font-size: 20px; }
+.agent-markdown :deep(h2) { font-size: 18px; }
 .agent-markdown :deep(h3),
-.agent-markdown :deep(h4) { font-size: 14.5px; }
+.agent-markdown :deep(h4) { font-size: 16px; }
 
 .agent-markdown :deep(ul),
 .agent-markdown :deep(ol) {
-  margin: 4px 0 9px;
+  margin: 4px 0 8px;
   padding-left: 20px;
 }
 .agent-markdown :deep(li) { margin: 2px 0; }
 .agent-markdown :deep(li > p) { margin: 0; }
 
-.agent-markdown :deep(strong) { color: var(--text-1); font-weight: 600; }
-.agent-markdown :deep(em) { color: var(--text-2); }
+.agent-markdown :deep(strong) { font-weight: 700; }
+.agent-markdown :deep(em) { color: var(--ink-soft); }
 .agent-markdown :deep(a) {
-  color: var(--gold-3);
+  color: var(--ink);
   text-decoration: none;
-  border-bottom: 1px solid rgba(217, 182, 78, .30);
-  transition: color .18s ease, border-color .18s ease;
+  border-bottom: 2px solid var(--lime);
+  transition: background .16s ease;
 }
 .agent-markdown :deep(a:hover) {
-  color: var(--gold-4);
-  border-bottom-color: var(--gold-4);
+  background: var(--lime);
 }
 
 .agent-markdown :deep(code) {
   padding: 1px 5px;
-  border: 1px solid rgba(255, 255, 255, .07);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, .05);
-  color: var(--gold-4);
+  border: 1px solid var(--line-2);
+  border-radius: 0;
+  background: var(--ink-3);
+  color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12px;
 }
 .agent-markdown :deep(pre) {
   margin: 8px 0;
-  padding: 9px 10px;
+  padding: 12px;
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: rgba(0, 0, 0, .28);
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--ink-3);
 }
 .agent-markdown :deep(pre code) {
   padding: 0;
   border: none;
   background: none;
-  color: var(--text-1);
-  font-size: 11.5px;
-  line-height: 1.65;
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.7;
 }
 
 .agent-markdown :deep(blockquote) {
   margin: 8px 0;
-  padding: 2px 0 2px 10px;
-  border-left: 2px solid var(--line-2);
-  color: var(--text-2);
+  padding: 8px 12px;
+  border-left: 4px solid var(--ink);
+  background: var(--ink-3);
+  color: var(--ink-soft);
 }
 .agent-markdown :deep(blockquote p) { margin: 0; }
 
 .agent-markdown :deep(hr) {
   height: 0;
-  margin: 12px 0;
+  margin: 16px 0;
   border: none;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--ink);
 }
 
 .agent-markdown :deep(table) {
@@ -120,16 +120,17 @@ function onClick(e) {
   margin: 8px 0;
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .agent-markdown :deep(th),
 .agent-markdown :deep(td) {
-  padding: 5px 8px;
-  border: 1px solid var(--line);
+  padding: 6px 8px;
+  border: 1px solid var(--line-2);
   text-align: left;
   vertical-align: top;
 }
-.agent-markdown :deep(th) { color: var(--text-2); background: rgba(255, 255, 255, .03); }
+.agent-markdown :deep(th) { color: var(--ink); background: var(--ink-3); font-weight: 700; }
 
-.agent-md-image { color: var(--text-3); font-size: 11px; }
+.agent-md-image { color: var(--ink-mute); font-size: 12px; }
 </style>
