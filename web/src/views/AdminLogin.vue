@@ -78,7 +78,11 @@ async function submit(loginPassToken) {
     <aside class="auth-poster">
       <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
       <div class="auth-poster-main">
-        <h1 class="auth-title">平台运营<br /><em>管理后台</em></h1>
+        <h1 class="auth-title">
+          <span class="auth-title-lead">平台运营</span>
+          <span class="auth-title-tail"><em>管理后台</em></span>
+        </h1>
+        <p class="auth-sub">平台数据与财务的独立后台</p>
       </div>
     </aside>
 

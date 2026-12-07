@@ -466,19 +466,38 @@
   letter-spacing: .12em;
 }
 .auth-title {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(40px, 5.2vw, 84px);
   font-weight: 700;
-  line-height: 1.06;
-  letter-spacing: -.01em;
   color: #fff;
 }
-.auth-title em {
-  font-style: normal;
-  padding: 0 .08em;
+/* 上大下小：第一行做主视觉，第二行缩一号压荧光绿块，层级才拉得开 */
+.auth-title-lead {
+  font-size: clamp(46px, 6vw, 96px);
+  line-height: .98;
+  letter-spacing: -.03em;
+}
+.auth-title-tail { margin-top: 12px; }
+.auth-title-tail em {
+  display: inline-block;
+  padding: 0 .12em;
   background: var(--lime);
   color: var(--ink);
+  font-style: normal;
+  font-size: clamp(28px, 3.6vw, 54px);
+  line-height: 1.18;
+  letter-spacing: 0;
+}
+/* 标题下的一行小字：只做语气，不做说明 */
+.auth-sub {
+  margin: 26px 0 0;
+  max-width: 30em;
+  font-size: 14px;
+  line-height: 1.8;
+  letter-spacing: .06em;
+  color: rgba(255, 255, 255, .58);
 }
 .auth-panel {
   display: flex;
@@ -531,7 +550,11 @@
 @media (max-width: 900px) {
   .auth { grid-template-columns: 1fr; }
   .auth-poster { padding: 26px 22px 30px; }
-  .auth-title { font-size: clamp(30px, 8vw, 48px); }
+  /* 手机上海报变矮，装饰短线会贴在小字下面像下划线，直接收掉 */
+  .auth-poster::after { display: none; }
+  .auth-title-lead { font-size: clamp(38px, 10vw, 54px); }
+  .auth-title-tail em { font-size: clamp(24px, 6.4vw, 32px); }
+  .auth-sub { margin-top: 18px; font-size: 13px; }
   .auth-panel { border-left: 0; border-top: 2px solid var(--ink); padding: 30px 22px 24px; align-items: flex-start; }
 }
 

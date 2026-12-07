@@ -43,7 +43,11 @@ async function submit() {
     <aside class="auth-poster">
       <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
       <div class="auth-poster-main">
-        <h1 class="auth-title">本店经营<br /><em>商户工作台</em></h1>
+        <h1 class="auth-title">
+          <span class="auth-title-lead">本店经营</span>
+          <span class="auth-title-tail"><em>商户工作台</em></span>
+        </h1>
+        <p class="auth-sub">收银、核销、对账，都在这里</p>
       </div>
     </aside>
 

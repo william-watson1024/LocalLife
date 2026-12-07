@@ -129,7 +129,11 @@ async function submit() {
     <aside class="auth-poster">
       <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
       <div class="auth-poster-main">
-        <h1 class="auth-title">开一家店<br /><em>从入驻开始</em></h1>
+        <h1 class="auth-title">
+          <span class="auth-title-lead">开一家店</span>
+          <span class="auth-title-tail"><em>从入驻开始</em></span>
+        </h1>
+        <p class="auth-sub">先建登录账号，门店资料登录后再补</p>
       </div>
     </aside>
 
@@ -162,8 +166,6 @@ async function submit() {
           </el-form-item>
         </el-form>
 
-        <p class="mr-hint">登录后再完善门店名称、品类和地址。</p>
-
         <button type="button" class="btn-primary auth-submit" :disabled="submitting" @click="submit">
           {{ submitting ? '开店中…' : '创建商家账号' }}
         </button>
@@ -188,12 +190,6 @@ async function submit() {
 </template>
 
 <style scoped>
-.mr-hint {
-  margin: 2px 0 16px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--ink-mute);
-}
 .auth-submit {
   width: 100%;
   margin-top: 4px;
