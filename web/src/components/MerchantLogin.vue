@@ -47,7 +47,7 @@ async function submit() {
           <span class="auth-title-lead">本店经营</span>
           <span class="auth-title-tail"><em>商户工作台</em></span>
         </h1>
-        <p class="auth-sub">收银、核销、对账，都在这里</p>
+        <p class="auth-sub">好店，值得被更多人找到</p>
       </div>
     </aside>
 

@@ -166,7 +166,7 @@ onMounted(() => {
           <span class="auth-title-lead">城市里的</span>
           <span class="auth-title-tail"><em>好去处</em></span>
         </h1>
-        <p class="auth-sub">领券、下单、到店核销，一条链路走完</p>
+        <p class="auth-sub">一席一店，皆有名堂</p>
       </div>
     </section>
 

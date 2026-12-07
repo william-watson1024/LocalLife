@@ -82,7 +82,7 @@ async function submit(loginPassToken) {
           <span class="auth-title-lead">平台运营</span>
           <span class="auth-title-tail"><em>管理后台</em></span>
         </h1>
-        <p class="auth-sub">平台数据与财务的独立后台</p>
+        <p class="auth-sub">每一笔，都算数</p>
       </div>
     </aside>
 
