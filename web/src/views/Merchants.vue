@@ -111,17 +111,11 @@ onMounted(() => {
           <span class="hero-outline">一席一店皆有名堂</span>
         </h1>
 
-        <!-- 搜索与商家入口同排：把「商家端登录」提到搜索框右侧，黑块少一排，
-             首屏才放得下一行商家卡；窄屏自动换行回到上下两排。 -->
-        <div class="hero-bar">
-          <div class="hero-search">
-            <el-input v-model="keyword" size="large" placeholder="搜店名、品类、街区" clearable
-                      @keyup.enter="search" @clear="search" />
-            <button class="btn-primary" @click="search">搜索</button>
-          </div>
-          <button type="button" class="btn-ghost hero-ghost" @click="router.push('/merchant/verify')">
-            商家端登录
-          </button>
+        <!-- 搜索框：商家入口在登录页，用户端首页不再放商户登录按钮 -->
+        <div class="hero-search">
+          <el-input v-model="keyword" size="large" placeholder="搜店名、品类、街区" clearable
+                    @keyup.enter="search" @clear="search" />
+          <button class="btn-primary" @click="search">搜索</button>
         </div>
       </div>
     </section>
@@ -246,29 +240,9 @@ onMounted(() => {
 .hero-title {
   margin-top: 6px;
 }
-/* 搜索框与商家端登录同排，右侧留给入口，窄屏自动换行 */
-.hero-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px 24px;
+/* 黑块里的搜索行：保持紧凑，首屏仍放得下一行商家卡 */
+.hero-search {
   margin-top: 24px;
-}
-.hero-bar .hero-search {
-  flex: 0 1 620px;
-  margin-top: 0;
-}
-/* 黑底上的描边按钮：白描边，hover 才上荧光绿 */
-.hero-ghost {
-  border-color: rgba(255, 255, 255, .82);
-  color: #fff;
-  background: transparent;
-}
-.hero-ghost:hover {
-  background: var(--lime);
-  border-color: var(--lime);
-  color: var(--ink);
 }
 
 /* ---------- 平台公告条 ---------- */
