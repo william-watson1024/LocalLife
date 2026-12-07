@@ -39,8 +39,7 @@ public class SeckillClaimIssuer {
     private final SeckillMetaStore metaStore;
     private final SeckillClaimStore claimStore;
     private final SeckillCompensationService compensationService;
-    @SuppressWarnings("rawtypes")
-    private final RedisScript<List> seckillClaim;
+    private final RedisScript<List<Object>> seckillClaim;
 
     @Value("${coupon.seckill.enabled:true}")
     private boolean enabled;
@@ -128,14 +127,13 @@ public class SeckillClaimIssuer {
         return new PreDeductResult(retried, rebuilt, retryNow);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     private long[] runClaim(ClaimAttempt attempt) {
         ClaimContext context = attempt.context();
         SeckillMeta meta = attempt.meta();
         long activityExpire = meta.endAt() > 0
                 ? meta.endAt() : attempt.now() + TimeUnit.DAYS.toMillis(7);
         try {
-            List<?> raw = redis.execute(seckillClaim,
+            List<Object> raw = redis.execute(seckillClaim,
                     List.of(SeckillKeys.coupon(context.templateId()),
                             SeckillKeys.users(context.templateId()),
                             SeckillKeys.claim(context.claimId()),

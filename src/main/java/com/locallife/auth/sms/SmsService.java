@@ -25,7 +25,7 @@ public class SmsService {
 
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
-    private final RedisScript<List> smsVerify;
+    private final RedisScript<List<Object>> smsVerify;
     private final RedisScript<Long> smsIssue;
     private final SmsSender smsSender;
     private final SliderCaptchaService sliderCaptchaService;
@@ -84,7 +84,7 @@ public class SmsService {
      */
     public void verifyCode(String phone, String code) {
         requireCodeFormat(code);
-        List<Long> result = executeVerifyScript(phone, code);
+        List<Object> result = executeVerifyScript(phone, code);
 
         long status = statusOf(result);
         if (status == 1) {
@@ -101,21 +101,25 @@ public class SmsService {
     }
 
     /** 校验 / 消费 / 计数一并交给 Lua 脚本，避免读写之间的竞态。 */
-    @SuppressWarnings("unchecked")
-    private List<Long> executeVerifyScript(String phone, String code) {
-        return (List<Long>) redis.execute(
+    private List<Object> executeVerifyScript(String phone, String code) {
+        return redis.execute(
                 smsVerify,
                 List.of("sms:code:" + phone, "sms:fail:" + phone),
                 code, String.valueOf(codeTtl), String.valueOf(maxAttempts));
     }
 
     /** 脚本返回 [状态, 剩余次数]；结果为 null 或空表示码已不存在。 */
-    private static long statusOf(List<Long> result) {
-        return (result == null || result.isEmpty()) ? -1 : result.get(0);
+    private static long statusOf(List<Object> result) {
+        return (result == null || result.isEmpty()) ? -1 : asLong(result.get(0));
     }
 
-    private static long leftAttemptsOf(List<Long> result) {
-        return (result == null || result.size() < 2) ? 0 : result.get(1);
+    private static long leftAttemptsOf(List<Object> result) {
+        return (result == null || result.size() < 2) ? 0 : asLong(result.get(1));
+    }
+
+    /** Lua 的整型回复由 Spring Data Redis 反序列化成 Number，逐元素取值避免整表强转。 */
+    private static long asLong(Object value) {
+        return ((Number) value).longValue();
     }
 
     /** 把脚本状态码翻译成原本文案；1 已在上层直接放行。 */

@@ -81,12 +81,12 @@ public class MerchantDashboardService {
             return new Overview(0, BigDecimal.ZERO, 0, BigDecimal.ZERO, 0, BigDecimal.ZERO);
         }
         return new Overview(
-                nvl(summary.getTodayCount()),
-                nvl(summary.getTodayAmount()),
-                nvl(summary.getWeekCount()),
-                nvl(summary.getWeekAmount()),
-                nvl(summary.getTotalCount()),
-                nvl(summary.getTotalAmount()));
+                countOrZero(summary.getTodayCount()),
+                amountOrZero(summary.getTodayAmount()),
+                countOrZero(summary.getWeekCount()),
+                amountOrZero(summary.getWeekAmount()),
+                countOrZero(summary.getTotalCount()),
+                amountOrZero(summary.getTotalAmount()));
     }
 
     /**
@@ -152,11 +152,13 @@ public class MerchantDashboardService {
         }
     }
 
-    private static long nvl(Long value) {
-        return value == null ? 0L : value;
+    /** 计数列：聚合结果可能为 null，统一按 0 处理。 */
+    private static long countOrZero(Long count) {
+        return count == null ? 0L : count;
     }
 
-    private static BigDecimal nvl(BigDecimal value) {
-        return value == null ? BigDecimal.ZERO : value;
+    /** 金额列：聚合结果可能为 null，统一按 0 处理，保留库内精度。 */
+    private static BigDecimal amountOrZero(BigDecimal amount) {
+        return amount == null ? BigDecimal.ZERO : amount;
     }
 }

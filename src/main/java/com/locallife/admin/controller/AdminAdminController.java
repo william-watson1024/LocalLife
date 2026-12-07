@@ -6,9 +6,9 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.common.security.AdminGuard;
+import com.locallife.common.web.AccountRequestConstraints.AdminRole;
+import com.locallife.common.web.AccountRequestConstraints.StatusFlag;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -52,13 +52,13 @@ public class AdminAdminController {
             @NotBlank(message = "请输入姓名")
             @Size(max = 32, message = "姓名长度为 1-32 个字符") String name,
             @NotNull(message = "请选择角色")
-            @Min(value = 1, message = "角色不正确") @Max(value = 3, message = "角色不正确") Integer role) {}
+            @AdminRole Integer role) {}
 
     /** name/role/status 均可选；为空表示不修改。 */
     public record UpdateReq(
             @Size(min = 1, max = 32, message = "姓名长度为 1-32 个字符") String name,
-            @Min(value = 1, message = "角色不正确") @Max(value = 3, message = "角色不正确") Integer role,
-            @Min(value = 0, message = "状态不正确") @Max(value = 1, message = "状态不正确") Integer status) {}
+            @AdminRole Integer role,
+            @StatusFlag Integer status) {}
 
     public record ResetPasswordReq(
             @NotBlank(message = "请输入新密码")

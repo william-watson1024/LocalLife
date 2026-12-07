@@ -3,10 +3,10 @@ package com.locallife.merchant.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.web.AccountRequestConstraints.StaffRole;
+import com.locallife.common.web.AccountRequestConstraints.StatusFlag;
 import com.locallife.merchant.entity.MerchantStaff;
 import com.locallife.merchant.mapper.MerchantStaffMapper;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -61,16 +61,13 @@ public class MerchantStaffService {
             @NotBlank(message = "请输入密码")
             @Size(min = 6, max = 32, message = "密码长度为 6-32 位") String password,
             @NotNull(message = "请选择角色")
-            @Min(value = 1, message = "角色不正确")
-            @Max(value = 2, message = "角色不正确") Integer role) {}
+            @StaffRole Integer role) {}
 
     /** PATCH 语义：三个字段都可选，传 null 表示不改。 */
     public record UpdateStaffRequest(
             @Size(min = 1, max = 32, message = "姓名为 1-32 个字符") String name,
-            @Min(value = 1, message = "角色不正确")
-            @Max(value = 2, message = "角色不正确") Integer role,
-            @Min(value = 0, message = "状态不正确")
-            @Max(value = 1, message = "状态不正确") Integer status) {}
+            @StaffRole Integer role,
+            @StatusFlag Integer status) {}
 
     public record ResetPasswordRequest(
             @NotBlank(message = "请输入新密码")

@@ -40,9 +40,8 @@ public class RedisScripts {
 
     /** 短信验证码「校验 + 消费 + 错误计数」原子化 */
     @Bean
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    public RedisScript<List> smsVerify() {
-        return script("lua/sms_verify.lua", List.class);
+    public RedisScript<List<Object>> smsVerify() {
+        return listScript("lua/sms_verify.lua");
     }
 
     /** 下发短信验证码：写码 + 清空错误计数原子化 */
@@ -59,9 +58,8 @@ public class RedisScripts {
 
     /** 秒杀预扣：时间窗 + claimId 幂等 + 用户限领 + 扣库存原子化 */
     @Bean
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    public RedisScript<List> seckillClaim() {
-        return script("lua/seckill_claim.lua", List.class);
+    public RedisScript<List<Object>> seckillClaim() {
+        return listScript("lua/seckill_claim.lua");
     }
 
     /** 秒杀失败补偿：回补库存/用户次数，claim 置失败并移出 pending */
@@ -86,6 +84,18 @@ public class RedisScripts {
         DefaultRedisScript<T> s = new DefaultRedisScript<>();
         s.setLocation(new ClassPathResource(location));
         s.setResultType(type);
+        return s;
+    }
+
+    /**
+     * Lua 数组结果脚本：返回多行回复，resultType 必须保持 {@code List}，
+     * Spring Data Redis 才会按 MULTI 反序列化成 List。元素类型运行时被擦除，
+     * 由调用方逐项按 Number/String 读取，所以这里只在工厂方法里做一次强转收口。
+     */
+    private static RedisScript<List<Object>> listScript(String location) {
+        DefaultRedisScript<List<Object>> s = new DefaultRedisScript<>();
+        s.setLocation(new ClassPathResource(location));
+        s.setResultType((Class<List<Object>>) (Class<?>) List.class);
         return s;
     }
 }
