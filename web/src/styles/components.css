@@ -375,100 +375,140 @@
 .btn-text:hover { color: var(--ink); box-shadow: inset 0 -2px 0 var(--lime); }
 .btn-text.danger:hover { color: var(--danger); box-shadow: inset 0 -2px 0 var(--danger); }
 
-/* ---------- 登录 ---------- */
-.login-screen {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: 1.05fr 460px;
-}
-.login-visual {
-  position: relative;
-  background: var(--ink);
-  color: #fff;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 0 clamp(40px, 7vw, 110px);
-  overflow: hidden;
-}
-.login-visual::before {
-  content: "";
-  position: absolute;
-  right: -120px;
-  top: 50%;
-  width: 520px;
-  height: 520px;
-  border: 2px solid rgba(255, 255, 255, .12);
-  transform: translateY(-50%) rotate(45deg);
-}
-.login-copy { position: relative; z-index: 2; max-width: 560px; }
-.login-quote {
-  margin: 24px 0 0;
-  font-family: var(--font-display);
-  font-size: clamp(40px, 5.2vw, 76px);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: 0;
-  color: #fff;
-}
-.login-quote .accent-text { color: #fff; background: linear-gradient(transparent 58%, rgba(217, 255, 74, .9) 58%); }
-.rule { width: 64px; height: 3px; margin: 30px 0 26px; background: var(--lime); }
-.login-note { position: relative; margin-top: 28px; color: rgba(255, 255, 255, .72); font-size: 15px; line-height: 1.9; max-width: 460px; }
-.login-points { list-style: none; padding: 0; margin: 32px 0 0; }
-.login-points li {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: rgba(255, 255, 255, .8);
-  font-size: 14px;
-  padding: 9px 0;
-}
-.dot { width: 8px; height: 8px; background: var(--lime); display: inline-block; transform: none; }
-.ornament { display: none; }
-.login-form {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px 32px;
-  background: var(--ink-1);
-  border-left: 2px solid var(--ink);
-}
-.login-card { width: 100%; max-width: 360px; }
-.login-tabs { display: flex; gap: 24px; margin-bottom: 28px; }
-.login-tab {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text-3);
-  padding-bottom: 7px;
-  cursor: pointer;
-  border-bottom: 3px solid transparent;
-  transition: color .16s ease, border-color .16s ease;
-}
-.login-tab.on { color: var(--ink); border-color: var(--lime); }
-
 /* 墨底容器里的键盘焦点：全局墨黑描边在黑板子上看不见，改成荧光绿 */
 .nav :focus-visible,
 .mv-top :focus-visible,
 .admin-header :focus-visible,
 .admin-tabs :focus-visible,
 .hero :focus-visible,
-.login-visual :focus-visible { outline-color: var(--lime); }
 
 /* 右侧贴边「助手」竖标签会压住内容：C 端页面在窄视口给它留出安全区。
-   AgentLauncher 挂载时给 body 加 .has-agent，管理端/商户端不受影响。 */
+   ≤640 时它已是右下角 44px 方块，不再需要整列让位，恢复 24px 内边距。 */
 @media (max-width: 1220px) {
   body.has-agent .page { padding-right: 64px; }
 }
 @media (max-width: 640px) {
-  body.has-agent .page { padding-right: 56px; }
+  body.has-agent .page { padding-right: 24px; }
+}
+
+/* ---------- 三端统一登录骨架 ---------- */
+.auth {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) 500px;
+}
+.auth-poster {
+  position: relative;
+  background: var(--ink);
+  color: #fff;
+  padding: 44px clamp(32px, 6vw, 88px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  text-decoration: none;
+}
+.auth-brand i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--lime);
+}
+.auth-poster-main {
+  /* 黑板只有品牌和标题两块：让标题块垂直居中，而不是被 space-between 推到最底 */
+  margin: auto 0;
+  max-width: 540px;
+}
+.auth-badge {
+  display: inline-block;
+  padding: 5px 10px;
+  background: var(--lime);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+.auth-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(40px, 5.2vw, 84px);
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -.01em;
+  color: #fff;
+}
+.auth-title em {
+  font-style: normal;
+  padding: 0 .08em;
+  background: var(--lime);
+  color: var(--ink);
+}
+.auth-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 32px;
+  background: #fff;
+  border-left: 2px solid var(--ink);
+}
+.auth-card {
+  width: 100%;
+  max-width: 380px;
+  padding: 34px 32px 30px;
+  border: 2px solid var(--ink);
+  background: #fff;
+}
+.auth-card h2 {
+  margin: 14px 0 26px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+}
+/* 登录/注册切换做成卡片头，与 h2 同字号同字体 */
+.auth-tabs { display: flex; gap: 24px; margin: 0 0 26px; }
+.auth-tab {
+  padding: 0 0 7px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink-mute);
+  cursor: pointer;
+}
+.auth-tab.on { color: var(--ink); border-color: var(--lime); }
+.auth-aux {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font-size: 14px;
+}
+.auth-aux a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--ink); }
+.auth-aux a:hover { background: var(--lime); }
+.auth-demo { margin-top: 18px; }
+
+@media (max-width: 900px) {
+  .auth { grid-template-columns: 1fr; }
+  .auth-poster { padding: 26px 22px 30px; }
+  .auth-title { font-size: clamp(30px, 8vw, 48px); }
+  .auth-panel { border-left: 0; border-top: 2px solid var(--ink); padding: 30px 22px 24px; align-items: flex-start; }
 }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .login-screen { grid-template-columns: 1fr; }
-  .login-visual { display: none; }
-  .login-form { border-left: 0; min-height: 100vh; }
   .nav-inner {
     flex-wrap: wrap;
     gap: 8px;
