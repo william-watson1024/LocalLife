@@ -3,7 +3,7 @@
          xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
-    <description>代码熵增门禁：复杂度（认知/圈复杂度、单类方法数）+ 死代码（未使用 import/局部变量/私有字段/私有方法）。</description>
+    <description>代码熵增门禁：复杂度（认知/圈复杂度、单类方法数）+ 耦合（类出度/import 数）+ 死代码（未使用 import/局部变量/私有字段/私有方法）。</description>
 
     <!--
       认知复杂度 <= 15。PMD 在「>= 阈值」时报告，所以阈值写 16，
@@ -43,4 +43,26 @@
     <rule ref="category/java/bestpractices.xml/UnusedLocalVariable"/>
     <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
     <rule ref="category/java/bestpractices.xml/UnusedPrivateMethod"/>
+
+    <!--
+      2C 类出度上限（java-architecture-guard）：单类依赖的外部类型最多 15 个。
+      PMD 在 couplingCount > threshold 时报告，所以 threshold=15 表示 16 个才开始违规。
+      统计范围是字段、方法参数、局部变量、返回类型里的唯一外部类型（不含本类、基本类型、包装类型）。
+    -->
+    <rule ref="category/java/design.xml/CouplingBetweenObjects">
+        <properties>
+            <property name="threshold" value="15"/>
+        </properties>
+    </rule>
+
+    <!--
+      2C import 上限（java-architecture-guard）：单类 import 最多 35 条。
+      PMD 7 的 ExcessiveImports 在 importCount >= minimum 时报告，所以 minimum=35
+      表示第 35 条 import 就违规（比「35 条通过」略严，保持配置值与门禁口径一致）。
+    -->
+    <rule ref="category/java/design.xml/ExcessiveImports">
+        <properties>
+            <property name="minimum" value="35"/>
+        </properties>
+    </rule>
 </ruleset>
