@@ -6,8 +6,8 @@ import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
+import com.locallife.coupon.support.CouponNotificationPort;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
-import com.locallife.notification.UserNotificationService;
 import com.locallife.user.entity.User;
 import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,7 +35,7 @@ public class CouponTaskV1Service {
     private final CouponTaskExcelService excelService;
     private final CouponTaskStockService stockService;
     private final CouponTaskService taskService;
-    private final UserNotificationService userNotifications;
+    private final CouponNotificationPort couponNotifications;
 
     public void execute(Long taskId) {
         CouponTask task = taskMapper.selectById(taskId);
@@ -183,7 +183,7 @@ public class CouponTaskV1Service {
         try {
             userCouponMapper.insert(coupon);
             // V1 是逐条 autocommit，上一条已经落库；通知失败只记日志，不影响计数
-            userNotifications.pushCouponReceived(userId, coupon.getId(),
+            couponNotifications.pushReceived(userId, coupon.getId(),
                     run.template.getId(), run.template.getTitle());
             run.success++;
         } catch (DuplicateKeyException e) {

@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
-import com.locallife.notification.UserNotificationService;
+import com.locallife.coupon.support.CouponNotificationPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -30,7 +30,7 @@ public class CouponTaskV2CouponIssuer {
 
     private final CouponTaskCouponWriter couponWriter;
     private final UserCouponMapper userCouponMapper;
-    private final UserNotificationService userNotifications;
+    private final CouponNotificationPort couponNotifications;
 
     /** 一次写券的结果：真正新增的数量 + 需要落失败表的行。 */
     record InsertResult(int issued, List<CouponTaskFail> fails) {}
@@ -98,17 +98,17 @@ public class CouponTaskV2CouponIssuer {
     /**
      * 定向发券的「券到账」站内通知。
      * <p>
-     * 通知是旁路：{@link UserNotificationService#pushCouponReceivedBatch} 内部吞异常，
+     * 通知是旁路：{@link CouponNotificationPort#pushReceivedBatch} 的实现内部吞异常，
      * 写失败只记日志，不会让已经入库的券回滚或让本批次重试。
      */
     private void notifyCouponReceived(CouponTemplate tpl, List<UserCoupon> coupons) {
         if (coupons.isEmpty()) return;
-        List<UserNotificationService.CouponReceipt> receipts = new ArrayList<>(coupons.size());
+        List<CouponNotificationPort.Receipt> receipts = new ArrayList<>(coupons.size());
         for (UserCoupon coupon : coupons) {
-            receipts.add(new UserNotificationService.CouponReceipt(coupon.getUserId(), coupon.getId()));
+            receipts.add(new CouponNotificationPort.Receipt(coupon.getUserId(), coupon.getId()));
         }
         try {
-            userNotifications.pushCouponReceivedBatch(tpl.getId(), tpl.getTitle(), receipts);
+            couponNotifications.pushReceivedBatch(tpl.getId(), tpl.getTitle(), receipts);
         } catch (Exception e) {
             log.error("[定向发券V2] 写用户券到账通知失败 templateId={} size={}，不影响发券",
                     tpl.getId(), receipts.size(), e);
