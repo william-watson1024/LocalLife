@@ -25,6 +25,8 @@
         <!-- 代码复杂度门禁：插件版本固定，避免默认版本随 Maven 漂移 -->
         <checkstyle.plugin.version>3.6.0</checkstyle.plugin.version>
         <pmd.plugin.version>3.28.0</pmd.plugin.version>
+        <!-- 架构门禁：ArchUnit 1.3.0 对齐 Spring Boot 3.3.5 的 JUnit Platform 1.10.x -->
+        <archunit.version>1.3.0</archunit.version>
     </properties>
 
     <dependencies>
@@ -116,6 +118,13 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 架构门禁：只在测试期校验包依赖与分层，不进入运行时依赖 -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <version>${archunit.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
