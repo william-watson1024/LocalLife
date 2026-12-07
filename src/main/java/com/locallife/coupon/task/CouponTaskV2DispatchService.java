@@ -6,7 +6,7 @@ import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.task.mapper.CouponTaskBatchMapper;
 import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
-import com.locallife.merchant.notification.MerchantNotificationService;
+import com.locallife.coupon.support.MerchantNotificationPort;
 import com.locallife.user.entity.User;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,7 +40,7 @@ public class CouponTaskV2DispatchService {
     private final CouponTaskBatchSettlementService settlementService;
     private final CouponTaskV2AudienceService audienceService;
     private final CouponTaskV2CouponIssuer couponIssuer;
-    private final MerchantNotificationService notificationService;
+    private final MerchantNotificationPort merchantNotifications;
 
     public void handle(CouponTaskDispatchMessage message) {
         if (message.end()) {
@@ -292,11 +292,11 @@ public class CouponTaskV2DispatchService {
      */
     private void notifyCouponTaskTerminal(CouponTask task, int status, int success, int failed) {
         if (status == CouponTask.FAILED) {
-            notificationService.notifyCouponTaskFailed(task.getMerchantId(), task.getId(),
+            merchantNotifications.notifyCouponTaskFailed(task.getMerchantId(), task.getId(),
                     task.getTitle(), success, failed);
         } else {
-            notificationService.notifyCouponTaskDone(task.getMerchantId(),
-                    new MerchantNotificationService.CouponTaskDoneNotice(task.getId(), task.getTitle(),
+            merchantNotifications.notifyCouponTaskDone(task.getMerchantId(),
+                    new MerchantNotificationPort.CouponTaskDoneNotice(task.getId(), task.getTitle(),
                             status == CouponTask.PARTIAL_SUCCESS, success, failed));
         }
     }

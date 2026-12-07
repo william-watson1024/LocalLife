@@ -6,8 +6,7 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.common.merchant.MerchantDirectory;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RLock;
@@ -44,7 +43,7 @@ public class CouponDetailService {
     private final RedissonClient redisson;
     private final ObjectMapper json;
     private final CouponTemplateMapper templates;
-    private final MerchantMapper merchants;
+    private final MerchantDirectory merchantDirectory;
     private final CouponDetailIndex index;
 
     public record Detail(Long id, String state, String title, String merchantName,
@@ -123,8 +122,9 @@ public class CouponDetailService {
         } else if (!Integer.valueOf(1).equals(tpl.getStatus())) {
             result = marker(id, OFF_SHELF);
         } else {
-            Merchant merchant = tpl.getMerchantId() == null ? null : merchants.selectById(tpl.getMerchantId());
-            result = new Detail(id, AVAILABLE, tpl.getTitle(), merchant == null ? null : merchant.getName(),
+            MerchantDirectory.MerchantSnapshot merchant = tpl.getMerchantId() == null
+                    ? null : merchantDirectory.find(tpl.getMerchantId());
+            result = new Detail(id, AVAILABLE, tpl.getTitle(), merchant == null ? null : merchant.name(),
                     tpl.getThresholdAmount(), tpl.getDiscountAmount(), tpl.getPerUserLimit(), tpl.getValidDays(),
                     tpl.getStartAt(), tpl.getEndAt());
         }

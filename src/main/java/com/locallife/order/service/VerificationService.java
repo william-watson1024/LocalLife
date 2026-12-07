@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.notification.MerchantNotificationService;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderVerification;
 import com.locallife.order.event.MerchantOrderEvent;
@@ -58,7 +57,7 @@ public class VerificationService {
     private final OrderVerificationMapper verificationMapper;
     private final OrderVoucherRouteMapper voucherRouteMapper;
     private final MerchantVerificationMapper merchantVerificationMapper;
-    private final MerchantNotificationService notificationService;
+    private final MerchantNotificationPort merchantNotifications;
     private final ApplicationEventPublisher events;
 
     /**
@@ -194,7 +193,7 @@ public class VerificationService {
         // 通知用独立事务提交（REQUIRES_NEW）：本次核销回滚后，告警仍要留给商户。
         // 通知失败不影响下面原本要抛的业务异常。
         try {
-            notificationService.notifyVerifyConflict(merchantId, order.getOrderNo());
+            merchantNotifications.notifyVerifyConflict(merchantId, order.getOrderNo());
         } catch (Exception notifyError) {
             log.error("[核销] 写商家通知失败 orderNo={}", order.getOrderNo(), notifyError);
         }

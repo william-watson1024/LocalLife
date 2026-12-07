@@ -6,8 +6,7 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.common.merchant.MerchantDirectory;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import lombok.RequiredArgsConstructor;
@@ -37,10 +36,9 @@ public class OrderSearchService {
     private static final int KEYWORD_MAX_LENGTH = 100;
     private static final String DEFAULT_SORT = "created";
     private static final String PAID_SORT = "paid";
-    private static final int MERCHANT_ID_LIMIT = 500;
 
     private final OrderMapper orderMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantDirectory merchantDirectory;
 
     /** 历史订单搜索条件。sort 未传时与旧接口的默认值一致，仍是按创建时间倒序。 */
     public record OrderSearchQuery(
@@ -147,11 +145,7 @@ public class OrderSearchService {
 
     /** 按商家名换 id。商家表在默认库，不在分片范围内；加 cap 防止一次带出过多 id。 */
     private List<Long> merchantIdsMatching(String name) {
-        return merchantMapper.selectList(new LambdaQueryWrapper<Merchant>()
-                        .select(Merchant::getId)
-                        .like(Merchant::getName, name)
-                        .last("LIMIT " + MERCHANT_ID_LIMIT))
-                .stream().map(Merchant::getId).toList();
+        return merchantDirectory.idsByName(name);
     }
 
     private Map<Long, String> merchantNames(List<Order> orders) {
@@ -159,8 +153,9 @@ public class OrderSearchService {
             return Map.of();
         }
         List<Long> ids = orders.stream().map(Order::getMerchantId).distinct().toList();
-        return merchantMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName));
+        return merchantDirectory.findAll(ids).values().stream()
+                .collect(Collectors.toMap(MerchantDirectory.MerchantSnapshot::id,
+                        MerchantDirectory.MerchantSnapshot::name));
     }
 
     private OrderService.OrderSearchItem toSearchItem(Order order, Map<Long, String> names) {

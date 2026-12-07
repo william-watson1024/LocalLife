@@ -11,8 +11,7 @@ import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.event.CouponIssuedEvent;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.common.merchant.MerchantDirectory;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -35,7 +34,7 @@ public class CouponService {
     private final CouponTemplateMapper templateMapper;
     private final UserCouponMapper userCouponMapper;
     private final AbuseGuard abuseGuard;
-    private final MerchantMapper merchantMapper;
+    private final MerchantDirectory merchantDirectory;
     private final ApplicationEventPublisher events;
 
     public PageResult<CouponTemplate> listTemplates(PageQuery query) {
@@ -103,8 +102,8 @@ public class CouponService {
 
     private Map<Long, String> merchantNames(Collection<Long> merchantIds) {
         Map<Long, String> names = new HashMap<>();
-        for (Merchant merchant : merchantMapper.selectByIds(merchantIds)) {
-            names.put(merchant.getId(), merchant.getName());
+        for (MerchantDirectory.MerchantSnapshot merchant : merchantDirectory.findAll(merchantIds).values()) {
+            names.put(merchant.id(), merchant.name());
         }
         return names;
     }

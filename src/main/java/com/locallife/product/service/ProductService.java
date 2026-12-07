@@ -5,6 +5,7 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.merchant.MerchantDirectory;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
@@ -16,7 +17,7 @@ import org.springframework.util.StringUtils;
 public class ProductService {
 
     private final ProductMapper productMapper;
-    private final MerchantLookup merchantLookup;
+    private final MerchantDirectory merchantDirectory;
 
     /**
      * 套餐列表。排序必须在数据库里做：分页之后前端再排只是「把当前页重排一遍」，第二页会接错。
@@ -59,7 +60,8 @@ public class ProductService {
             throw new BizException(ResultCode.NOT_FOUND, "product not found");
         }
         // 商品本身在售还不够：商家停用/待开业/停业时，商品详情同样不可见
-        if (!merchantLookup.isOperating(p.getMerchantId())) {
+        MerchantDirectory.MerchantSnapshot merchant = merchantDirectory.find(p.getMerchantId());
+        if (!isOperating(merchant)) {
             throw new BizException(ResultCode.NOT_FOUND, "product not found");
         }
         return p;
@@ -70,5 +72,14 @@ public class ProductService {
         return product != null
                 && product.getStatus() != null
                 && product.getStatus() == 1;
+    }
+
+    /** 商家必须存在、账号正常且营业中；任一状态缺失都按不可见处理。 */
+    private static boolean isOperating(MerchantDirectory.MerchantSnapshot merchant) {
+        return merchant != null
+                && merchant.status() != null
+                && merchant.status() == 1
+                && merchant.openStatus() != null
+                && merchant.openStatus() == 1;
     }
 }

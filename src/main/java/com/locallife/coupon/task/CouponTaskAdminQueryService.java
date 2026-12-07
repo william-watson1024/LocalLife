@@ -12,8 +12,7 @@ import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.common.merchant.MerchantDirectory;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -41,7 +40,7 @@ public class CouponTaskAdminQueryService {
 
     private final CouponTaskMapper taskMapper;
     private final CouponTaskFailMapper failMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantDirectory merchantDirectory;
     private final CouponTemplateMapper templateMapper;
 
     public record AdminCouponTaskView(
@@ -223,9 +222,9 @@ public class CouponTaskAdminQueryService {
                 .filter(Objects::nonNull).distinct().toList();
         if (ids.isEmpty()) return Map.of();
         Map<Long, String> result = new HashMap<>(ids.size());
-        for (Merchant merchant : merchantMapper.selectByIds(ids)) {
-            result.put(merchant.getId(), StringUtils.hasText(merchant.getName())
-                    ? merchant.getName() : "商家 #" + merchant.getId());
+        for (MerchantDirectory.MerchantSnapshot merchant : merchantDirectory.findAll(ids).values()) {
+            result.put(merchant.id(), StringUtils.hasText(merchant.name())
+                    ? merchant.name() : "商家 #" + merchant.id());
         }
         return result;
     }
@@ -265,9 +264,9 @@ public class CouponTaskAdminQueryService {
 
     private String merchantName(Long merchantId) {
         if (merchantId == null) return "商家 #-";
-        Merchant merchant = merchantMapper.selectById(merchantId);
-        return merchant == null || !StringUtils.hasText(merchant.getName())
-                ? "商家 #" + merchantId : merchant.getName();
+        MerchantDirectory.MerchantSnapshot merchant = merchantDirectory.find(merchantId);
+        return merchant == null || !StringUtils.hasText(merchant.name())
+                ? "商家 #" + merchantId : merchant.name();
     }
 
     private String templateTitle(Long templateId) {

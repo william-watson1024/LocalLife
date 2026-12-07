@@ -2,10 +2,9 @@ package com.locallife.order.service;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.merchant.MerchantDirectory;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.order.entity.OrderItem;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
@@ -39,14 +38,14 @@ import java.util.stream.Collectors;
 public class OrderPricingService {
 
     private final ProductMapper productMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantDirectory merchantDirectory;
     private final UserCouponMapper userCouponMapper;
 
     @Value("${order.max-quantity:9}")
     private int maxQuantity;
 
     /** 购物车价格计算结果的内部快照：商家、明细、总额和商品行（算库存用）。 */
-    public record CartPricing(Merchant merchant, List<OrderItem> items,
+    public record CartPricing(MerchantDirectory.MerchantSnapshot merchant, List<OrderItem> items,
                               BigDecimal originalAmount, Map<Long, Product> products) {}
 
     /** 券不可用的原因；null 表示可用。下单和报价共用同一套判定顺序。 */
@@ -70,7 +69,7 @@ public class OrderPricingService {
         int qty = normalizeQuantity(quantity);
 
         Product product = requireOnSaleProduct(productId);
-        Merchant merchant = merchantMapper.selectById(product.getMerchantId());
+        MerchantDirectory.MerchantSnapshot merchant = merchantDirectory.find(product.getMerchantId());
         if (merchant == null) {
             throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
         }
@@ -83,7 +82,7 @@ public class OrderPricingService {
 
         if (userCouponId != null) {
             UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
-            if (checkCoupon(coupon, userId, merchant.getId(), originalAmount) == null) {
+            if (checkCoupon(coupon, userId, merchant.id(), originalAmount) == null) {
                 couponApplied = true;
                 discountAmount = coupon.getDiscountAmount().min(originalAmount);
                 appliedCouponId = coupon.getId();
@@ -96,8 +95,8 @@ public class OrderPricingService {
         return new OrderService.Quote(
                 product.getId(),
                 product.getTitle(),
-                merchant.getId(),
-                merchant.getName(),
+                merchant.id(),
+                merchant.name(),
                 qty,
                 originalAmount,
                 discountAmount,
@@ -141,8 +140,8 @@ public class OrderPricingService {
             return stock >= line.quantity();
         });
         return new OrderService.CartQuote(
-                pricing.merchant().getId(),
-                pricing.merchant().getName(),
+                pricing.merchant().id(),
+                pricing.merchant().name(),
                 pricing.items(),
                 originalAmount,
                 discountAmount,
@@ -205,7 +204,7 @@ public class OrderPricingService {
      * 下单和报价共用，保证两边对「能不能买」的判断一致。
      */
     public CartPricing priceCart(Long merchantId, List<OrderService.CartLine> lines) {
-        Merchant merchant = requireOpenMerchant(merchantId);
+        MerchantDirectory.MerchantSnapshot merchant = requireOpenMerchant(merchantId);
         Map<Long, Product> products = loadProducts(lines);
         List<OrderItem> items = buildItems(merchantId, lines, products);
         BigDecimal originalAmount = items.stream()
@@ -279,16 +278,16 @@ public class OrderPricingService {
         return product;
     }
 
-    private Merchant requireOpenMerchant(Long merchantId) {
+    private MerchantDirectory.MerchantSnapshot requireOpenMerchant(Long merchantId) {
         if (merchantId == null) {
             throw new BizException(ResultCode.PARAM_ERROR, "缺少商家");
         }
-        Merchant merchant = merchantMapper.selectById(merchantId);
+        MerchantDirectory.MerchantSnapshot merchant = merchantDirectory.find(merchantId);
         if (merchant == null) {
             throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
         }
-        if (merchant.getStatus() == null || merchant.getStatus() != 1
-                || merchant.getOpenStatus() == null || merchant.getOpenStatus() != 1) {
+        if (merchant.status() == null || merchant.status() != 1
+                || merchant.openStatus() == null || merchant.openStatus() != 1) {
             throw new BizException(ResultCode.BIZ_ERROR, "商家暂停营业");
         }
         return merchant;
