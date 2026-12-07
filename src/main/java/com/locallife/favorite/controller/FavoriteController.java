@@ -4,7 +4,10 @@ import com.locallife.auth.UserContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
+import com.locallife.favorite.service.FavoriteQueryService;
+import com.locallife.favorite.service.FavoriteRow;
 import com.locallife.favorite.service.FavoriteService;
+import com.locallife.favorite.service.FavoriteStatusService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +29,8 @@ import java.util.Map;
  * <p>
  * {@code /api/favorites/**} 落在 {@code AuthInterceptor} 的 {@code /api/**} 范围内，
  * 未登录请求在进入 controller 前就被 401 挡掉。
+ * 写入走 {@link FavoriteService}，列表走 {@link FavoriteQueryService}，
+ * 批量心形状态走 {@link FavoriteStatusService}。
  */
 @RestController
 @RequestMapping("/api/favorites")
@@ -33,6 +38,8 @@ import java.util.Map;
 public class FavoriteController {
 
     private final FavoriteService favoriteService;
+    private final FavoriteQueryService favoriteQueryService;
+    private final FavoriteStatusService favoriteStatusService;
 
     public record AddReq(
             @NotBlank(message = "缺少收藏类型") String targetType,
@@ -54,16 +61,16 @@ public class FavoriteController {
 
     /** 我的收藏列表，按收藏时间倒序；targetType 不传返回全部。 */
     @GetMapping
-    public R<PageResult<FavoriteService.FavoriteRow>> list(
+    public R<PageResult<FavoriteRow>> list(
             @RequestParam(required = false) String targetType,
             PageQuery page) {
-        return R.ok(favoriteService.list(UserContext.userId(), targetType, page));
+        return R.ok(favoriteQueryService.list(UserContext.userId(), targetType, page));
     }
 
     /** 批量收藏状态：targetIds 逗号分隔，最多 100 个；非法/超限 400。 */
     @GetMapping("/status")
     public R<Map<String, Boolean>> status(@RequestParam(required = false) String targetType,
                                           @RequestParam(required = false) String targetIds) {
-        return R.ok(favoriteService.status(UserContext.userId(), targetType, targetIds));
+        return R.ok(favoriteStatusService.status(UserContext.userId(), targetType, targetIds));
     }
 }

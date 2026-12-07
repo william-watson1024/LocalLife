@@ -6,9 +6,6 @@ import com.locallife.cart.entity.CartItem;
 import com.locallife.cart.mapper.CartItemMapper;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
-import com.locallife.order.service.OrderService;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
@@ -16,25 +13,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-
 /**
- * 购物车：加购、改数量、删除、按商家分组展示。
+ * 购物车写入：加购、改数量、删除、清空，以及角标件数。
  * <p>
  * 所有方法第一参数都是 {@code userId}，只允许 Controller 从 {@code UserContext.userId()} 取，
- * 不接受前端传 user_id。购物车只存 product_id + quantity，价格/标题/库存读时回查商品，
- * 商品被删除或下架时行仍返回并标记 status，用户才有机会删掉它。
+ * 不接受前端传 user_id。购物车只存 product_id + quantity，加购时校验商品在售并回查商品。
  * <p>
- * 结算（报价/下单）不在这里：跨商家要按商家分组，每组一张单，见
- * {@link OrderService#quoteCart} 和 {@code OrderCreateService#createCart}。
+ * 列表/分组展示在 {@link CartReadService}；结算（报价/下单）不在这里：跨商家要按商家分组，
+ * 每组一张单，见 {@code OrderService#quoteCart} 和 {@code OrderCreateService#createCart}。
  */
 @Service
 @RequiredArgsConstructor
@@ -42,130 +28,15 @@ public class CartService {
 
     private final CartItemMapper cartItemMapper;
     private final ProductMapper productMapper;
-    private final MerchantMapper merchantMapper;
 
     /** 单行数量上限与下单校验共用同一配置，避免购物车能加到 9、下单却按 5 校验。 */
     @Value("${order.max-quantity:9}")
     private int maxQuantity;
 
-    /** 购物车展示行。商品不存在时 productTitle/price/stock 为 null，status=0。 */
-    public record CartRow(
-            Long cartItemId,
-            Long productId,
-            String productTitle,
-            BigDecimal price,
-            Integer quantity,
-            BigDecimal amount,
-            Integer stock,
-            Integer status) {}
-
-    /** 一个商家的购物车分组；商家不存在时 merchantName/openStatus 为 null。 */
-    public record CartGroup(
-            Long merchantId,
-            String merchantName,
-            Integer openStatus,
-            List<CartRow> items,
-            int totalQuantity,
-            BigDecimal totalAmount) {}
-
-    /** 整个购物车；totalQuantity 是所有商品件数之和，用于顶部/角标。 */
-    public record CartView(List<CartGroup> groups, int totalQuantity) {}
-
-    public record AddResult(int count, Long cartItemId, Long productId, Integer quantity) {}
-
-    public record CountView(int count) {}
-
-    /**
-     * 我的购物车：按商家分组，组内按加购时间倒序。
-     * <p>
-     * 商品与商家各一次批量查询，不按行循环查库；商家/商品被删时对应字段留 null，
-     * 行本身仍返回，前端提示「已下架」并允许删除。
-     */
-    public CartView list(Long userId) {
-        List<CartItem> rows = selectRows(userId);
-        if (rows.isEmpty()) {
-            return new CartView(List.of(), 0);
-        }
-
-        Map<Long, Product> products = loadProducts(rows);
-        Map<Long, Merchant> merchants = loadMerchants(rows);
-        Map<Long, List<CartItem>> byMerchant = groupByMerchant(rows);
-
-        List<CartGroup> groups = new ArrayList<>(byMerchant.size());
-        for (Map.Entry<Long, List<CartItem>> entry : byMerchant.entrySet()) {
-            groups.add(toGroup(entry.getKey(), entry.getValue(), products, merchants));
-        }
-        return new CartView(groups, totalQuantityOf(rows));
+    public record AddResult(int count, Long cartItemId, Long productId, Integer quantity) {
     }
 
-    /** 当前用户的购物车原始行：最近加购在前。 */
-    private List<CartItem> selectRows(Long userId) {
-        return cartItemMapper.selectList(new LambdaQueryWrapper<CartItem>()
-                .eq(CartItem::getUserId, userId)
-                .orderByDesc(CartItem::getCreatedAt)
-                .orderByDesc(CartItem::getId));
-    }
-
-    /** LinkedHashMap 保住「最近加购的商家在前」；groupingBy 默认 HashMap 会打乱顺序。 */
-    private static Map<Long, List<CartItem>> groupByMerchant(List<CartItem> rows) {
-        Map<Long, List<CartItem>> byMerchant = new LinkedHashMap<>();
-        for (CartItem row : rows) {
-            byMerchant.computeIfAbsent(row.getMerchantId(), ignored -> new ArrayList<>()).add(row);
-        }
-        return byMerchant;
-    }
-
-    /** 一个商家分组：商品信息来自批量查询，套餐被删时对应字段留 null，行本身仍返回。 */
-    private static CartGroup toGroup(Long merchantId, List<CartItem> rows,
-                                     Map<Long, Product> products, Map<Long, Merchant> merchants) {
-        Merchant merchant = merchants.get(merchantId);
-        List<CartRow> itemRows = new ArrayList<>(rows.size());
-        int groupQuantity = 0;
-        BigDecimal groupAmount = BigDecimal.ZERO;
-        for (CartItem row : rows) {
-            CartRow item = toRow(row, products.get(row.getProductId()));
-            itemRows.add(item);
-            groupQuantity += item.quantity();
-            if (item.amount() != null) {
-                groupAmount = groupAmount.add(item.amount());
-            }
-        }
-        return new CartGroup(
-                merchantId,
-                merchant == null ? null : merchant.getName(),
-                merchant == null ? null : merchant.getOpenStatus(),
-                itemRows,
-                groupQuantity,
-                groupAmount.setScale(2, RoundingMode.HALF_UP));
-    }
-
-    private static CartRow toRow(CartItem row, Product product) {
-        int quantity = quantityOf(row);
-        BigDecimal price = product == null ? null : product.getSalePrice();
-        return new CartRow(
-                row.getId(),
-                row.getProductId(),
-                product == null ? null : product.getTitle(),
-                price,
-                quantity,
-                amountOf(price, quantity),
-                product == null ? null : product.getStock(),
-                product == null ? 0 : product.getStatus());
-    }
-
-    /** 行金额 = 售价 × 数量，保留两位小数；商品被删、售价缺失时整行为 null。 */
-    private static BigDecimal amountOf(BigDecimal price, int quantity) {
-        return price == null ? null
-                : price.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
-    }
-
-    /** 所有商品的件数之和，用于购物车顶部/角标。 */
-    private static int totalQuantityOf(List<CartItem> rows) {
-        int total = 0;
-        for (CartItem row : rows) {
-            total += quantityOf(row);
-        }
-        return total;
+    public record CountView(int count) {
     }
 
     /**
@@ -273,29 +144,5 @@ public class CartService {
         return new LambdaQueryWrapper<CartItem>()
                 .eq(CartItem::getUserId, userId)
                 .eq(CartItem::getProductId, productId);
-    }
-
-    private Map<Long, Product> loadProducts(List<CartItem> rows) {
-        Set<Long> ids = new HashSet<>();
-        for (CartItem row : rows) {
-            ids.add(row.getProductId());
-        }
-        Map<Long, Product> out = new HashMap<>();
-        for (Product product : productMapper.selectByIds(ids)) {
-            out.put(product.getId(), product);
-        }
-        return out;
-    }
-
-    private Map<Long, Merchant> loadMerchants(List<CartItem> rows) {
-        Set<Long> ids = new HashSet<>();
-        for (CartItem row : rows) {
-            ids.add(row.getMerchantId());
-        }
-        Map<Long, Merchant> out = new HashMap<>();
-        for (Merchant merchant : merchantMapper.selectByIds(ids)) {
-            out.put(merchant.getId(), merchant);
-        }
-        return out;
     }
 }

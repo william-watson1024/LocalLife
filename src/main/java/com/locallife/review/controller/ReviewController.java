@@ -4,6 +4,11 @@ import com.locallife.auth.UserContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
+import com.locallife.review.service.MerchantReviewRow;
+import com.locallife.review.service.OrderReviewQueryService;
+import com.locallife.review.service.OrderReviewRow;
+import com.locallife.review.service.RatingSummary;
+import com.locallife.review.service.ReviewQueryService;
 import com.locallife.review.service.ReviewService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -25,6 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>
  * rating / content 的边界在 controller 和 service 各写一次：controller 的注解负责快速拒绝并给出
  * 字段级文案，service 的那份是直接调用时的最后一道，两处文案保持一致。
+ * 写入走 {@link ReviewService}，商家列表/汇总走 {@link ReviewQueryService}，
+ * 本人订单评价走 {@link OrderReviewQueryService}。
  */
 @RestController
 @RequestMapping("/api/reviews")
@@ -32,6 +39,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class ReviewController {
 
     private final ReviewService reviewService;
+    private final ReviewQueryService reviewQueryService;
+    private final OrderReviewQueryService orderReviewQueryService;
 
     public record CreateReq(
             @NotBlank(message = "缺少订单号") String orderNo,
@@ -45,22 +54,22 @@ public class ReviewController {
      * 返回落库后的评价行（含 id / createdAt），前端据此把按钮切成「已评价」。
      */
     @PostMapping
-    public R<ReviewService.OrderReviewRow> create(@RequestBody @Valid CreateReq req) {
+    public R<OrderReviewRow> create(@RequestBody @Valid CreateReq req) {
         return R.ok(reviewService.create(UserContext.userId(), req.orderNo(),
                 req.rating(), req.content()));
     }
 
     /** 商家评价列表：按时间倒序分页，昵称已回填；商家不存在 404。 */
     @GetMapping("/merchant/{merchantId}")
-    public R<PageResult<ReviewService.MerchantReviewRow>> merchantReviews(
+    public R<PageResult<MerchantReviewRow>> merchantReviews(
             @PathVariable Long merchantId, PageQuery page) {
-        return R.ok(reviewService.merchantReviews(merchantId, page));
+        return R.ok(reviewQueryService.merchantReviews(merchantId, page));
     }
 
     /** 商家评分汇总：{ average, count }，average 保留 1 位，无评价为 0。 */
     @GetMapping("/merchant/{merchantId}/summary")
-    public R<ReviewService.RatingSummary> summary(@PathVariable Long merchantId) {
-        return R.ok(reviewService.summary(merchantId));
+    public R<RatingSummary> summary(@PathVariable Long merchantId) {
+        return R.ok(reviewQueryService.summary(merchantId));
     }
 
     /**
@@ -68,7 +77,7 @@ public class ReviewController {
      * 订单页用它显示「已评价」并回显内容。
      */
     @GetMapping("/order/{orderNo}")
-    public R<ReviewService.OrderReviewRow> orderReview(@PathVariable String orderNo) {
-        return R.ok(reviewService.orderReview(UserContext.userId(), orderNo));
+    public R<OrderReviewRow> orderReview(@PathVariable String orderNo) {
+        return R.ok(orderReviewQueryService.orderReview(UserContext.userId(), orderNo));
     }
 }

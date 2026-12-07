@@ -5,6 +5,7 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.common.security.AdminGuard;
 import com.locallife.payment.entity.ReconDiff;
+import com.locallife.payment.service.ReconQueryService;
 import com.locallife.payment.service.ReconService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -35,7 +36,7 @@ import java.time.LocalDate;
 public class AdminReconController {
 
     private final AdminGuard adminGuard;
-    private final ReconService reconService;
+    private final ReconQueryService reconQueryService;
 
     public record UpdateStatusRequest(
             @NotNull(message = "请选择状态")
@@ -50,7 +51,7 @@ public class AdminReconController {
             @DateTimeFormat(pattern = "yyyy-MM-dd") LocalDate billDate,
             PageQuery page) {
         adminGuard.require();
-        return R.ok(reconService.adminList(status, billDate, page));
+        return R.ok(reconQueryService.adminList(status, billDate, page));
     }
 
     /** 人工标记：只允许待处理 -> 已处理/忽略；重复处理返回 BIZ_ERROR。 */
@@ -58,6 +59,6 @@ public class AdminReconController {
     public R<ReconDiff> updateStatus(@PathVariable Long id,
                                      @RequestBody @Valid UpdateStatusRequest req) {
         adminGuard.require();
-        return R.ok(reconService.markStatus(id, req.status()));
+        return R.ok(reconQueryService.markStatus(id, req.status()));
     }
 }

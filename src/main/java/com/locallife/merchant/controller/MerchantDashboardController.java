@@ -5,6 +5,8 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.merchant.service.MerchantDashboardService;
+import com.locallife.merchant.service.MerchantVerificationQueryService;
+import com.locallife.merchant.service.MerchantVerificationQueryService.VerificationRow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>
  * 数据只来自 merchant_verification 读模型；这里不提供订单列表，原因见
  * {@link MerchantDashboardService} 的类注释（orders 按 user_id 分片）。
+ * 统计卡走 {@link MerchantDashboardService}，明细分页走 {@link MerchantVerificationQueryService}。
  */
 @RestController
 @RequestMapping("/api/merchant/dashboard")
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class MerchantDashboardController {
 
     private final MerchantDashboardService dashboardService;
+    private final MerchantVerificationQueryService verificationQueryService;
 
     /** 今日 / 近 7 天 / 累计的核销笔数与金额。 */
     @GetMapping("/overview")
@@ -38,11 +42,11 @@ public class MerchantDashboardController {
      * 不传表示不限日期。排序固定 verified_at DESC、order_no DESC。
      */
     @GetMapping("/verifications")
-    public R<PageResult<MerchantDashboardService.VerificationRow>> verifications(
+    public R<PageResult<VerificationRow>> verifications(
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to,
             PageQuery page) {
-        return R.ok(dashboardService.verifications(
+        return R.ok(verificationQueryService.verifications(
                 MerchantContext.merchantId(), from, to, page));
     }
 }

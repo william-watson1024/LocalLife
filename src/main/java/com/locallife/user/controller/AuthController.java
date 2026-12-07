@@ -1,35 +1,35 @@
 package com.locallife.user.controller;
 
-import cloud.tianai.captcha.validator.common.model.dto.ImageCaptchaTrack;
 import com.locallife.auth.captcha.SliderCaptchaService;
 import com.locallife.auth.login.AuthRateLimiter;
+import com.locallife.common.api.R;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.auth.sms.SmsService;
-import com.locallife.common.api.R;
 import com.locallife.common.web.ClientIpResolver;
 import com.locallife.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Date;
-import java.util.LinkedHashMap;
-import java.util.Map;
-
+/**
+ * C 端账号接口：注册、登录、找回密码。
+ * <p>
+ * 滑块验证码在 {@link CaptchaController}，短信发码在 {@link SmsController}，
+ * 三个 controller 共用 {@code /api/auth} 前缀但路径互不重叠。
+ */
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
 
     private final UserService userService;
-    private final SmsService smsService;
     private final SliderCaptchaService sliderCaptchaService;
     private final AuthRateLimiter authRateLimiter;
     private final ClientIpResolver clientIpResolver;
@@ -50,10 +50,6 @@ public class AuthController {
             @NotBlank @Size(min = 6, max = 32) String password,
             @Size(max = 8, message = "昵称最多 8 个字符") String nickname) {}
 
-    public record SendSmsReq(
-            @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
-            @NotBlank String passToken) {}
-
     /**
      * 找回密码：验证码和密码长度都按注册/登录的口径卡死。
      * newPassword 统一 6-32，和 UserController 的改密请求保持一致。
@@ -62,61 +58,6 @@ public class AuthController {
             @NotBlank @Pattern(regexp = "^1[3-9]\\d{9}$", message = "手机号格式不正确") String phone,
             @NotBlank @Pattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字") String code,
             @NotBlank @Size(min = 6, max = 32, message = "新密码长度为 6-32 位") String newPassword) {}
-
-    public record TrackPoint(@NotNull Float x, Float y, Float t) {}
-
-    /**
-     * 关键：必须带 trackList。
-     * 库里的校验算的是 (末点x − 首点x) / 底图宽，不是直接读 left。
-     */
-    public record SliderVerifyReq(
-            @NotBlank String captchaId,
-            @NotEmpty(message = "缺少滑动轨迹") java.util.List<TrackPoint> trackList,
-            @NotNull Integer bgImageWidth,
-            @NotNull Integer bgImageHeight,
-            @NotNull Integer templateImageWidth,
-            @NotNull Integer templateImageHeight) {}
-
-    @GetMapping("/captcha/slider")
-    public R<SliderCaptchaService.Slider> slider(HttpServletRequest request) {
-        return R.ok(sliderCaptchaService.generate(clientIpResolver.resolve(request)));
-    }
-
-    @PostMapping("/captcha/slider/verify")
-    public R<Map<String, String>> verifySlider(@RequestBody @Valid SliderVerifyReq req,
-                                               HttpServletRequest request) {
-        ImageCaptchaTrack track = new ImageCaptchaTrack();
-        track.setBgImageWidth(req.bgImageWidth());
-        track.setBgImageHeight(req.bgImageHeight());
-        track.setTemplateImageWidth(req.templateImageWidth());
-        track.setTemplateImageHeight(req.templateImageHeight());
-        track.setStartTime(new Date(System.currentTimeMillis() - 1500));
-        track.setStopTime(new Date());
-
-        java.util.List<ImageCaptchaTrack.Track> points = new java.util.ArrayList<>();
-        for (TrackPoint p : req.trackList()) {
-            ImageCaptchaTrack.Track t = new ImageCaptchaTrack.Track();
-            t.setX(p.x());
-            t.setY(p.y() == null ? 0f : p.y());
-            t.setT(p.t() == null ? 0f : p.t());
-            t.setType("move");
-            points.add(t);
-        }
-        track.setTrackList(points);
-
-        String passToken = sliderCaptchaService.verify(clientIpResolver.resolve(request), track, req.captchaId());
-        Map<String, String> data = new LinkedHashMap<>();
-        data.put("passToken", passToken);
-        return R.ok(data);
-    }
-
-    @PostMapping("/sms/send")
-    public R<Map<String, Object>> sendSms(@RequestBody @Valid SendSmsReq req, HttpServletRequest request) {
-        String mockCode = smsService.send(req.phone(), clientIpResolver.resolve(request), req.passToken());
-        Map<String, Object> data = new LinkedHashMap<>();
-        if (mockCode != null) data.put("mockCode", mockCode);
-        return R.ok(data);
-    }
 
     @PostMapping("/register")
     public R<UserService.LoginResult> register(@RequestBody @Valid RegisterReq req,

@@ -2,7 +2,9 @@ package com.locallife.cart.controller;
 
 import com.locallife.auth.CustomerGuard;
 import com.locallife.auth.UserContext;
+import com.locallife.cart.service.CartReadService;
 import com.locallife.cart.service.CartService;
+import com.locallife.cart.service.CartView;
 import com.locallife.common.api.R;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -22,12 +24,14 @@ import org.springframework.web.bind.annotation.RestController;
  * 不接受 query/body 传 userId，拿不到别人的 id 就动不了别人的购物车。
  * <p>
  * {@code /api/cart/**} 落在 AuthInterceptor 的 {@code /api/**} 范围内，未登录在进 Controller 前 401。
+ * 读（列表）走 {@link CartReadService}，写（加购/改数量/删除/清空）走 {@link CartService}。
  */
 @RestController
 @RequestMapping("/api/cart")
 @RequiredArgsConstructor
 public class CartController {
 
+    private final CartReadService cartReadService;
     private final CartService cartService;
     private final CustomerGuard customerGuard;
 
@@ -40,8 +44,8 @@ public class CartController {
 
     /** 购物车列表：按商家分组，商品被删/下架仍返回行并带 status。 */
     @GetMapping
-    public R<CartService.CartView> list() {
-        return R.ok(cartService.list(UserContext.userId()));
+    public R<CartView> list() {
+        return R.ok(cartReadService.list(UserContext.userId()));
     }
 
     /** 角标总数。 */
