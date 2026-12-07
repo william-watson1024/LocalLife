@@ -22,7 +22,7 @@ import java.math.RoundingMode;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class MerchantRatingRefresher {
+public class ReviewMerchantRatingRefresher {
 
     private final ReviewMapper reviewMapper;
     private final MerchantMapper merchantMapper;

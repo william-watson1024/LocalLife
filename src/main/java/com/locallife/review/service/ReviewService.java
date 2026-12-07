@@ -32,7 +32,7 @@ public class ReviewService {
 
     private final ReviewMapper reviewMapper;
     private final OrderMapper orderMapper;
-    private final MerchantRatingRefresher ratingRefresher;
+    private final ReviewMerchantRatingRefresher ratingRefresher;
 
     /**
      * 提交评价。
