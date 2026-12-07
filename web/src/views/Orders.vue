@@ -320,11 +320,6 @@ async function submitRefund() {
   await refreshAfterRefund(orderNo, startSeq)
 }
 
-/** 自定义事件交给全局 AgentLauncher；未登录时由它自己跳登录页 */
-function contactSupport() {
-  window.dispatchEvent(new CustomEvent('ll:open-agent'))
-}
-
 function retryTickets() {
   if (detail.value?.orderNo) loadTickets(detail.value.orderNo, detailSeq)
 }
@@ -644,7 +639,6 @@ onMounted(() => load(true))
         <section class="drawer-block after-sale">
           <div class="drawer-block-head">
             <h3>售后进度</h3>
-            <button type="button" class="btn-text" @click="contactSupport">联系客服</button>
           </div>
 
           <p v-if="afterSaleLoading" class="block-state">售后信息加载中…</p>

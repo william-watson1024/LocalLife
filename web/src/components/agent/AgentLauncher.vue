@@ -34,18 +34,10 @@ watch(available, (ok) => {
   if (!ok) open.value = false
 })
 
-// 页面里的「联系客服」用浏览器自定义事件唤起全局助手：
-// 不在页面里复制登录跳转逻辑，没登录时仍由 launch() 统一处理。
-function onOpenAgent() {
-  launch()
-}
-
 onMounted(() => {
   syncBodyClass()
-  window.addEventListener('ll:open-agent', onOpenAgent)
 })
 onBeforeUnmount(() => {
-  window.removeEventListener('ll:open-agent', onOpenAgent)
   document.body.classList.remove('has-agent')
 })
 </script>
