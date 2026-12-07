@@ -209,7 +209,11 @@ onMounted(() => {
           </el-form-item>
 
           <div v-if="mode === 'login'" class="login-aux">
-            <router-link to="/admin/login" class="login-aux-link">管理员登录</router-link>
+            <div class="login-aux-group">
+              <!-- 商户端是独立登录态：入口直接给到商户工作台，未登录时显示商户登录 -->
+              <router-link to="/merchant/verify" class="login-aux-link">商家登录</router-link>
+              <router-link to="/admin/login" class="login-aux-link">管理员登录</router-link>
+            </div>
             <router-link to="/reset-password" class="login-aux-link">忘记密码？</router-link>
           </div>
 
@@ -263,7 +267,14 @@ onMounted(() => {
 .login-aux {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
   margin: -4px 2px 14px;
+}
+/* 两个「端」入口放左边，忘记密码留在右边 */
+.login-aux-group {
+  display: flex;
+  gap: 16px;
 }
 .login-aux-link {
   font-size: 12px;
