@@ -104,6 +104,13 @@ onMounted(() => {
         <button class="btn-gold" @click="search">搜索</button>
       </div>
 
+      <!-- 商家入口：商户端是独立登录态，首页给一个直达工作台（未登录时先显示商户登录）。 -->
+      <div class="hero-entries">
+        <button type="button" class="btn-ghost" @click="router.push('/merchant/verify')">
+          商家端登录
+        </button>
+      </div>
+
       <div class="hero-stats">
         <div>
           <div class="stat-num gold-text">{{ total }}</div>
@@ -200,6 +207,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 首页给商家一个直达工作台的入口，和搜索框保持同一左边界 */
+.hero-entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
 /* 收藏心形盖在封面上，用绝对定位避开右上角的评分胶囊 */
 .m-fav {
   position: absolute;
