@@ -84,4 +84,10 @@ if (-not (Test-Path $jar)) {
 Write-Host "`n=== 启动 ===" -ForegroundColor Cyan
 Write-Host 'Swagger: http://127.0.0.1:8080/swagger-ui.html' -ForegroundColor Green
 Write-Host 'Health : http://127.0.0.1:8080/api/health' -ForegroundColor Green
-& "$JdkHome\bin\java.exe" -jar $jar
+
+# 中文日志按 UTF-8 输出；Windows 控制台默认是 936(GBK)，不切码页会把 UTF-8
+# 当成 GBK 解码，日志就显示成「[搴撳瓨]」这种乱码。切码页放在构建之后，
+# 避免影响 mvn / Write-Host 的中文输出。
+chcp 65001 | Out-Null
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+& "$JdkHome\bin\java.exe" "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" -jar $jar
