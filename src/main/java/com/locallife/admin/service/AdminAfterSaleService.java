@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -160,32 +161,32 @@ public class AdminAfterSaleService {
 
     private Map<Long, String> userNicknames(List<AfterSaleTicket> rows) {
         Set<Long> ids = ids(rows.stream().map(AfterSaleTicket::getUserId).toList());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return userMapper.selectByIds(ids).stream()
-                .filter(u -> StringUtils.hasText(u.getNickname()))
-                .collect(Collectors.toMap(User::getId, u -> u.getNickname().trim(), (a, b) -> a));
+        return ids.isEmpty() ? Map.of()
+                : namesByIds(userMapper.selectByIds(ids), User::getId, User::getNickname);
     }
 
     private Map<Long, String> merchantNames(List<AfterSaleTicket> rows) {
         Set<Long> ids = ids(rows.stream().map(AfterSaleTicket::getMerchantId).toList());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return merchantMapper.selectByIds(ids).stream()
-                .filter(m -> StringUtils.hasText(m.getName()))
-                .collect(Collectors.toMap(Merchant::getId, m -> m.getName().trim(), (a, b) -> a));
+        return ids.isEmpty() ? Map.of()
+                : namesByIds(merchantMapper.selectByIds(ids), Merchant::getId, Merchant::getName);
     }
 
     private Map<Long, String> adminNames(List<AfterSaleTicket> rows) {
         Set<Long> ids = ids(rows.stream().map(AfterSaleTicket::getAdminId).toList());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return adminUserMapper.selectByIds(ids).stream()
-                .filter(a -> StringUtils.hasText(a.getName()))
-                .collect(Collectors.toMap(AdminUser::getId, a -> a.getName().trim(), (a, b) -> a));
+        return ids.isEmpty() ? Map.of()
+                : namesByIds(adminUserMapper.selectByIds(ids), AdminUser::getId, AdminUser::getName);
+    }
+
+    /**
+     * 批量取「id → 名字」：没名字的行直接丢掉，回填前统一去首尾空白；
+     * 目标被删或名字为空时不出现在结果里，行上对应字段保持 null。
+     */
+    private static <T> Map<Long, String> namesByIds(List<T> loaded,
+                                                    Function<T, Long> idOf,
+                                                    Function<T, String> nameOf) {
+        return loaded.stream()
+                .filter(item -> StringUtils.hasText(nameOf.apply(item)))
+                .collect(Collectors.toMap(idOf, item -> nameOf.apply(item).trim(), (a, b) -> a));
     }
 
     private static Set<Long> ids(List<Long> values) {

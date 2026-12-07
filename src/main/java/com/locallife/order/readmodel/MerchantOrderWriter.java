@@ -14,31 +14,15 @@ import java.util.Objects;
  * <p>
  * 所有入口最终都走 {@link MerchantOrderMapper#upsert(MerchantOrder)}：主键是 order_no，
  * 重复支付回调、重复核销、重复补偿都只会覆盖同一行。
+ * <p>
+ * {@link MerchantOrderEvent} 的分发与系统退款兜底在 {@link MerchantOrderEventApplier}，
+ * 与管理端索引共用同一套流程；这里只提供行构造和 mapper 写入。
  */
 @Component
 @RequiredArgsConstructor
-public class MerchantOrderWriter {
+public class MerchantOrderWriter extends MerchantOrderEventApplier<MerchantOrder> {
 
     private final MerchantOrderMapper mapper;
-
-    public void apply(MerchantOrderEvent event) {
-        switch (event.type()) {
-            case PAID -> mapper.upsert(fromOrder(event.order(), Order.PAID));
-            case VERIFIED -> mapper.upsert(fromOrder(event.order(), Order.VERIFIED));
-            case REFUND_APPLIED -> mapper.upsert(fromRefund(event.order(), Order.REFUNDING, event.refund()));
-            case REFUND_SETTLED -> {
-                if (event.order() != null) {
-                    mapper.upsert(fromRefund(event.order(), Order.REFUNDED, event.refund()));
-                } else {
-                    // 系统退款（关单到账/重复支付）不改变原订单状态，只刷新退款字段
-                    PaymentRefund refund = Objects.requireNonNull(event.refund(), "系统退款事件缺少退款单");
-                    mapper.markRefundSettled(event.orderNo(), refund.getStatus(), refund.getReason(),
-                            refund.getRefundedAt());
-                }
-            }
-            case REFUND_MANUAL_DONE -> mapper.markRefundManualDone(event.orderNo());
-        }
-    }
 
     /**
      * 核销补偿：只有核销快照，没有订单金额/用户信息。
@@ -49,26 +33,31 @@ public class MerchantOrderWriter {
         mapper.upsert(row);
     }
 
-    private MerchantOrder fromOrder(Order order, int orderStatus) {
+    @Override
+    void upsert(MerchantOrder row) {
+        mapper.upsert(row);
+    }
+
+    @Override
+    void markRefundSettled(String orderNo, PaymentRefund refund) {
+        mapper.markRefundSettled(orderNo, refund.getStatus(), refund.getReason(), refund.getRefundedAt());
+    }
+
+    @Override
+    void markRefundManualDone(String orderNo) {
+        mapper.markRefundManualDone(orderNo);
+    }
+
+    @Override
+    MerchantOrder fromOrder(Order order, int orderStatus) {
         Objects.requireNonNull(order, "商家订单事件缺少订单");
-        MerchantOrder row = new MerchantOrder();
-        row.setOrderNo(order.getOrderNo());
-        row.setMerchantId(order.getMerchantId());
-        row.setUserId(order.getUserId());
-        row.setProductTitle(order.getProductTitle());
-        row.setQuantity(order.getQuantity());
-        row.setItemsJson(order.getItemsJson());
-        row.setOriginalAmount(order.getOriginalAmount());
-        row.setDiscountAmount(order.getDiscountAmount());
-        row.setPayAmount(order.getPayAmount());
+        MerchantOrder row = ReadModelRows.merchantOrder(order);
         row.setOrderStatus(orderStatus);
-        row.setCreatedAt(order.getCreatedAt());
-        row.setPaidAt(order.getPaidAt());
-        row.setVerifiedAt(order.getVerifiedAt());
         return row;
     }
 
-    private MerchantOrder fromRefund(Order order, int orderStatus, PaymentRefund refund) {
+    @Override
+    MerchantOrder fromRefund(Order order, int orderStatus, PaymentRefund refund) {
         MerchantOrder row = fromOrder(order, orderStatus);
         Objects.requireNonNull(refund, "商家订单退款事件缺少退款单");
         row.setRefundStatus(refund.getStatus());

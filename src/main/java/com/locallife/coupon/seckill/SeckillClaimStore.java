@@ -56,13 +56,7 @@ public class SeckillClaimStore {
 
     /** consumer 落库成功：claim 置 SUCCESS，清掉 reason，移走这次预扣的 pending。 */
     public void markSuccess(CouponClaim claim) {
-        Map<String, String> fields = new HashMap<>();
-        fields.put("status", CouponSeckillService.SUCCESS);
-        fields.put("templateId", String.valueOf(claim.getTemplateId()));
-        fields.put("userId", String.valueOf(claim.getUserId()));
-        if (claim.getAttemptId() != null) {
-            fields.put("attemptId", claim.getAttemptId());
-        }
+        Map<String, String> fields = terminalFields(claim, CouponSeckillService.SUCCESS);
         if (claim.getUserCouponId() != null) {
             fields.put("userCouponId", String.valueOf(claim.getUserCouponId()));
         }
@@ -80,13 +74,7 @@ public class SeckillClaimStore {
 
     /** claim 已是失败终态：只保证 Redis 状态一致，不动库存。 */
     public void markFailed(CouponClaim claim) {
-        Map<String, String> fields = new HashMap<>();
-        fields.put("status", CouponSeckillService.FAILED);
-        fields.put("templateId", String.valueOf(claim.getTemplateId()));
-        fields.put("userId", String.valueOf(claim.getUserId()));
-        if (claim.getAttemptId() != null) {
-            fields.put("attemptId", claim.getAttemptId());
-        }
+        Map<String, String> fields = terminalFields(claim, CouponSeckillService.FAILED);
         if (claim.getFailReason() != null) {
             fields.put("reason", claim.getFailReason());
         }
@@ -98,6 +86,18 @@ public class SeckillClaimStore {
         if (claim.getAttemptId() != null) {
             deleteAttempt(claim.getAttemptId());
         }
+    }
+
+    /** 终态公共字段：状态、归属模板与用户；有预扣记录时一并登记 attemptId。 */
+    private static Map<String, String> terminalFields(CouponClaim claim, String status) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("status", status);
+        fields.put("templateId", String.valueOf(claim.getTemplateId()));
+        fields.put("userId", String.valueOf(claim.getUserId()));
+        if (claim.getAttemptId() != null) {
+            fields.put("attemptId", claim.getAttemptId());
+        }
+        return fields;
     }
 
     /** 清掉没有 DB 终态可对应的 claim key（历史别名/脏 pending）。 */

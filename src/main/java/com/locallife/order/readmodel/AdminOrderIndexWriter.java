@@ -25,7 +25,7 @@ import java.util.Objects;
  */
 @Component
 @RequiredArgsConstructor
-public class AdminOrderIndexWriter {
+public class AdminOrderIndexWriter extends MerchantOrderEventApplier<AdminOrderIndex> {
 
     private final AdminOrderIndexMapper mapper;
 
@@ -36,28 +36,23 @@ public class AdminOrderIndexWriter {
         }
     }
 
-    public void apply(MerchantOrderEvent event) {
-        switch (event.type()) {
-            case PAID -> mapper.upsert(fromOrder(event.order(), Order.PAID));
-            case VERIFIED -> mapper.upsert(fromOrder(event.order(), Order.VERIFIED));
-            case REFUND_APPLIED -> mapper.upsert(fromRefund(event.order(), Order.REFUNDING, event.refund()));
-            case REFUND_SETTLED -> {
-                if (event.order() != null) {
-                    mapper.upsert(fromRefund(event.order(), Order.REFUNDED, event.refund()));
-                } else {
-                    // 系统退款（关单到账/重复支付）不改变订单状态，只刷新退款字段；
-                    // 和商家读模型一致：只有 70 退款中才顺带推进到 80。
-                    PaymentRefund refund = Objects.requireNonNull(event.refund(),
-                            "系统退款事件缺少退款单");
-                    mapper.markRefundSettled(event.orderNo(), refund.getStatus(), refund.getReason(),
-                            refund.getRefundedAt());
-                }
-            }
-            case REFUND_MANUAL_DONE -> mapper.markRefundManualDone(event.orderNo());
-        }
+    @Override
+    void upsert(AdminOrderIndex row) {
+        mapper.upsert(row);
     }
 
-    private AdminOrderIndex fromOrder(Order order, int orderStatus) {
+    @Override
+    void markRefundSettled(String orderNo, PaymentRefund refund) {
+        mapper.markRefundSettled(orderNo, refund.getStatus(), refund.getReason(), refund.getRefundedAt());
+    }
+
+    @Override
+    void markRefundManualDone(String orderNo) {
+        mapper.markRefundManualDone(orderNo);
+    }
+
+    @Override
+    AdminOrderIndex fromOrder(Order order, int orderStatus) {
         AdminOrderIndex row = base(order);
         row.setOrderStatus(orderStatus);
         return row;
@@ -81,22 +76,11 @@ public class AdminOrderIndexWriter {
      */
     private AdminOrderIndex base(Order order) {
         Objects.requireNonNull(order, "管理端订单索引事件缺少订单");
-        AdminOrderIndex row = new AdminOrderIndex();
-        row.setOrderNo(order.getOrderNo());
-        row.setUserId(order.getUserId());
-        row.setMerchantId(order.getMerchantId());
-        row.setProductTitle(order.getProductTitle());
-        row.setQuantity(order.getQuantity());
-        row.setPayAmount(order.getPayAmount());
-        row.setItemsJson(order.getItemsJson());
-        row.setCreatedAt(order.getCreatedAt());
-        row.setPaidAt(order.getPaidAt());
-        row.setVerifiedAt(order.getVerifiedAt());
-        row.setClosedAt(order.getClosedAt());
-        return row;
+        return ReadModelRows.adminOrder(order);
     }
 
-    private AdminOrderIndex fromRefund(Order order, int orderStatus, PaymentRefund refund) {
+    @Override
+    AdminOrderIndex fromRefund(Order order, int orderStatus, PaymentRefund refund) {
         AdminOrderIndex row = fromOrder(order, orderStatus);
         Objects.requireNonNull(refund, "管理端订单索引退款事件缺少退款单");
         row.setRefundStatus(refund.getStatus());

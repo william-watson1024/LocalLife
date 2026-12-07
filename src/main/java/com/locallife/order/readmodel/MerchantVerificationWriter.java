@@ -15,16 +15,6 @@ public class MerchantVerificationWriter {
     private final MerchantVerificationMapper mapper;
 
     public void apply(OrderVerification record) {
-        MerchantVerification row = new MerchantVerification();
-        row.setOrderNo(record.getOrderNo());
-        row.setMerchantId(record.getMerchantId());
-        row.setStaffId(record.getStaffId());
-        row.setVerifiedAt(record.getVerifiedAt());
-        row.setVoucherCode(record.getVoucherCode());
-        row.setProductTitle(record.getProductTitle());
-        row.setQuantity(record.getQuantity());
-        row.setPayAmount(record.getPayAmount());
-        row.setPaidAt(record.getPaidAt());
-        mapper.upsert(row);
+        mapper.upsert(ReadModelRows.verification(record));
     }
 }

@@ -1,7 +1,5 @@
 package com.locallife.auth;
 
-import com.locallife.common.api.ResultCode;
-import com.locallife.common.exception.BizException;
 import com.locallife.common.security.AbuseGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -22,18 +20,8 @@ public class AuthInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest req, HttpServletResponse resp, Object handler) {
         if (!(handler instanceof HandlerMethod)) return true;
-        String header = req.getHeader("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) {
-            throw new BizException(ResultCode.UNAUTHORIZED, "missing token");
-        }
-
-        LoginUser login;
-        try {
-            // 只捕获验签/解析异常：商户 token 在 parse 里就被拒，进不了 C 端接口
-            login = jwtUtil.parse(header.substring(7).trim());
-        } catch (Exception e) {
-            throw new BizException(ResultCode.UNAUTHORIZED, "invalid token");
-        }
+        // 只捕获验签/解析异常：商户 token 在 parse 里就被拒，进不了 C 端接口
+        LoginUser login = BearerTokenParser.parse(req, "missing token", "invalid token", jwtUtil::parse);
 
         // 使用映射后的路由和已验签身份，在用户状态查库之前限制全部下单请求。
         // 购物车下单（POST /api/orders/cart）与单菜品下单共用同一份下单配额。

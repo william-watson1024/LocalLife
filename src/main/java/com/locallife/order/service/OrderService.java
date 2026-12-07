@@ -137,6 +137,20 @@ public class OrderService {
             String orderNo) {}
 
     /**
+     * 落单要素：明细与金额的来源因入口而异（单菜品/购物车），锁券之后的步骤统一走
+     * {@link #place}，避免两条下单路径的金额校验和事件语义漂移。
+     */
+    private record OrderPlacement(
+            Long userId,
+            Long merchantId,
+            List<OrderItem> items,
+            BigDecimal originalAmount,
+            Long userCouponId,
+            String requestId,
+            String orderNo,
+            AmountSnapshot expected) {}
+
+    /**
      * 估算报价。字段语义见 {@link Quote}，具体规则在 {@link OrderPricingService#quote}：
      * 数量范围、单价 × 数量、券的适用条件，与下单路径共用同一套判定。
      */
@@ -161,20 +175,10 @@ public class OrderService {
         int qty = orderPricingService.normalizeQuantity(command.quantity());
         Product product = orderPricingService.requireOnSaleProduct(command.productId());
         OrderItem item = orderPricingService.item(product, qty);
-        BigDecimal originalAmount = item.amount();
-
-        CouponLock coupon = lockCoupon(command.userId(), product.getMerchantId(),
-                command.userCouponId(), originalAmount, command.orderNo());
-        BigDecimal payAmount = orderPricingService.payAmount(originalAmount, coupon.discountAmount());
-        // 在扣库存/锁券的同一事务里校验用户确认的金额；不一致时抛异常回滚库存和券
-        OrderPricingService.requireExpectedAmounts(command.expected(), originalAmount,
-                coupon.discountAmount(), payAmount);
-
         // 单菜品也写 items_json：库存回补/商家详情走同一套明细，旧单仍按摘要字段回退
-        Order order = newOrder(new NewOrderSpec(command.userId(), product.getMerchantId(),
-                List.of(item), originalAmount, coupon.discountAmount(), payAmount,
-                coupon.couponId(), command.requestId(), command.orderNo()));
-        return insertAndPublish(order);
+        return place(new OrderPlacement(command.userId(), product.getMerchantId(), List.of(item),
+                item.amount(), command.userCouponId(), command.requestId(), command.orderNo(),
+                command.expected()));
     }
 
     /**
@@ -188,18 +192,29 @@ public class OrderService {
         List<CartLine> lines = orderPricingService.normalizeCartItems(command.lines());
         OrderPricingService.CartPricing pricing =
                 orderPricingService.priceCart(command.merchantId(), lines);
+        return place(new OrderPlacement(command.userId(), command.merchantId(), pricing.items(),
+                pricing.originalAmount(), command.userCouponId(), command.requestId(),
+                command.orderNo(), command.expected()));
+    }
 
-        BigDecimal originalAmount = pricing.originalAmount();
-        CouponLock coupon = lockCoupon(command.userId(), command.merchantId(),
-                command.userCouponId(), originalAmount, command.orderNo());
-        BigDecimal payAmount = orderPricingService.payAmount(originalAmount, coupon.discountAmount());
-        OrderPricingService.requireExpectedAmounts(command.expected(), originalAmount,
+    /**
+     * 落单唯一入口：锁券、算实付、校验用户确认的金额，插单并发布管理端索引事件。
+     * <p>
+     * 单菜品和购物车只在明细/金额来源上不同，锁券之后的步骤必须完全一致：
+     * 金额校验、订单行组装和管理端索引事件都只有这一份。
+     */
+    private Order place(OrderPlacement placement) {
+        CouponLock coupon = lockCoupon(placement.userId(), placement.merchantId(),
+                placement.userCouponId(), placement.originalAmount(), placement.orderNo());
+        BigDecimal payAmount = orderPricingService.payAmount(placement.originalAmount(),
+                coupon.discountAmount());
+        // 在扣库存/锁券的同一事务里校验用户确认的金额；不一致时抛异常回滚库存和券
+        OrderPricingService.requireExpectedAmounts(placement.expected(), placement.originalAmount(),
                 coupon.discountAmount(), payAmount);
-
-        Order order = newOrder(new NewOrderSpec(command.userId(), command.merchantId(),
-                pricing.items(), originalAmount, coupon.discountAmount(), payAmount,
-                coupon.couponId(), command.requestId(), command.orderNo()));
         // 购物车与单菜品走同一条事件：管理端索引按 order_no upsert，重复事件不会多行
+        Order order = newOrder(new NewOrderSpec(placement.userId(), placement.merchantId(),
+                placement.items(), placement.originalAmount(), coupon.discountAmount(), payAmount,
+                coupon.couponId(), placement.requestId(), placement.orderNo()));
         return insertAndPublish(order);
     }
 
