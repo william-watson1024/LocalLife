@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.annotation.DirtiesContext;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * 所以每条用例自己造模板，跑完在 {@link #cleanup()} 里删干净。
  */
 @SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class CouponConcurrencyTest {
 
     @Autowired CouponTemplateMapper templateMapper;
@@ -97,6 +99,7 @@ class CouponConcurrencyTest {
         go.countDown();
         for (Future<?> f : futures) f.get(30, TimeUnit.SECONDS);
         pool.shutdown();
+        pool.awaitTermination(10, TimeUnit.SECONDS);
 
         System.out.printf("%n[扣减] 线程=%d 成功=%d 售罄=%d%n", threads, ok.get(), soldOut.get());
         assertEquals(10, ok.get(), "成功次数必须正好等于总发行量");
@@ -133,6 +136,7 @@ class CouponConcurrencyTest {
         go.countDown();
         for (Future<?> f : futures) f.get(30, TimeUnit.SECONDS);
         pool.shutdown();
+        pool.awaitTermination(10, TimeUnit.SECONDS);
 
         long issued = userCouponMapper.selectCount(
                 new LambdaQueryWrapper<UserCoupon>().eq(UserCoupon::getTemplateId, t.getId()));
