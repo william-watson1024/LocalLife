@@ -151,7 +151,7 @@ function statusClass(status) {
 }
 
 function fmt(value) {
-  return value ? String(value).replace('T', ' ').slice(0, 19) : '—'
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
 }
 
 function canCancel() {
@@ -188,7 +188,7 @@ async function continueTask() {
     - (Number(task.value.successCount) || 0) - (Number(task.value.failedCount) || 0))
   try {
     await ElMessageBox.confirm(
-      `系统将从 checkpoint 继续，剩余约 ${remaining} 人；已成功的不会重发。`,
+      `将从上次中断的位置继续发放，剩余约 ${remaining} 人；已成功的不会重发。`,
       `继续发放「${task.value.title}」`,
       { confirmButtonText: '继续发放', cancelButtonText: '取消' }
     )
@@ -271,13 +271,20 @@ onMounted(() => {
               <div><span>失败</span>{{ task.failedCount }}</div>
               <div><span>格式错误</span>{{ task.invalidRows }}</div>
               <div><span>重复行</span>{{ task.duplicateRows }}</div>
-              <div><span>读取到</span>第 {{ task.readRow || 0 }} 行</div>
               <div><span>创建时间</span>{{ fmt(task.createdAt) }}</div>
               <div><span>失败时间</span>{{ fmt(task.finishedAt) }}</div>
-              <div><span>重试方式</span>{{ task.retryMode || '—' }}</div>
-              <div><span>父任务</span>{{ task.parentTaskId ? 'CT' + task.parentTaskId : '—' }}</div>
-              <div><span>根任务</span>{{ task.rootTaskId ? 'CT' + task.rootTaskId : '—' }}</div>
             </div>
+
+            <!-- 内部实现字段退到折叠区：店主第一眼只需要「发了多少、成了多少」 -->
+            <details class="info-more">
+              <summary>更多信息</summary>
+              <div class="info-grid">
+                <div><span>读取到</span>第 {{ task.readRow || 0 }} 行</div>
+                <div><span>重试方式</span>{{ task.retryMode || '—' }}</div>
+                <div><span>父任务</span>{{ task.parentTaskId ? 'CT' + task.parentTaskId : '—' }}</div>
+                <div><span>根任务</span>{{ task.rootTaskId ? 'CT' + task.rootTaskId : '—' }}</div>
+              </div>
+            </details>
           </section>
 
           <div v-if="task.errorMessage" class="error-box">
@@ -404,6 +411,23 @@ onMounted(() => {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px 24px;
 }
+.info-more { margin-top: 16px; padding-top: 14px; border-top: 1.5px solid var(--line); }
+.info-more summary {
+  width: fit-content;
+  padding-bottom: 2px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-3);
+  cursor: pointer;
+  list-style: none;
+}
+.info-more summary::-webkit-details-marker { display: none; }
+.info-more summary::after { content: " ▾"; }
+.info-more[open] summary::after { content: " ▴"; }
+.info-more summary:hover { color: var(--ink); border-bottom-color: var(--lime); }
+.info-more summary:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.info-more .info-grid { margin-top: 16px; }
 .info-grid > div {
   font-size: 15px;
   font-weight: 600;

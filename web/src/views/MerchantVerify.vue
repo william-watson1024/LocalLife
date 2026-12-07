@@ -415,14 +415,6 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* PageState 是共享组件，这里只兜底它旧的金色发光菱形（建议 lead 在 PageState 统一改成空心墨黑菱形） */
-:deep(.empty-mark) {
-  border: 1.5px solid var(--ink);
-  background: transparent;
-  box-shadow: none;
-  opacity: 1;
-}
-
 @media (max-width: 560px) {
   .mv-search { flex-direction: column; }
   .mv-search-btn { min-height: 56px; width: 100%; }

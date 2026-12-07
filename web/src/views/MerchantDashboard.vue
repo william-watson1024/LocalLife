@@ -21,7 +21,8 @@ const overviewLoading = ref(false)
 
 const pad = (n) => String(n).padStart(2, '0')
 const dateText = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+// 时间统一到分钟：秒对经营决策没有价值，还会把表格撑宽
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 // 金额带千分位，海报式大数字更易读；表格里同样用这个格式
 const money = (v) => Number(v || 0).toLocaleString('zh-CN', {
   minimumFractionDigits: 2,
@@ -54,12 +55,6 @@ const {
   }),
   20
 )
-
-const scopeText = computed(() => {
-  const r = range.value
-  if (!r || !r[0] || !r[1]) return '全部时间'
-  return r[0] === r[1] ? r[0] : `${r[0]} 至 ${r[1]}`
-})
 
 async function loadOverview() {
   overviewLoading.value = true
@@ -118,20 +113,14 @@ onMounted(() => {
 
     <template v-else>
       <section class="md-head">
-        <p class="eyebrow">本店经营</p>
+        <p class="eyebrow">今日 {{ count(overview.todayCount) }} 笔</p>
         <h1 class="md-title">经营数据</h1>
-        <p class="md-sub">按核销口径统计本店的到店消费：订单核销后才计入笔数与营收。</p>
-        <p class="md-notice">
-          <span class="chip">核销口径</span>
-          <span>数据来自核销读模型，同步可能有延迟；只统计已完成核销的记录，未核销订单不计入。</span>
-        </p>
       </section>
 
       <section class="md-stats" :class="{ 'is-loading': overviewLoading }">
         <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">今日核销</span>
-            <span class="md-stat-window">00:00 起</span>
           </div>
           <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.todayAmount) }">
             <span class="md-currency">¥</span><span class="md-num">{{ money(overview.todayAmount) }}</span>
@@ -142,7 +131,6 @@ onMounted(() => {
         <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">近 7 天</span>
-            <span class="md-stat-window">含今天</span>
           </div>
           <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.weekAmount) }">
             <span class="md-currency">¥</span><span class="md-num">{{ money(overview.weekAmount) }}</span>
@@ -153,7 +141,6 @@ onMounted(() => {
         <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">累计</span>
-            <span class="md-stat-window">全部已核销</span>
           </div>
           <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.totalAmount) }">
             <span class="md-currency">¥</span><span class="md-num">{{ money(overview.totalAmount) }}</span>
@@ -166,7 +153,7 @@ onMounted(() => {
         <div class="md-flow-head">
           <div>
             <h2 class="md-flow-title">核销流水</h2>
-            <p class="md-scope">当前区间：{{ scopeText }} · 共 {{ total }} 笔</p>
+            <p class="md-scope">共 {{ total }} 笔</p>
           </div>
 
           <div class="md-filter">
@@ -201,13 +188,13 @@ onMounted(() => {
               </thead>
               <tbody>
                 <tr v-for="r in list" :key="r.orderNo">
-                  <td class="md-time">{{ fmt(r.verifiedAt) }}</td>
-                  <td class="md-mono">{{ r.orderNo }}</td>
-                  <td class="md-product">{{ r.productTitle }}</td>
-                  <td class="num md-qty">× {{ r.quantity }}</td>
-                  <td class="num md-amount">¥{{ money(r.payAmount) }}</td>
-                  <td class="md-mono">{{ codeText(r.voucherCode) }}</td>
-                  <td class="md-staff">{{ r.staffName || '—' }}</td>
+                  <td class="md-time md-c-time">{{ fmt(r.verifiedAt) }}</td>
+                  <td class="md-mono md-c-no">{{ r.orderNo }}</td>
+                  <td class="md-product md-c-product">{{ r.productTitle }}</td>
+                  <td class="num md-qty md-c-qty">× {{ r.quantity }}</td>
+                  <td class="num md-amount md-c-amount">¥{{ money(r.payAmount) }}</td>
+                  <td class="md-mono md-c-code">{{ codeText(r.voucherCode) }}</td>
+                  <td class="md-staff md-c-staff">{{ r.staffName || '—' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -218,7 +205,6 @@ onMounted(() => {
               {{ loadingMore ? '加载中…' : `加载更多（共 ${total} 笔）` }}
             </button>
           </div>
-          <p v-else-if="list.length" class="md-end">已显示全部 {{ total }} 笔</p>
         </PageState>
       </section>
     </template>
@@ -233,32 +219,12 @@ onMounted(() => {
   line-height: 1.12;
   letter-spacing: 0;
 }
-.md-sub {
-  margin: 12px 0 0;
-  max-width: 640px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--text-2);
-}
-.md-notice {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 24px 0 0;
-  padding: 16px;
-  border: 2px solid var(--ink);
-  background: var(--ink-3);
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--text-2);
-}
 
 /* ---------- KPI：数字压在荧光绿底条上 ---------- */
 .md-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: 24px;
+  margin-top: 28px;
   border: 2px solid var(--ink);
   background: var(--ink-1);
   transition: opacity .2s ease;
@@ -276,7 +242,6 @@ onMounted(() => {
   gap: 10px;
 }
 .md-stat-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
-.md-stat-window { font-size: 12px; color: var(--text-3); }
 .md-stat-amount {
   display: flex;
   align-items: baseline;
@@ -370,7 +335,6 @@ onMounted(() => {
 .md-qty { color: var(--text-2); }
 .md-amount { font-weight: 800; color: var(--ink); }
 .md-more { text-align: center; margin-top: 24px; }
-.md-end { margin: 20px 0 0; text-align: center; font-size: 13px; color: var(--text-3); }
 
 @media (max-width: 760px) {
   .md-stats { grid-template-columns: 1fr; }
@@ -380,5 +344,44 @@ onMounted(() => {
   .md-filter { width: 100%; }
   .md-filter :deep(.el-date-editor) { width: 100%; }
   .md-presets { width: 100%; }
+}
+
+/* ---------- 窄屏：流水转卡片，套餐 + 实付打头，订单号降到末行 ---------- */
+@media (max-width: 1019px) {
+  .md-table-wrap { overflow: visible; }
+  .md-table { min-width: 0; display: block; }
+  .md-table thead { display: none; }
+  .md-table tbody { display: block; }
+  .md-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "product amount"
+      "time    qty"
+      "code    staff"
+      "no      no";
+    gap: 8px 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .md-table tbody tr:last-child { border-bottom: 0; }
+  .md-table td {
+    display: block;
+    padding: 0;
+    border: none;
+    text-align: left;
+  }
+  .md-c-product { grid-area: product; }
+  .md-c-amount { grid-area: amount; }
+  .md-c-time { grid-area: time; }
+  .md-c-qty { grid-area: qty; }
+  .md-c-code { grid-area: code; }
+  .md-c-staff { grid-area: staff; }
+  .md-c-no { grid-area: no; }
+  .md-product { min-width: 0; font-size: 16px; font-weight: 600; }
+  .md-c-amount { text-align: right; }
+  .md-c-staff { text-align: right; }
+  .md-c-no { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+  .md-c-time { font-size: 13px; color: var(--ink-mute); }
 }
 </style>

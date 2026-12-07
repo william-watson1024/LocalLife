@@ -160,15 +160,11 @@ onMounted(() => {
 
     <template v-else>
       <section class="ms-head">
-        <p class="eyebrow">门店团队</p>
+        <p class="eyebrow">共 {{ rows.length }} 个账号</p>
         <h1 class="ms-title">店员管理</h1>
-        <p class="ms-sub">
-          店长拥有本店全部权限；店员只能核销、查看经营数据/菜品/券、上下架菜品（售罄）和修改自己的密码。
-          手机号是登录账号，全平台唯一。
-        </p>
+        <p class="ms-sub">店长拥有本店全部权限；店员只能核销、查看数据与菜品、上下架菜品和修改自己的密码。</p>
 
         <div class="ms-actions">
-          <span class="ms-count">共 {{ rows.length }} 个账号</span>
           <button class="btn-primary ms-create" @click="openCreate">新增店员</button>
         </div>
       </section>
@@ -245,7 +241,7 @@ onMounted(() => {
           </el-form-item>
         </el-form>
 
-        <p class="ms-tip">新账号创建后即可登录；请通过线下安全方式告知本人初始密码，登录后可在顶部「修改密码」里自助更换。</p>
+        <p class="ms-tip">创建后即可登录；初始密码请线下告知本人。</p>
 
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="createVisible = false">取消</button>
@@ -267,7 +263,7 @@ onMounted(() => {
                       placeholder="再次输入新密码" autocomplete="new-password" />
           </el-form-item>
         </el-form>
-        <p class="ms-tip">重置后旧密码立即失效，已登录的会话不会马上被踢下线，下次登录必须使用新密码。</p>
+        <p class="ms-tip">重置后旧密码立即失效，下次登录必须使用新密码。</p>
 
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="resetVisible = false">取消</button>
@@ -292,12 +288,11 @@ onMounted(() => {
 .ms-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
   margin: 28px 0 24px;
   flex-wrap: wrap;
 }
-.ms-count { font-size: 13px; color: var(--text-3); }
 .ms-create { padding: 11px 22px; }
 
 .ms-table-wrap {

@@ -45,7 +45,7 @@ const count = (v) => Number(v || 0)
 // 0 值不铺荧光绿：绿色只留给真正需要强调的非零数字
 const isZero = (v) => !Number(v)
 const dayText = (v) => (v ? String(v).slice(0, 10) : '—')
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 
 function percent(v) {
   if (v === null || v === undefined || v === '') return '—'
@@ -130,22 +130,15 @@ onMounted(() => {
 
     <template v-else>
       <section class="ms-head">
-        <p class="eyebrow">结算口径</p>
+        <p class="eyebrow">共 {{ total }} 张账单</p>
         <h1 class="ms-title">结算账单</h1>
-        <p class="ms-sub">
-          按核销日归集本店已核销订单的实付金额，扣除平台佣金后即为应结金额。
-        </p>
-        <p class="ms-notice">
-          <span class="chip">只记账</span>
-          <span>平台只记录账单与打款状态，不做线上资金划转；打款进度以平台线下到账为准。</span>
-        </p>
+        <p class="ms-note">平台只记录账单与打款状态，不做线上资金划转；到账时间以平台线下打款为准。</p>
       </section>
 
       <section class="ms-stats" :class="{ 'is-loading': summaryLoading }">
         <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">待打款</span>
-            <span class="ms-stat-window">应结金额</span>
           </div>
           <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.pendingAmount) }">
             <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.pendingAmount) }}</span>
@@ -156,7 +149,6 @@ onMounted(() => {
         <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">已打款</span>
-            <span class="ms-stat-window">累计</span>
           </div>
           <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.paidAmount) }">
             <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.paidAmount) }}</span>
@@ -167,7 +159,6 @@ onMounted(() => {
         <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">本月核销</span>
-            <span class="ms-stat-window">核销口径</span>
           </div>
           <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.monthVerifiedAmount) }">
             <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.monthVerifiedAmount) }}</span>
@@ -245,25 +236,12 @@ onMounted(() => {
   line-height: 1.12;
   letter-spacing: 0;
 }
-.ms-sub {
+.ms-note {
   margin: 12px 0 0;
-  max-width: 640px;
-  font-size: 14px;
+  max-width: 680px;
+  font-size: 13px;
   line-height: 1.8;
-  color: var(--text-2);
-}
-.ms-notice {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: 24px 0 0;
-  padding: 16px;
-  border: 2px solid var(--ink);
-  background: var(--ink-3);
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--text-2);
+  color: var(--text-3);
 }
 
 /* ---------- KPI：数字压在荧光绿底条上 ---------- */
@@ -288,7 +266,6 @@ onMounted(() => {
   gap: 10px;
 }
 .ms-stat-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
-.ms-stat-window { font-size: 12px; color: var(--text-3); }
 .ms-stat-amount {
   display: flex;
   align-items: baseline;

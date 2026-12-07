@@ -153,7 +153,7 @@ async function continueTask(task) {
     - (Number(task.successCount) || 0) - (Number(task.failedCount) || 0))
   try {
     await ElMessageBox.confirm(
-      `系统将从 checkpoint 继续，剩余约 ${remaining} 人；已成功的不会重发。`,
+      `将从上次中断的位置继续发放，剩余约 ${remaining} 人；已成功的不会重发。`,
       `继续发放「${task.title}」`,
       { confirmButtonText: '继续发放', cancelButtonText: '取消' }
     )
@@ -195,16 +195,9 @@ onUnmounted(stopPolling)
 
     <template v-else>
       <section class="ct-head">
-        <p class="eyebrow">名单发放</p>
+        <p class="eyebrow">共 {{ total }} 个任务</p>
         <h1 class="ct-title">定向发券</h1>
-        <p class="ct-sub">
-          上传 Excel（首列 userId），系统按批发放；发到一半中断可从 checkpoint 继续，
-          失败用户可单独重试。
-        </p>
         <div class="ct-actions">
-          <div class="ct-tabs">
-            <span class="chip">共 {{ total }} 个任务</span>
-          </div>
           <button class="btn-primary" @click="openCreate">创建发券任务</button>
         </div>
       </section>
@@ -277,7 +270,7 @@ onUnmounted(stopPolling)
                          :value="c.id" />
             </el-select>
             <p v-if="!coupons.length" class="ct-tip">
-              还没有定向券，先到「券管理」创建一张 saleMode=3 的定向券。
+              还没有定向券，先到「券管理」创建一张定向券。
             </p>
           </el-form-item>
           <el-form-item label="任务名称（可选）">
@@ -286,7 +279,7 @@ onUnmounted(stopPolling)
           </el-form-item>
           <el-form-item label="用户名单 Excel">
             <input class="ct-file" type="file" accept=".xlsx" @change="chooseFile" />
-            <p class="ct-tip">第一个 sheet，首列 userId；V2 最多 10 万行，单文件不超过 10 MB。</p>
+            <p class="ct-tip">读第一个工作表，首列填用户 ID；最多 10 万行，单文件不超过 10 MB。</p>
           </el-form-item>
         </el-form>
         <template #footer>
@@ -308,17 +301,14 @@ onUnmounted(stopPolling)
   line-height: 1.12;
   letter-spacing: 0;
 }
-.ct-sub { margin: 12px 0 0; max-width: 680px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 .ct-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 16px;
   margin: 28px 0 24px;
   flex-wrap: wrap;
 }
-.ct-tabs { display: flex; gap: 8px; }
-
 .ct-table-wrap {
   overflow-x: auto;
   border: 2px solid var(--ink);

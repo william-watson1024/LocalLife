@@ -303,12 +303,4 @@ onBeforeUnmount(() => {
 }
 .mn-read { flex: 0 0 auto; padding: 4px 8px; font-size: 14px; white-space: nowrap; }
 .mn-more { text-align: center; margin-top: 24px; }
-
-/* PageState 是共享组件，这里只兜底它旧的金色发光菱形（建议 lead 在 PageState 统一改成空心墨黑菱形） */
-:deep(.empty-mark) {
-  border: 1.5px solid var(--ink);
-  background: transparent;
-  box-shadow: none;
-  opacity: 1;
-}
 </style>

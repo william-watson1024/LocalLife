@@ -165,9 +165,9 @@ function progress(row) {
   return Math.min(100, Math.round((issued / total) * 100))
 }
 
+// 列头已经写了「时间 / 限领」，单元格里不再重复「领取后 / 每人」
 function timeText(row) {
-  if (row.saleMode === 3) return `名单发放；领取后 ${row.validDays} 天有效`
-  if (!isFlash(row)) return `领取后 ${row.validDays} 天有效`
+  if (!isFlash(row)) return `${row.validDays} 天有效`
   return `${fmt(row.startAt)} 至 ${fmt(row.endAt)}`
 }
 
@@ -182,9 +182,8 @@ onMounted(() => {
 
     <template v-else>
       <section class="mc-head">
-        <p class="eyebrow">优惠券</p>
+        <p class="eyebrow">共 {{ total }} 张</p>
         <h1 class="mc-title">店铺优惠券</h1>
-        <p class="mc-sub">创建普通券或限时秒杀券；用户领券后到店消费，秒杀券由 Redis 预扣 + 异步落库。</p>
 
         <div class="mc-actions">
           <div class="mc-tabs">
@@ -305,7 +304,7 @@ onMounted(() => {
                               value-format="YYYY-MM-DDTHH:mm:ss" placeholder="活动结束时间"
                               style="width:100%" />
             </el-form-item>
-            <p class="mc-tip">秒杀券创建后会立即预热 Redis 库存；到点用户即可抢购。</p>
+            <p class="mc-tip">创建后到点用户即可抢购。</p>
           </template>
         </el-form>
 
@@ -328,7 +327,6 @@ onMounted(() => {
   line-height: 1.12;
   letter-spacing: 0;
 }
-.mc-sub { margin: 12px 0 0; max-width: 640px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 .mc-actions {
   display: flex;
   align-items: center;

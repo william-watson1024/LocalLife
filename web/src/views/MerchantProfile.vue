@@ -161,12 +161,8 @@ onMounted(() => {
 
     <template v-else>
       <section class="pf-head">
-        <p class="eyebrow">门店信息</p>
+        <p class="eyebrow">{{ openStatusText }}</p>
         <h1 class="pf-title">门店资料</h1>
-        <p class="pf-sub">
-          这里维护的信息会展示在 C 端商家列表和详情页。待开业和停业店铺仍可登录，
-          但只有「营业中」的店和它的菜品会对顾客可见。
-        </p>
       </section>
 
       <PageState :loading="loading" :empty="!merchant" empty-text="门店资料加载失败，请刷新重试">
@@ -193,14 +189,6 @@ onMounted(() => {
           </button>
         </section>
 
-        <div v-if="openStatus === 0" class="pf-notice">
-          <span class="pf-notice-icon">!</span>
-          <div>
-            <strong>待开业</strong>
-            <p>完善资料后点击开业，C 端才会展示。</p>
-          </div>
-        </div>
-
         <section class="panel pf-panel">
           <el-form label-position="top" @submit.prevent="save">
             <div class="pf-grid">
@@ -210,7 +198,7 @@ onMounted(() => {
               </el-form-item>
 
               <el-form-item label="品类">
-                <el-input v-model="form.category" maxlength="32" show-word-limit
+                <el-input v-model="form.category" maxlength="32"
                           placeholder="例如：火锅 / 咖啡 / 江浙菜" />
               </el-form-item>
 
@@ -220,12 +208,12 @@ onMounted(() => {
               </el-form-item>
 
               <el-form-item label="联系电话">
-                <el-input v-model="form.phone" maxlength="20" show-word-limit
+                <el-input v-model="form.phone" maxlength="20"
                           placeholder="选填，顾客可在详情页看到" />
               </el-form-item>
 
               <el-form-item label="营业时间">
-                <el-input v-model="form.businessHours" maxlength="32" show-word-limit
+                <el-input v-model="form.businessHours" maxlength="32"
                           placeholder="例如：11:00-22:00" />
               </el-form-item>
 
@@ -278,14 +266,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.pf-head { padding-top: 8px; }
+.pf-head { padding-top: 8px; margin-bottom: 28px; }
 .pf-title {
   margin: 16px 0 0;
   font-size: clamp(30px, 4.4vw, 44px);
   line-height: 1.12;
   letter-spacing: 0;
 }
-.pf-sub { margin: 12px 0 28px; max-width: 680px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 
 .pf-status {
   display: flex;
@@ -307,33 +294,7 @@ onMounted(() => {
 .pf-status-hint { margin-top: 8px; font-size: 13px; line-height: 1.7; color: var(--text-3); }
 .pf-status-btn { padding: 11px 26px; }
 
-/* 待开业提示：黑描边 + 荧光绿「!」方块，不用金色渐变 */
-.pf-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 16px 20px;
-  margin-bottom: 16px;
-  border: 2px solid var(--ink);
-  background: var(--ink-3);
-}
-.pf-notice-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  border: 1.5px solid var(--ink);
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1;
-  color: var(--ink);
-  background: var(--lime);
-}
-.pf-notice strong { font-size: 14px; letter-spacing: .04em; color: var(--ink); }
-.pf-notice p { margin: 4px 0 0; font-size: 13px; line-height: 1.75; color: var(--text-2); }
-
+/* 待开业提示：状态卡里的 hint 已经说清，这里不再重复一块提示条 */
 .pf-panel { padding: 26px 26px 22px; }
 .pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .pf-span-2 { grid-column: 1 / -1; }

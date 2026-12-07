@@ -157,9 +157,8 @@ onMounted(() => {
 
     <template v-else>
       <section class="mp-head">
-        <p class="eyebrow">在售菜单</p>
+        <p class="eyebrow">共 {{ total }} 道</p>
         <h1 class="mp-title">本店菜品</h1>
-        <p class="mp-sub">查看和管理本店的全部菜品（含已下架）。下架后顾客端立即不可见，已产生的订单不受影响。</p>
 
         <div class="mp-actions">
           <div class="mp-tabs">
@@ -261,7 +260,7 @@ onMounted(() => {
             </el-form-item>
           </div>
 
-          <p class="mp-tip">售价不能高于原价；库存为 0 时顾客看到「售罄」。编辑时上下架请用列表里的操作按钮。</p>
+          <p class="mp-tip">售价不能高于原价；库存为 0 时顾客看到「售罄」。</p>
         </el-form>
 
         <template #footer>
@@ -283,7 +282,6 @@ onMounted(() => {
   line-height: 1.12;
   letter-spacing: 0;
 }
-.mp-sub { margin: 12px 0 0; max-width: 640px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 .mp-actions {
   display: flex;
   align-items: center;

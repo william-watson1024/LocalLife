@@ -4,7 +4,6 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import { api, merchantApi } from '../api'
 import { merchantAuth } from '../store/merchantAuth'
-import MerchantShell from '../components/MerchantShell.vue'
 import SliderCaptcha from '../components/SliderCaptcha.vue'
 
 const router = useRouter()
@@ -146,28 +145,34 @@ onMounted(() => {
 </script>
 
 <template>
-  <MerchantShell>
-    <section class="mr-panel panel">
-      <p class="eyebrow">本地生活商户</p>
-      <h1 class="mr-title">商家入驻</h1>
-      <p class="mr-sub">无需 C 端账号，填完店铺信息即可登录商户工作台；完善资料并点击开业后，C 端才会展示。</p>
+  <!-- 和登录页同一套骨架：左黑板海报 + 右白表单 -->
+  <section class="auth">
+    <aside class="auth-poster">
+      <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
+      <div class="auth-poster-main">
+        <h1 class="auth-title">开一家店<br /><em>从入驻开始</em></h1>
+      </div>
+    </aside>
 
-      <el-form class="mr-form" label-position="top" @submit.prevent="submit">
-        <el-form-item label="手机号">
-          <el-input v-model="form.phone" maxlength="11" size="large"
-                    placeholder="11 位手机号，注册后作为登录账号" />
-        </el-form-item>
+    <section class="auth-panel">
+      <div class="auth-card">
+        <h2>商家入驻</h2>
 
-        <el-form-item label="短信验证码">
-          <div class="mr-code">
-            <el-input v-model="smsCode" maxlength="6" size="large" placeholder="6 位数字" />
-            <button type="button" class="btn-ghost" :disabled="countdown > 0 || sending" @click="requestCode">
-              {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
-            </button>
-          </div>
-        </el-form-item>
+        <el-form label-position="top" @submit.prevent="submit">
+          <el-form-item label="手机号">
+            <el-input v-model="form.phone" maxlength="11" size="large"
+                      placeholder="11 位手机号，注册后作为登录账号" />
+          </el-form-item>
 
-        <div class="mr-grid">
+          <el-form-item label="短信验证码">
+            <div class="mr-code">
+              <el-input v-model="smsCode" maxlength="6" size="large" placeholder="6 位数字" />
+              <button type="button" class="btn-ghost" :disabled="countdown > 0 || sending" @click="requestCode">
+                {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
+              </button>
+            </div>
+          </el-form-item>
+
           <el-form-item label="密码">
             <el-input v-model="form.password" type="password" show-password maxlength="32"
                       size="large" placeholder="6-32 位" />
@@ -186,21 +191,21 @@ onMounted(() => {
               <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
             </el-select>
           </el-form-item>
+
+          <el-form-item label="店铺地址">
+            <el-input v-model="form.address" maxlength="255" size="large"
+                      placeholder="例如：朝阳区建国路 88 号 1 层" />
+          </el-form-item>
+        </el-form>
+
+        <button type="button" class="btn-primary auth-submit" :disabled="submitting" @click="submit">
+          {{ submitting ? '开店中…' : '立即开店' }}
+        </button>
+
+        <div class="auth-aux">
+          <router-link to="/merchant/verify">已有商家账号？去登录</router-link>
         </div>
-
-        <el-form-item label="店铺地址">
-          <el-input v-model="form.address" maxlength="255" size="large"
-                    placeholder="详细到门牌号，例如：朝阳区建国路 88 号 1 层" />
-        </el-form-item>
-      </el-form>
-
-      <button type="button" class="btn-primary mr-submit" :disabled="submitting" @click="submit">
-        {{ submitting ? '开店中…' : '立即开店' }}
-      </button>
-
-      <p class="mr-switch">
-        已有商家账号？<router-link to="/merchant/verify">去登录</router-link>
-      </p>
+      </div>
     </section>
 
     <el-dialog v-model="captchaVisible" width="min(420px, 92vw)" align-center :show-close="false"
@@ -213,43 +218,28 @@ onMounted(() => {
       <SliderCaptcha v-if="captchaVisible" @success="onSliderPass" />
       <div class="cap-foot" @click="captchaVisible = false">取消</div>
     </el-dialog>
-  </MerchantShell>
+  </section>
 </template>
 
 <style scoped>
-.mr-panel { margin-top: 4vh; padding: 32px clamp(20px, 5vw, 36px) 28px; }
-.mr-title {
-  margin: 16px 0 0;
-  font-size: clamp(30px, 5vw, 40px);
-  line-height: 1.12;
-  letter-spacing: 0;
+.auth-submit {
+  width: 100%;
+  margin-top: 4px;
+  padding: 14px 22px;
+  font-size: 16px;
+  letter-spacing: .12em;
 }
-.mr-sub { margin: 12px 0 28px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
-.mr-form { margin-top: 4px; }
-.mr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-.mr-code { display: flex; gap: 10px; width: 100%; align-items: center; }
-.mr-code .el-input { flex: 1; min-width: 0; }
-.mr-code .btn-ghost { white-space: nowrap; }
-.mr-submit { width: 100%; margin-top: 8px; padding: 13px 22px; font-size: 16px; }
-.mr-switch {
-  margin: 20px 0 0;
-  font-size: 13px;
-  color: var(--text-3);
-  text-align: center;
-}
-.mr-switch a {
+.auth-card :deep(.el-form-item) { margin-bottom: 16px; }
+.auth-card :deep(.el-form-item__label) {
+  padding-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
   color: var(--ink);
-  font-weight: 600;
-  text-decoration: none;
-  border-bottom: 2px solid var(--lime);
-  padding-bottom: 1px;
 }
-.mr-switch a:hover { color: var(--text-2); border-bottom-color: var(--ink); }
-
-@media (max-width: 560px) {
-  .mr-grid { grid-template-columns: 1fr; }
-  .mr-panel { margin-top: 2vh; padding: 24px 18px 24px; }
-}
+.mr-code { display: flex; gap: 8px; width: 100%; align-items: center; }
+.mr-code .el-input { flex: 1; min-width: 0; }
+.mr-code .btn-ghost { padding: 11px 12px; white-space: nowrap; }
 </style>
 
 <style>

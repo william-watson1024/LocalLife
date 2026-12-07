@@ -96,8 +96,9 @@ function clearKeyword() {
   load(true)
 }
 
+// 时间统一到分钟：列表和详情里都精确到秒没有决策价值，反而把行撑宽
 function fmt(t) {
-  return t ? String(t).replace('T', ' ').slice(0, 19) : '—'
+  return t ? String(t).replace('T', ' ').slice(0, 16) : '—'
 }
 
 function amountText(v) {
@@ -157,11 +158,8 @@ onMounted(() => {
 
     <template v-else>
       <header class="mo-head">
-        <p class="eyebrow">订单管理</p>
+        <p class="eyebrow">共 {{ total }} 笔</p>
         <h1 class="mo-title">店铺订单</h1>
-        <p class="mo-sub">
-          按支付时间倒序查看本店订单与售后状态；数据来自商家读模型，刚发生的操作可能有短暂延迟。
-        </p>
       </header>
 
       <div class="mo-toolbar">
@@ -188,33 +186,31 @@ onMounted(() => {
                 <th>套餐</th>
                 <th class="mo-align-right">数量</th>
                 <th class="mo-align-right">实付</th>
-                <th>订单状态</th>
+                <th>状态</th>
                 <th>支付时间</th>
-                <th>退款状态</th>
                 <th class="mo-align-right">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in list" :key="row.orderNo">
-                <td data-label="订单号"><span class="mo-no">{{ row.orderNo }}</span></td>
-                <td data-label="套餐"><div class="mo-product">{{ row.productTitle }}</div></td>
-                <td data-label="数量" class="mo-align-right"><span class="mo-num">× {{ row.quantity }}</span></td>
-                <td data-label="实付" class="mo-align-right">
+                <td class="mo-c-no"><span class="mo-no">{{ row.orderNo }}</span></td>
+                <td class="mo-c-product">
+                  <div class="mo-product">{{ row.productTitle }}</div>
+                  <span class="mo-qty-inline">× {{ row.quantity }}</span>
+                </td>
+                <td class="mo-align-right mo-c-qty"><span class="mo-num">× {{ row.quantity }}</span></td>
+                <td class="mo-align-right mo-c-amount">
                   <span class="mo-amount">{{ amountText(row.payAmount) }}</span>
                 </td>
-                <td data-label="订单状态">
+                <td class="mo-c-status">
                   <span class="status-pill" :class="orderStatusCls(row)">
                     {{ orderStatusText(row) }}
                   </span>
+                  <span v-if="row.refundStatus != null" class="status-pill"
+                        :class="refundStatusCls(row)">{{ refundStatusText(row) }}</span>
                 </td>
-                <td data-label="支付时间"><span class="mo-time">{{ fmt(row.paidAt) }}</span></td>
-                <td data-label="退款状态" :class="{ 'mo-hide-m': row.refundStatus == null }">
-                  <span v-if="row.refundStatus != null" class="status-pill" :class="refundStatusCls(row)">
-                    {{ refundStatusText(row) }}
-                  </span>
-                  <span v-else class="mo-dim">—</span>
-                </td>
-                <td data-label="操作" class="mo-align-right">
+                <td class="mo-c-time"><span class="mo-time">{{ fmt(row.paidAt) }}</span></td>
+                <td class="mo-align-right mo-c-op">
                   <button type="button" class="btn-text mo-view" @click="openDetail(row)">查看</button>
                 </td>
               </tr>
@@ -300,13 +296,6 @@ onMounted(() => {
   line-height: 1.12;
   letter-spacing: .02em;
 }
-.mo-sub {
-  margin: 12px 0 0;
-  max-width: 680px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 
 /* ---------- 筛选区 ---------- */
 .mo-toolbar {
@@ -336,7 +325,7 @@ onMounted(() => {
   border: 2px solid var(--ink);
   background: #fff;
 }
-.mo-table { width: 100%; min-width: 960px; border-collapse: collapse; }
+.mo-table { width: 100%; min-width: 880px; border-collapse: collapse; }
 .mo-table th {
   padding: 12px;
   text-align: left;
@@ -361,6 +350,9 @@ onMounted(() => {
 .mo-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
 .mo-align-right { text-align: right; }
 .mo-table .status-pill { white-space: nowrap; }
+/* 合并进状态列的第二个 pill：退款状态只在有退款时出现，不再单占一列 */
+.mo-c-status { white-space: nowrap; }
+.mo-c-status .status-pill + .status-pill { margin-left: 6px; }
 
 .mo-no {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
@@ -375,6 +367,8 @@ onMounted(() => {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+/* 数量并入套餐行只在窄屏显示，桌面端仍占独立一列 */
+.mo-qty-inline { display: none; }
 .mo-num { color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mo-amount {
   font-size: 17px;
@@ -391,7 +385,6 @@ onMounted(() => {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.mo-dim { color: var(--ink-mute); }
 .mo-view { padding: 4px 8px; font-size: 14px; }
 .mo-more { text-align: center; margin-top: 24px; }
 
@@ -453,15 +446,7 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-/* PageState 是共享组件，这里只兜底它旧的金色发光菱形（建议 lead 在 PageState 统一改成空心墨黑菱形） */
-:deep(.empty-mark) {
-  border: 1.5px solid var(--ink);
-  background: transparent;
-  box-shadow: none;
-  opacity: 1;
-}
-
-/* ---------- 窄屏：表格转卡片，避免横向滚动 ---------- */
+/* ---------- 窄屏：表格转卡片，套餐 + 实付打头，订单号降到末行 ---------- */
 @media (max-width: 1019px) {
   .mo-toolbar { flex-direction: column; align-items: stretch; }
   .mo-search { width: 100%; flex-wrap: wrap; }
@@ -474,34 +459,48 @@ onMounted(() => {
   .mo-table thead { display: none; }
   .mo-table tbody { display: block; }
   .mo-table tr {
-    display: block;
-    padding: 8px 16px 12px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "product amount"
+      "status  status"
+      "time    time"
+      "no      op";
+    gap: 8px 12px;
+    padding: 14px 16px;
     border-bottom: 2px solid var(--ink);
   }
   .mo-table tr:last-child { border-bottom: none; }
   .mo-table td {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 4px 0;
+    display: block;
+    padding: 0;
     border: none;
-    text-align: right;
-  }
-  .mo-table td::before {
-    content: attr(data-label);
-    flex: 0 0 auto;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: .06em;
-    color: var(--ink-mute);
     text-align: left;
   }
-  .mo-table td.mo-hide-m { display: none; }
-  .mo-table td.mo-align-right { text-align: right; }
-  .mo-no { white-space: normal; overflow-wrap: anywhere; }
-  .mo-product { max-width: none; text-align: right; }
-  .mo-time { white-space: normal; }
+  .mo-c-product { grid-area: product; }
+  .mo-c-amount { grid-area: amount; }
+  .mo-c-status { grid-area: status; }
+  .mo-c-time { grid-area: time; }
+  .mo-c-no { grid-area: no; }
+  .mo-c-op { grid-area: op; text-align: right; }
+  /* 单元格的 display 会被上面的 .mo-table td 覆盖，必须带 .mo-table 提一级 */
+  .mo-table td.mo-c-qty { display: none; }
+  .mo-table td.mo-c-product {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0 6px;
+  }
+  .mo-qty-inline {
+    display: inline;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-mute);
+    white-space: nowrap;
+  }
+  .mo-product { max-width: none; font-size: 16px; }
+  .mo-no { font-size: 11px; white-space: normal; overflow-wrap: anywhere; }
+  .mo-time { font-size: 13px; color: var(--ink-mute); }
   .mo-view { padding: 4px 0 4px 8px; }
 }
 </style>
