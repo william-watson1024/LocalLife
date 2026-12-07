@@ -85,7 +85,7 @@ onMounted(() => load(true))
         style="cursor:pointer"
         @click="pick(t.value)"
       >{{ t.label }}</span>
-      <span class="dim" style="margin-left:auto">共 {{ total }} 个收藏</span>
+      <span class="dim" style="margin-left:auto">共 {{ loading ? '—' : total }} 个收藏</span>
     </div>
 
     <PageState

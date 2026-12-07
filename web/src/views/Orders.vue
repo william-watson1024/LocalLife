@@ -476,7 +476,7 @@ onMounted(() => load(true))
             :class="{ 'chip-plain': status !== t.value }"
             style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
       <button class="btn-ghost" style="margin-left:auto" @click="load(true)">刷新</button>
-      <span class="dim">共 {{ total }} 笔</span>
+      <span class="dim">共 {{ loading ? '—' : total }} 笔</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="还没有订单">
@@ -761,6 +761,9 @@ onMounted(() => load(true))
 </template>
 
 <style scoped>
+/* 抽屉在手机上只有 ~360px 宽：标签列不折行，避免「订单号 / 下单时间 / 支付截止」被拆成两行 */
+:deep(.el-descriptions__label) { white-space: nowrap; }
+
 .drawer-voucher-state {
   margin: 22px 0 0;
   padding: 18px;

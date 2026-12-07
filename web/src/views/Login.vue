@@ -229,7 +229,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <el-dialog v-model="captchaVisible" width="420px" align-center :show-close="false"
+    <el-dialog v-model="captchaVisible" width="min(420px, calc(100vw - 32px))" align-center :show-close="false"
                class="captcha-dialog" :close-on-click-modal="false">
       <div class="cap-head">
         <div class="cap-title">安全验证</div>

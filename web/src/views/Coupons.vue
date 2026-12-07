@@ -224,7 +224,7 @@ onUnmounted(() => {
 
       <div id="my-coupons" class="section">
         <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:18px">
-          <h2 style="font-size:20px;margin:0">我的券 <span class="dim" style="font-size:13px">共 {{ mineTotal }} 张</span></h2>
+          <h2 style="font-size:20px;margin:0">我的券 <span class="dim" style="font-size:13px">共 {{ loading || initialLoading ? '—' : mineTotal }} 张</span></h2>
           <div style="display:flex;gap:10px">
             <span class="chip" :class="{ 'chip-plain': tab !== 'available' }" style="cursor:pointer"
                   @click="pickTab('available')">可用</span>

@@ -158,7 +158,7 @@ onMounted(() => {
       <span class="chip" :class="{ 'chip-plain': category }" style="cursor:pointer" @click="pickCategory('')">全部</span>
       <span v-for="c in categories" :key="c" class="chip" :class="{ 'chip-plain': category !== c }"
             style="cursor:pointer" @click="pickCategory(c)">{{ c }}</span>
-      <span class="dim" style="margin-left:auto">共 {{ total }} 家</span>
+      <span class="dim" style="margin-left:auto">共 {{ loading ? '—' : total }} 家</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有找到符合条件的商家">

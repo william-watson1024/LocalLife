@@ -129,3 +129,12 @@ function logout() {
   letter-spacing: 0;
 }
 </style>
+
+<style scoped>
+/* 手机窄屏下导航第二行可横向滚动，但 7 个入口 + 购物车角标会超出约 26px，
+   角标正好被裁在屏幕外。这里只收紧这一行的间距，让入口一屏放下；
+   更窄的屏幕仍保留原来的横向滚动行为。 */
+@media (max-width: 420px) {
+  .nav-links { gap: 12px; }
+}
+</style>

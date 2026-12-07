@@ -81,7 +81,7 @@ onMounted(() => load(true))
         <el-option label="库存 · 优先" value="stock" />
       </el-select>
       <button class="btn-ghost" @click="search">刷新</button>
-      <span class="dim" style="margin-left:auto">共 {{ total }} 个套餐</span>
+      <span class="dim" style="margin-left:auto">共 {{ loading ? '—' : total }} 个套餐</span>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有找到套餐">

@@ -208,7 +208,8 @@ onMounted(load)
 }
 .pf-meta { margin: 7px 0 0; font-size: 12.5px; letter-spacing: .06em; color: var(--text-3); }
 
-.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+/* 两栏各自内容高度差很大：不要互相拉满，否则「昵称」卡底部会留一大片空白 */
+.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
 .pf-panel { padding: 24px 24px 20px; }
 .pf-panel-head { margin-bottom: 18px; }
 .pf-panel-title { margin: 0; font-size: 17px; letter-spacing: .05em; }
