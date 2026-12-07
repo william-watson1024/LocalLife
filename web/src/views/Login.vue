@@ -83,6 +83,16 @@ function startCountdown(sec) {
 
 /* ---------------- 登录 / 注册 ---------------- */
 
+// 演示账号：本地验收数据里的普通用户（seed 只内置 admin，管理员已不能从 C 端进入）。
+// 只做「一键填入」，不自动提交，账号密码仍可手工改。
+const demoAccount = { phone: '13900000001', password: 'admin' }
+
+function fillDemo() {
+  mode.value = 'login'
+  form.value.phone = demoAccount.phone
+  form.value.password = demoAccount.password
+}
+
 async function submitLogin(loginPassToken) {
   loading.value = true
   try {
@@ -203,6 +213,11 @@ onMounted(() => {
             <router-link to="/reset-password" class="login-aux-link">忘记密码？</router-link>
           </div>
 
+          <div v-if="mode === 'login'" class="login-demo">
+            <button type="button" class="btn-ghost btn-sm" @click="fillDemo">填入演示账号</button>
+            <span class="login-demo-hint">{{ demoAccount.phone }} / {{ demoAccount.password }}</span>
+          </div>
+
           <el-form-item v-if="mode === 'register'" label="昵称（选填）">
             <el-input v-model="form.nickname" placeholder="最多 8 个字" maxlength="8" size="large" />
           </el-form-item>
@@ -258,4 +273,17 @@ onMounted(() => {
   transition: color .2s ease;
 }
 .login-aux-link:hover { color: var(--gold-4); }
+
+/* 演示账号一键填入：按钮 + 明文账号提示，演示时省得记密码 */
+.login-demo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: -4px 0 12px;
+}
+.login-demo-hint {
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  color: var(--text-3);
+}
 </style>

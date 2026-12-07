@@ -12,6 +12,14 @@ const form = ref({ username: '', password: '' })
 const loading = ref(false)
 const errorText = ref('')
 
+// 演示账号：seed/028 建的超管，账号和密码都是 admin。只做一键填入，不自动提交。
+const demoAccount = { username: 'admin', password: 'admin' }
+
+function fillDemo() {
+  form.value.username = demoAccount.username
+  form.value.password = demoAccount.password
+}
+
 // 和 C 端登录一致：账号失败次数达到阈值后，后端返回 428，先过滑块再提交。
 const captchaVisible = ref(false)
 
@@ -95,6 +103,11 @@ async function submit(loginPassToken) {
 
       <p v-if="errorText" class="admin-login-error">{{ errorText }}</p>
 
+      <div class="admin-login-demo">
+        <button type="button" class="btn-ghost btn-sm" @click="fillDemo">填入演示账号</button>
+        <span class="admin-login-demo-hint">{{ demoAccount.username }} / {{ demoAccount.password }}</span>
+      </div>
+
       <button class="btn-gold admin-login-submit" :disabled="loading" @click="submit()">
         {{ loading ? '登录中…' : '进入管理端' }}
       </button>
@@ -173,6 +186,18 @@ async function submit(loginPassToken) {
   color: #e6a5a3;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.admin-login-demo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 18px;
+}
+.admin-login-demo-hint {
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  color: var(--text-3);
 }
 
 .admin-login-submit {

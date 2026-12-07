@@ -6,8 +6,17 @@ import { merchantAuth } from '../store/merchantAuth'
 
 const emit = defineEmits(['success'])
 
+// 演示账号：seed 内置 30 个店长账号，13800000001 是商家 1 蜀九香的店长。
+// 一键填入，不自动提交。
+const demoAccount = { phone: '13800000001', password: 'merchant123' }
+
 const form = ref({ phone: '', password: '' })
 const loggingIn = ref(false)
+
+function fillDemo() {
+  form.value.phone = demoAccount.phone
+  form.value.password = demoAccount.password
+}
 
 async function submit() {
   if (loggingIn.value) return
@@ -52,6 +61,10 @@ async function submit() {
       还没有商家账号？<router-link to="/merchant/register">注册</router-link>
     </p>
 
+    <div class="mv-demo-actions">
+      <button type="button" class="btn-ghost btn-sm" @click="fillDemo">填入演示账号</button>
+    </div>
+
     <p class="mv-demo">
       演示账号 <b>13800000001–13800000030</b> / <b>merchant123</b><br />
       30 家商家各一个店长
@@ -79,6 +92,10 @@ async function submit() {
 }
 .mv-switch a { margin-left: 2px; color: var(--gold-3); text-decoration: none; }
 .mv-switch a:hover { color: var(--gold-4); }
+.mv-demo-actions {
+  margin: 16px 0 0;
+  text-align: center;
+}
 .mv-demo {
   margin: 12px 0 0;
   font-size: 11.5px;
