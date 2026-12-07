@@ -3,14 +3,14 @@ package com.locallife.order.support;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
-import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.order.service.PaymentRefundQuery;
 
 import java.util.Set;
 
 /**
  * 订单/退款状态筛选项的取值范围校验，平台订单列表与商家订单列表共用。
  * <p>
- * 状态值来自 {@link Order} / {@link PaymentRefund} 常量；传 null 表示不筛，不做校验。
+ * 状态值来自 {@link Order} / {@link PaymentRefundQuery} 常量；传 null 表示不筛，不做校验。
  * 非法值直接按参数错误返回，避免拼进查询后静默查出空列表。
  */
 public final class OrderQueryStatuses {
@@ -19,8 +19,8 @@ public final class OrderQueryStatuses {
             Order.WAIT_PAY, Order.PAID, Order.CANCELLED, Order.TIMEOUT_CLOSED,
             Order.ABNORMAL, Order.VERIFIED, Order.REFUNDING, Order.REFUNDED);
     private static final Set<Integer> REFUND_STATUSES = Set.of(
-            PaymentRefund.WAIT, PaymentRefund.DONE, PaymentRefund.FAILED,
-            PaymentRefund.PROCESSING, PaymentRefund.MANUAL, PaymentRefund.MANUAL_DONE);
+            PaymentRefundQuery.WAIT, PaymentRefundQuery.DONE, PaymentRefundQuery.FAILED,
+            PaymentRefundQuery.PROCESSING, PaymentRefundQuery.MANUAL, PaymentRefundQuery.MANUAL_DONE);
 
     private OrderQueryStatuses() {}
 

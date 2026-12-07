@@ -2,7 +2,7 @@ package com.locallife.order.readmodel;
 
 import com.locallife.order.entity.Order;
 import com.locallife.order.event.MerchantOrderEvent;
-import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
 
 import java.util.Objects;
 
@@ -41,15 +41,15 @@ abstract class MerchantOrderEventApplier<R> {
     abstract R fromOrder(Order order, int orderStatus);
 
     /** 退款事件：订单快照 + 退款单，退款三列写进读模型。 */
-    abstract R fromRefund(Order order, int orderStatus, PaymentRefund refund);
+    abstract R fromRefund(Order order, int orderStatus, RefundSnapshot refund);
 
     abstract void upsert(R row);
 
-    abstract void markRefundSettled(String orderNo, PaymentRefund refund);
+    abstract void markRefundSettled(String orderNo, RefundSnapshot refund);
 
     abstract void markRefundManualDone(String orderNo);
 
-    private static PaymentRefund requireRefund(PaymentRefund refund) {
+    private static RefundSnapshot requireRefund(RefundSnapshot refund) {
         return Objects.requireNonNull(refund, "系统退款事件缺少退款单");
     }
 }

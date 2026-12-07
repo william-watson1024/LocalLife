@@ -14,7 +14,8 @@ import com.locallife.order.service.OrderPricingService;
 import com.locallife.order.service.OrderQueryService;
 import com.locallife.order.service.OrderSearchService;
 import com.locallife.order.service.OrderService;
-import com.locallife.payment.service.UserRefundService;
+import com.locallife.order.service.PaymentRefundQuery;
+import com.locallife.order.service.RefundApplication;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -36,7 +37,7 @@ public class OrderController {
     private final OrderQueryService orderQueryService;
     private final OrderSearchService orderSearchService;
     private final OrderPricingService orderPricingService;
-    private final UserRefundService userRefundService;
+    private final RefundApplication refundApplication;
     private final AfterSaleService afterSaleService;
     private final CustomerGuard customerGuard;
 
@@ -97,7 +98,7 @@ public class OrderController {
 
     /**
      * 退款申请的可选 body。旧客户端/Agent 不传 body 时 req 为 null，
-     * UserRefundService 会落到默认原因「其他」，行为与改造前一致。
+     * RefundApplication 会落到默认原因「其他」，行为与改造前一致。
      */
     public record RefundReq(
             @Pattern(regexp = "NOT_WANT|PLAN_CHANGED|WRONG_PURCHASE|OTHER",
@@ -186,12 +187,12 @@ public class OrderController {
      * 补充说明最多 200 字。退款状态仍以 payment_refund 为准，原因只做记录。
      */
     @PostMapping("/{orderNo}/refund")
-    public R<UserRefundService.RefundState> refund(
+    public R<PaymentRefundQuery.RefundSnapshot> refund(
             @PathVariable String orderNo,
             @RequestBody(required = false) @Valid RefundReq req) {
         String reasonCode = req == null ? null : req.reasonCode();
         String reasonText = req == null ? null : req.reasonText();
-        return R.ok(userRefundService.apply(
+        return R.ok(refundApplication.apply(
                 UserContext.userId(), orderNo, reasonCode, reasonText));
     }
 

@@ -6,21 +6,16 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
+import com.locallife.common.merchant.MerchantDirectory;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderItemJson;
-import com.locallife.payment.entity.PaymentRefund;
-import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.List;import java.util.Map;
 
 /**
  * 用户订单读视图：我的订单、订单详情、到店券。
@@ -43,8 +38,8 @@ public class OrderQueryService {
             Order.REFUNDED, "订单已退款");
 
     private final OrderMapper orderMapper;
-    private final MerchantMapper merchantMapper;
-    private final PaymentRefundMapper refundMapper;
+    private final MerchantDirectory merchantDirectory;
+    private final PaymentRefundQuery refundQuery;
     private final OrderItemJson orderItemJson;
 
     public PageResult<Order> myOrders(Long userId, Integer status, PageQuery query) {
@@ -90,7 +85,7 @@ public class OrderQueryService {
         Order order = detail(userId, orderNo);
         requireVoucherViewable(order.getStatus());
 
-        Merchant merchant = merchantMapper.selectById(order.getMerchantId());
+        MerchantDirectory.MerchantSnapshot merchant = merchantDirectory.find(order.getMerchantId());
         if (merchant == null) {
             throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
         }
@@ -111,7 +106,7 @@ public class OrderQueryService {
         }
     }
 
-    private OrderService.Voucher toVoucher(Order order, Merchant merchant) {
+    private OrderService.Voucher toVoucher(Order order, MerchantDirectory.MerchantSnapshot merchant) {
         return new OrderService.Voucher(
                 order.getOrderNo(),
                 StringUtils.hasText(order.getVoucherCode()) ? order.getVoucherCode() : null,
@@ -121,11 +116,11 @@ public class OrderQueryService {
                 order.getProductTitle(),
                 order.getQuantity(),
                 order.getPayAmount(),
-                merchant.getId(),
-                merchant.getName(),
-                merchant.getAddress(),
-                merchant.getPhone(),
-                merchant.getBusinessHours(),
+                merchant.id(),
+                merchant.name(),
+                merchant.address(),
+                merchant.phone(),
+                merchant.businessHours(),
                 OrderService.VOUCHER_USAGE_NOTE);
     }
 
@@ -144,34 +139,24 @@ public class OrderQueryService {
             return;
         }
         List<String> orderNos = orders.stream().map(Order::getOrderNo).toList();
-        List<PaymentRefund> refunds = refundMapper.selectList(new LambdaQueryWrapper<PaymentRefund>()
-                .in(PaymentRefund::getOrderNo, orderNos)
-                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
-                .orderByDesc(PaymentRefund::getId));
-        Map<String, PaymentRefund> latestByOrder = new HashMap<>();
-        for (PaymentRefund refund : refunds) {
-            latestByOrder.putIfAbsent(refund.getOrderNo(), refund);
-        }
+        Map<String, PaymentRefundQuery.RefundSnapshot> latestByOrder =
+                refundQuery.latestUserRefunds(orderNos);
         for (Order order : orders) {
             fillRefundState(order, latestByOrder.get(order.getOrderNo()));
         }
     }
 
-    private void fillRefundState(Order order, PaymentRefund refund) {
+    private void fillRefundState(Order order, PaymentRefundQuery.RefundSnapshot refund) {
         if (order == null || refund == null) {
             return;
         }
-        order.setRefundStatus(refund.getStatus());
-        order.setRefundReason(refund.getReason());
-        order.setRefundedAt(refund.getRefundedAt());
-        order.setRefundLastError(refund.getLastError());
+        order.setRefundStatus(refund.status());
+        order.setRefundReason(refund.reason());
+        order.setRefundedAt(refund.refundedAt());
+        order.setRefundLastError(refund.lastError());
     }
 
-    private PaymentRefund findUserRefund(String orderNo) {
-        return refundMapper.selectOne(new LambdaQueryWrapper<PaymentRefund>()
-                .eq(PaymentRefund::getOrderNo, orderNo)
-                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
-                .orderByDesc(PaymentRefund::getId)
-                .last("LIMIT 1"));
+    private PaymentRefundQuery.RefundSnapshot findUserRefund(String orderNo) {
+        return refundQuery.latestUserRefund(orderNo);
     }
 }

@@ -3,7 +3,7 @@ package com.locallife.order.readmodel;
 import com.locallife.order.entity.Order;
 import com.locallife.order.event.AdminOrderEvent;
 import com.locallife.order.event.MerchantOrderEvent;
-import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -42,8 +42,8 @@ public class AdminOrderIndexWriter extends MerchantOrderEventApplier<AdminOrderI
     }
 
     @Override
-    void markRefundSettled(String orderNo, PaymentRefund refund) {
-        mapper.markRefundSettled(orderNo, refund.getStatus(), refund.getReason(), refund.getRefundedAt());
+    void markRefundSettled(String orderNo, RefundSnapshot refund) {
+        mapper.markRefundSettled(orderNo, refund.status(), refund.reason(), refund.refundedAt());
     }
 
     @Override
@@ -80,12 +80,12 @@ public class AdminOrderIndexWriter extends MerchantOrderEventApplier<AdminOrderI
     }
 
     @Override
-    AdminOrderIndex fromRefund(Order order, int orderStatus, PaymentRefund refund) {
+    AdminOrderIndex fromRefund(Order order, int orderStatus, RefundSnapshot refund) {
         AdminOrderIndex row = fromOrder(order, orderStatus);
         Objects.requireNonNull(refund, "管理端订单索引退款事件缺少退款单");
-        row.setRefundStatus(refund.getStatus());
-        row.setRefundReason(refund.getReason());
-        row.setRefundedAt(refund.getRefundedAt());
+        row.setRefundStatus(refund.status());
+        row.setRefundReason(refund.reason());
+        row.setRefundedAt(refund.refundedAt());
         return row;
     }
 }

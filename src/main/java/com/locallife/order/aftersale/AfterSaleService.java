@@ -2,8 +2,7 @@ package com.locallife.order.aftersale;
 
 import com.locallife.order.entity.Order;
 import com.locallife.order.service.OrderQueryService;
-import com.locallife.payment.entity.PaymentRefund;
-import com.locallife.payment.mapper.PaymentRefundMapper;
+import com.locallife.order.service.PaymentRefundQuery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,7 +30,7 @@ import java.util.Objects;
 public class AfterSaleService {
 
     private final OrderQueryService orderQueryService;
-    private final PaymentRefundMapper refundMapper;
+    private final PaymentRefundQuery refundQuery;
     private final OrderAfterSaleMapper afterSaleMapper;
 
     public record RefundView(
@@ -60,7 +59,7 @@ public class AfterSaleService {
      */
     public AfterSaleView afterSale(Long userId, String orderNo) {
         Order order = orderQueryService.detail(userId, orderNo);
-        PaymentRefund refund = refundMapper.selectLatestUserRefund(orderNo);
+        PaymentRefundQuery.RefundSnapshot refund = refundQuery.latestUserRefund(orderNo);
         OrderAfterSale reason = afterSaleMapper.selectByOrderNo(orderNo);
 
         // 表按 order_no 唯一，正常不会出现别人的行；真出现了也不能把原因读给当前用户
@@ -78,15 +77,15 @@ public class AfterSaleService {
                 buildTimeline(order, refund));
     }
 
-    private RefundView toRefundView(PaymentRefund refund) {
+    private RefundView toRefundView(PaymentRefundQuery.RefundSnapshot refund) {
         return new RefundView(
-                refund.getId(),
-                refund.getStatus(),
-                refund.getReason(),
-                refund.getAmount(),
-                refund.getCreatedAt(),
-                refund.getRefundedAt(),
-                refund.getLastError());
+                refund.id(),
+                refund.status(),
+                refund.reason(),
+                refund.amount(),
+                refund.createdAt(),
+                refund.refundedAt(),
+                refund.lastError());
     }
 
     /**
@@ -99,11 +98,11 @@ public class AfterSaleService {
      * </ul>
      * 同一时间点按插入顺序稳定，null 时间排在最后。
      */
-    private List<TimelineItem> buildTimeline(Order order, PaymentRefund refund) {
+    private List<TimelineItem> buildTimeline(Order order, PaymentRefundQuery.RefundSnapshot refund) {
         List<TimelineItem> items = new ArrayList<>();
         addPaidStep(items, order);
         if (refund != null) {
-            items.add(new TimelineItem("REFUND_APPLIED", "退款申请已提交", refund.getCreatedAt()));
+            items.add(new TimelineItem("REFUND_APPLIED", "退款申请已提交", refund.createdAt()));
             addRefundStatusStep(items, refund);
         }
         items.sort(TIMELINE_ORDER);
@@ -119,20 +118,20 @@ public class AfterSaleService {
     }
 
     /** 退款状态节点：处理中/失败/需人工没有独立时间字段，time 保持 null；完成以 refunded_at 为准。 */
-    private static void addRefundStatusStep(List<TimelineItem> items, PaymentRefund refund) {
-        int refundStatus = refund.getStatus() == null ? -1 : refund.getStatus();
+    private static void addRefundStatusStep(List<TimelineItem> items, PaymentRefundQuery.RefundSnapshot refund) {
+        int refundStatus = refund.status() == null ? -1 : refund.status();
         switch (refundStatus) {
-            case PaymentRefund.PROCESSING -> items.add(
+            case PaymentRefundQuery.PROCESSING -> items.add(
                     new TimelineItem("REFUND_PROCESSING", "退款处理中", null));
-            case PaymentRefund.FAILED -> items.add(
-                    new TimelineItem("REFUND_FAILED", failedText(refund.getLastError()), null));
-            case PaymentRefund.MANUAL -> items.add(
+            case PaymentRefundQuery.FAILED -> items.add(
+                    new TimelineItem("REFUND_FAILED", failedText(refund.lastError()), null));
+            case PaymentRefundQuery.MANUAL -> items.add(
                     new TimelineItem("REFUND_MANUAL", "退款需人工核对，请联系客服", null));
-            case PaymentRefund.DONE -> items.add(
-                    new TimelineItem("REFUND_DONE", "退款已完成", refund.getRefundedAt()));
-            case PaymentRefund.MANUAL_DONE -> items.add(
+            case PaymentRefundQuery.DONE -> items.add(
+                    new TimelineItem("REFUND_DONE", "退款已完成", refund.refundedAt()));
+            case PaymentRefundQuery.MANUAL_DONE -> items.add(
                     new TimelineItem("REFUND_MANUAL_DONE",
-                            "平台已确认退款，具体到账时间以渠道为准", refund.getRefundedAt()));
+                            "平台已确认退款，具体到账时间以渠道为准", refund.refundedAt()));
             default -> { }
         }
     }

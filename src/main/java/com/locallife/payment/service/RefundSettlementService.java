@@ -95,7 +95,7 @@ public class RefundSettlementService {
         if (PaymentRefund.REASON_USER_CANCEL.equals(refund.getReason())) {
             settledOrder = settleUserCancel(refund);
         }
-        events.publishEvent(MerchantOrderEvent.refundSettled(settledOrder, refund));
+        events.publishEvent(MerchantOrderEvent.refundSettled(settledOrder, PaymentRefundAdapter.toSnapshot(refund)));
 
         log.info("[退款结算] 成功 refundId={} orderNo={} amount={} reason={}",
                 refundId, refund.getOrderNo(), refund.getAmount(), refund.getReason());
@@ -157,7 +157,7 @@ public class RefundSettlementService {
 
         markOrderRefunded(order, "MANUAL_REFUND");
 
-        events.publishEvent(MerchantOrderEvent.refundSettled(order, refund));
+        events.publishEvent(MerchantOrderEvent.refundSettled(order, PaymentRefundAdapter.toSnapshot(refund)));
         log.info("[人工退款] 用户退款已确认线下退款 orderNo={} refundId={} amount={} previousError={}",
                 order.getOrderNo(), refund.getId(), refund.getAmount(), previousError);
     }
@@ -182,7 +182,7 @@ public class RefundSettlementService {
         refund.setRefundedAt(refundedAt);
         refund.setLastError(null);
 
-        events.publishEvent(MerchantOrderEvent.refundSettled(null, refund));
+        events.publishEvent(MerchantOrderEvent.refundSettled(null, PaymentRefundAdapter.toSnapshot(refund)));
         log.info("[人工退款] 系统退款已确认线下退款 orderNo={} refundId={} reason={} amount={} previousError={}",
                 orderNo, refund.getId(), refund.getReason(), refund.getAmount(), previousError);
     }

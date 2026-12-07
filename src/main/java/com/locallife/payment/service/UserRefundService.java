@@ -177,7 +177,7 @@ public class UserRefundService {
      */
     private void publishRefundEvents(String orderNo, Order order, PaymentRefund refund, String code, String text) {
         order.setStatus(Order.REFUNDING);
-        events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
+        events.publishEvent(MerchantOrderEvent.refundApplied(order, PaymentRefundAdapter.toSnapshot(refund)));
         events.publishEvent(new AfterSaleSubmittedEvent(
                 orderNo, order.getUserId(), order.getMerchantId(),
                 refund.getId(), code, text));

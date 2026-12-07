@@ -1,7 +1,7 @@
 package com.locallife.notification.support;
 
 import com.locallife.order.event.MerchantOrderEvent;
-import com.locallife.payment.entity.PaymentRefund;
+import com.locallife.order.service.PaymentRefundQuery.RefundSnapshot;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -82,8 +82,8 @@ public abstract class AbstractOrderNotificationListener {
      */
     protected final boolean notifyRefundApplied(Long recipientId, MerchantOrderEvent event, Notice notice) {
         if (recipientId == null) return false;
-        PaymentRefund refund = event.refund();
-        BigDecimal amount = refund != null ? refund.getAmount()
+        RefundSnapshot refund = event.refund();
+        BigDecimal amount = refund != null ? refund.amount()
                 : (event.order() == null ? null : event.order().getPayAmount());
         send(recipientId, new NotificationDraft(notice.type(), notice.title(),
                 refundContent(event.orderNo(), amount, notice.suffix()), notice.refType(), refundRefId(event)));
@@ -97,9 +97,9 @@ public abstract class AbstractOrderNotificationListener {
      */
     protected final boolean notifyRefundSettled(Long recipientId, MerchantOrderEvent event, Notice notice) {
         if (recipientId == null) return false;
-        PaymentRefund refund = event.refund();
+        RefundSnapshot refund = event.refund();
         send(recipientId, new NotificationDraft(notice.type(), notice.title(),
-                refundContent(event.orderNo(), refund == null ? null : refund.getAmount(), notice.suffix()),
+                refundContent(event.orderNo(), refund == null ? null : refund.amount(), notice.suffix()),
                 notice.refType(), refundRefId(event)));
         return true;
     }
@@ -119,8 +119,8 @@ public abstract class AbstractOrderNotificationListener {
 
     /** 退款通知的 refId 用退款单 id，重复结算事件能稳定命中唯一键；缺失时退回订单号。 */
     private static String refundRefId(MerchantOrderEvent event) {
-        PaymentRefund refund = event.refund();
-        if (refund != null && refund.getId() != null) return String.valueOf(refund.getId());
+        RefundSnapshot refund = event.refund();
+        if (refund != null && refund.id() != null) return String.valueOf(refund.id());
         return event.orderNo();
     }
 
