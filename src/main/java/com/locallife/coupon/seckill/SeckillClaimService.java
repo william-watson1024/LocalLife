@@ -27,7 +27,7 @@ public class SeckillClaimService {
 
     private final SeckillClaimWriter writer;
     private final SeckillTerminalService terminalService;
-    private final CouponSeckillService seckillService;
+    private final SeckillCompensationService compensationService;
 
     public void handle(SeckillClaimMessage msg) {
         CouponClaim existing = writer.findByClaimId(msg.userId(), msg.claimId());
@@ -70,12 +70,13 @@ public class SeckillClaimService {
         if (msg.attemptId().equals(claim.getAttemptId())) {
             return;
         }
-        seckillService.compensateAttempt(msg.attemptId(), msg.claimId(), msg.userId(),
-                msg.templateId(), "DUPLICATE", "increment");
+        compensationService.compensateAttempt(new SeckillAttemptCompensation(
+                msg.attemptId(), msg.claimId(), msg.userId(), msg.templateId(),
+                "DUPLICATE", "increment"));
     }
 
     private void finish(CouponClaim claim, SeckillClaimMessage msg) {
         // 只有这里能改 Redis；补偿与否由 DB 终态和 attempt 状态决定，天然幂等
-        seckillService.finishClaim(claim, msg.claimId(), msg.attemptId());
+        compensationService.finishClaim(claim, msg.claimId(), msg.attemptId());
     }
 }

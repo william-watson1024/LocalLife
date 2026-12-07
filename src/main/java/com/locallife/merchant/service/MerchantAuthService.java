@@ -44,26 +44,49 @@ public class MerchantAuthService {
             String name,
             Integer role) {}
 
+    /** 自助注册入参：验证码与门店基础资料，校验仍在 Controller 的 {@code RegisterReq} 上做。 */
+    public record RegisterCommand(
+            String phone,
+            String code,
+            String password,
+            String storeName,
+            String category,
+            String address) {}
+
     public LoginResult login(String phone, String password) {
+        MerchantStaff staff = requireMatchedStaff(phone, password);
+        // 密码对了才给「被禁用」这类更具体的提示，否则等于告诉别人这个号存在
+        requireStaffEnabled(staff);
+        Merchant merchant = requireActiveMerchant(staff.getMerchantId());
+
+        String token = jwtUtil.generateMerchant(staff.getId(), staff.getMerchantId(), staff.getPhone());
+        return new LoginResult(token, staff.getId(), staff.getMerchantId(),
+                merchant.getName(), staff.getName(), staff.getRole());
+    }
+
+    /** 账号不存在与密码错误共用同一句提示，避免用手机号探测账号。 */
+    private MerchantStaff requireMatchedStaff(String phone, String password) {
         MerchantStaff staff = staffMapper.selectOne(
                 new LambdaQueryWrapper<MerchantStaff>().eq(MerchantStaff::getPhone, phone));
         if (staff == null || !passwordEncoder.matches(password, staff.getPasswordHash())) {
             throw new BizException(ResultCode.LOGIN_FAILED, "手机号或密码错误");
         }
+        return staff;
+    }
 
-        // 密码对了才给「被禁用」这类更具体的提示，否则等于告诉别人这个号存在
+    private static void requireStaffEnabled(MerchantStaff staff) {
         if (staff.getStatus() == null || staff.getStatus() != MerchantStaff.ENABLED) {
             throw new BizException(ResultCode.LOGIN_FAILED, "账号已被禁用");
         }
+    }
 
-        Merchant merchant = merchantMapper.selectById(staff.getMerchantId());
+    /** 商户账号（平台维度）停用后不允许登录，返回的店铺信息用于签发 token 后组装结果。 */
+    private Merchant requireActiveMerchant(Long merchantId) {
+        Merchant merchant = merchantMapper.selectById(merchantId);
         if (merchant == null || merchant.getStatus() == null || merchant.getStatus() != 1) {
             throw new BizException(ResultCode.BIZ_ERROR, "商户已停用");
         }
-
-        String token = jwtUtil.generateMerchant(staff.getId(), staff.getMerchantId(), staff.getPhone());
-        return new LoginResult(token, staff.getId(), staff.getMerchantId(),
-                merchant.getName(), staff.getName(), staff.getRole());
+        return merchant;
     }
 
     /**
@@ -108,21 +131,20 @@ public class MerchantAuthService {
      * 撞键时转成和查重完全相同的提示，不让 1062 以 500 的形态漏出去。
      */
     @Transactional
-    public LoginResult register(String phone, String code, String password,
-                                String storeName, String category, String address) {
-        smsService.verifyCode(phone, code);
+    public LoginResult register(RegisterCommand cmd) {
+        smsService.verifyCode(cmd.phone(), cmd.code());
 
         Long exists = staffMapper.selectCount(
-                new LambdaQueryWrapper<MerchantStaff>().eq(MerchantStaff::getPhone, phone));
+                new LambdaQueryWrapper<MerchantStaff>().eq(MerchantStaff::getPhone, cmd.phone()));
         if (exists != null && exists > 0) {
             throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
         }
 
         Merchant merchant = new Merchant();
-        merchant.setName(storeName.trim());
-        merchant.setCategory(category.trim());
-        merchant.setAddress(address.trim());
-        merchant.setPhone(phone);
+        merchant.setName(cmd.storeName().trim());
+        merchant.setCategory(cmd.category().trim());
+        merchant.setAddress(cmd.address().trim());
+        merchant.setPhone(cmd.phone());
         merchant.setBusinessHours("");
         merchant.setTags("");
         merchant.setAvgPrice(BigDecimal.ZERO);
@@ -139,11 +161,11 @@ public class MerchantAuthService {
 
         MerchantStaff staff = new MerchantStaff();
         staff.setMerchantId(merchant.getId());
-        staff.setPhone(phone);
+        staff.setPhone(cmd.phone());
         staff.setName("店长");
         // 自助注册的人就是这家店的第一任店长，显式落 role，别依赖数据库默认值
         staff.setRole(MerchantStaff.ROLE_OWNER);
-        staff.setPasswordHash(passwordEncoder.encode(password));
+        staff.setPasswordHash(passwordEncoder.encode(cmd.password()));
         staff.setStatus(MerchantStaff.ENABLED);
         try {
             staffMapper.insert(staff);
@@ -153,7 +175,7 @@ public class MerchantAuthService {
             throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
         }
 
-        String token = jwtUtil.generateMerchant(staff.getId(), merchant.getId(), phone);
+        String token = jwtUtil.generateMerchant(staff.getId(), merchant.getId(), cmd.phone());
         return new LoginResult(token, staff.getId(), merchant.getId(),
                 merchant.getName(), staff.getName(), staff.getRole());
     }

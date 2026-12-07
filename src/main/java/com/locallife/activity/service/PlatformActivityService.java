@@ -172,8 +172,20 @@ public class PlatformActivityService {
 
         LambdaUpdateWrapper<PlatformActivity> wrapper = new LambdaUpdateWrapper<PlatformActivity>()
                 .eq(PlatformActivity::getId, id);
-        boolean changed = false;
+        boolean changed = applyTextFields(wrapper, req);
+        changed |= applyOperationFields(wrapper, req);
+        changed |= applyWindowFields(wrapper, req, startAt, endAt);
+        if (!changed) {
+            throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
+        }
 
+        activityMapper.update(null, wrapper);
+        return requireById(id);
+    }
+
+    /** 可选文本字段：null 表示不修改，空串表示清空；校验规则与新建时一致。 */
+    private static boolean applyTextFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req) {
+        boolean changed = false;
         if (req.title() != null) {
             wrapper.set(PlatformActivity::getTitle, requireTitle(req.title()));
             changed = true;
@@ -193,6 +205,12 @@ public class PlatformActivityService {
                     optionalText(req.linkUrl(), URL_MAX_LENGTH, "跳转地址"));
             changed = true;
         }
+        return changed;
+    }
+
+    /** 类型 / 排序 / 状态：传了就必须先按新建时的规则校验，再写进更新条件。 */
+    private static boolean applyOperationFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req) {
+        boolean changed = false;
         if (req.type() != null) {
             wrapper.set(PlatformActivity::getType, requireType(req.type()));
             changed = true;
@@ -207,8 +225,14 @@ public class PlatformActivityService {
             wrapper.set(PlatformActivity::getStatus, req.status());
             changed = true;
         }
+        return changed;
+    }
+
+    /** 时间窗两端：空串解析为 null，表示清空该端限制。 */
+    private static boolean applyWindowFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req,
+                                             LocalDateTime startAt, LocalDateTime endAt) {
+        boolean changed = false;
         if (req.startAt() != null) {
-            // 空串解析为 null，表示清空开始时间限制
             wrapper.set(PlatformActivity::getStartAt, startAt);
             changed = true;
         }
@@ -216,12 +240,7 @@ public class PlatformActivityService {
             wrapper.set(PlatformActivity::getEndAt, endAt);
             changed = true;
         }
-        if (!changed) {
-            throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
-        }
-
-        activityMapper.update(null, wrapper);
-        return requireById(id);
+        return changed;
     }
 
     /** 单独改状态：0 草稿 / 1 上线 / 2 下线；不存在 404「活动不存在」。 */

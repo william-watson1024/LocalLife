@@ -82,22 +82,44 @@ public class SmsService {
      *  1) 同一个码并发提交两次，两次都通过（先读后删的经典窗口）
      *  2) 输错的同时另一个请求用正确码进来，计数被清零但码已作废
      */
-    @SuppressWarnings("unchecked")
     public void verifyCode(String phone, String code) {
-        if (code == null || !code.matches("\\d{6}")) {
-            throw new BizException(ResultCode.PARAM_ERROR, "请输入 6 位数字验证码");
-        }
-        List<Long> r = (List<Long>) redis.execute(
-                smsVerify,
-                List.of("sms:code:" + phone, "sms:fail:" + phone),
-                code, String.valueOf(codeTtl), String.valueOf(maxAttempts));
+        requireCodeFormat(code);
+        List<Long> result = executeVerifyScript(phone, code);
 
-        long status = (r == null || r.isEmpty()) ? -1 : r.get(0);
-        long left = (r == null || r.size() < 2) ? 0 : r.get(1);
-
+        long status = statusOf(result);
         if (status == 1) {
             return;
         }
+        throwVerifyFailure(status, leftAttemptsOf(result));
+    }
+
+    /** 验证码只接受 6 位纯数字，先挡掉明显不合法的输入。 */
+    private static void requireCodeFormat(String code) {
+        if (code == null || !code.matches("\\d{6}")) {
+            throw new BizException(ResultCode.PARAM_ERROR, "请输入 6 位数字验证码");
+        }
+    }
+
+    /** 校验 / 消费 / 计数一并交给 Lua 脚本，避免读写之间的竞态。 */
+    @SuppressWarnings("unchecked")
+    private List<Long> executeVerifyScript(String phone, String code) {
+        return (List<Long>) redis.execute(
+                smsVerify,
+                List.of("sms:code:" + phone, "sms:fail:" + phone),
+                code, String.valueOf(codeTtl), String.valueOf(maxAttempts));
+    }
+
+    /** 脚本返回 [状态, 剩余次数]；结果为 null 或空表示码已不存在。 */
+    private static long statusOf(List<Long> result) {
+        return (result == null || result.isEmpty()) ? -1 : result.get(0);
+    }
+
+    private static long leftAttemptsOf(List<Long> result) {
+        return (result == null || result.size() < 2) ? 0 : result.get(1);
+    }
+
+    /** 把脚本状态码翻译成原本文案；1 已在上层直接放行。 */
+    private static void throwVerifyFailure(long status, long left) {
         if (status == -1) {
             throw new BizException(ResultCode.BIZ_ERROR, "验证码已过期，请重新获取");
         }

@@ -72,36 +72,13 @@ public class UserRefundService {
         String code = normalizeReasonCode(reasonCode);
         String text = normalizeReasonText(reasonText);
 
-        Order order = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
-        if (order == null || order.getUserId() == null || !order.getUserId().equals(userId)) {
-            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
-        }
-
+        Order order = lockUserOrder(userId, orderNo);
         int status = order.getStatus() == null ? 0 : order.getStatus();
 
-        if (status == Order.REFUNDING || status == Order.REFUNDED) {
-            PaymentRefund refund = findUserRefund(orderNo);
-            requireConsistent(order, refund);
-            return toState(refund);
+        if (isRefundInProgress(status)) {
+            return replayRefund(orderNo, order);
         }
-        if (status == Order.VERIFIED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已核销，不能退款");
-        }
-        if (status == Order.WAIT_PAY) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单未支付，请先取消订单");
-        }
-        if (status == Order.CANCELLED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已取消");
-        }
-        if (status == Order.TIMEOUT_CLOSED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已超时");
-        }
-        if (status == Order.ABNORMAL) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单异常，请联系客服");
-        }
-        if (status != Order.PAID) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持退款");
-        }
+        requireRefundable(status);
 
         PaymentRecord payment = findSuccessfulPayment(orderNo);
         if (payment == null) {
@@ -109,16 +86,67 @@ public class UserRefundService {
             throw new BizException(ResultCode.BIZ_ERROR, "支付流水不存在，订单状态异常，请联系客服");
         }
 
+        rejectExistingRefund(orderNo, payment);
+        markOrderRefunding(orderNo, order);
+        PaymentRefund refund = createRefund(orderNo, order, payment);
+        publishRefundEvents(orderNo, order, refund, code, text);
+
+        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={} reasonCode={}",
+                orderNo, refund.getId(), refund.getAmount(), code);
+        return toState(refund);
+    }
+
+    /** 按 (user_id, order_no) 锁订单行；不存在或不属于该用户都按「订单不存在」处理。 */
+    private Order lockUserOrder(Long userId, String orderNo) {
+        Order order = orderMapper.selectByOrderNoForUpdate(userId, orderNo);
+        if (order == null || order.getUserId() == null || !order.getUserId().equals(userId)) {
+            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
+        }
+        return order;
+    }
+
+    /** 70/80 的订单不再创建新退款单，只做幂等回放。 */
+    private static boolean isRefundInProgress(int status) {
+        return status == Order.REFUNDING || status == Order.REFUNDED;
+    }
+
+    /** 幂等回放：退款单必须存在、与订单一致，且状态与订单对得上。 */
+    private RefundState replayRefund(String orderNo, Order order) {
+        PaymentRefund refund = findUserRefund(orderNo);
+        requireConsistent(order, refund);
+        return toState(refund);
+    }
+
+    /** 只有 20 已支付能进入创建流程，其余状态按原有业务文案拒绝。 */
+    private void requireRefundable(int status) {
+        if (status == Order.PAID) {
+            return;
+        }
+        String message = switch (status) {
+            case Order.VERIFIED -> "订单已核销，不能退款";
+            case Order.WAIT_PAY -> "订单未支付，请先取消订单";
+            case Order.CANCELLED -> "订单已取消";
+            case Order.TIMEOUT_CLOSED -> "订单已超时";
+            case Order.ABNORMAL -> "订单异常，请联系客服";
+            default -> "订单状态不支持退款";
+        };
+        throw new BizException(ResultCode.BIZ_ERROR, message);
+    }
+
+    /** 订单还在 20，却已经有退款单：不能回放成成功，否则订单仍可核销。 */
+    private void rejectExistingRefund(String orderNo, PaymentRecord payment) {
         PaymentRefund existing = refundMapper.selectOne(new LambdaQueryWrapper<PaymentRefund>()
                 .eq(PaymentRefund::getOrderNo, orderNo)
                 .eq(PaymentRefund::getPaymentId, payment.getId()));
         if (existing != null) {
-            // 订单还在 20，却已经有退款单：不能回放成成功，否则订单仍可核销
             log.error("[用户退款] 订单仍为已支付但退款单已存在 orderNo={} refundId={} reason={}",
                     orderNo, existing.getId(), existing.getReason());
             throw new BizException(ResultCode.BIZ_ERROR, "退款状态异常，请联系客服");
         }
+    }
 
+    /** 20 → 70 的条件更新；影响行数不是 1 说明订单状态被并发改过。 */
+    private void markOrderRefunding(String orderNo, Order order) {
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getUserId, order.getUserId())
                 .eq(Order::getId, order.getId())
@@ -128,7 +156,10 @@ public class UserRefundService {
             log.error("[用户退款] 订单状态并发变化 orderNo={} rows={}", orderNo, rows);
             throw new BizException(ResultCode.BIZ_ERROR, "订单状态已变化，请刷新后重试");
         }
+    }
 
+    /** 新建待处理的用户退款单，金额/渠道取自那笔成功的支付流水。 */
+    private PaymentRefund createRefund(String orderNo, Order order, PaymentRecord payment) {
         PaymentRefund refund = new PaymentRefund();
         refund.setOrderNo(orderNo);
         refund.setPaymentId(payment.getId());
@@ -137,21 +168,19 @@ public class UserRefundService {
         refund.setReason(PaymentRefund.REASON_USER_CANCEL);
         refund.setStatus(PaymentRefund.WAIT);
         refundMapper.insert(refund);
+        return refund;
+    }
 
-        // 条件更新不回填实体：给读模型事件补上 70 和退款单快照。
-        // AFTER_COMMIT 写默认库的 merchant_order；写失败只记日志，不影响退款申请。
+    /**
+     * 条件更新不回填实体：给读模型事件补上 70 和退款单快照；
+     * 售后原因同事务发布，提交后才落库，幂等回放不重复发布。
+     */
+    private void publishRefundEvents(String orderNo, Order order, PaymentRefund refund, String code, String text) {
         order.setStatus(Order.REFUNDING);
         events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
-
-        // 售后原因写在默认库的 order_after_sale：同事务发布，提交后才落库。
-        // 只在新建退款单时发布；幂等回放不重复发布，避免覆盖用户第一次填的原因。
         events.publishEvent(new AfterSaleSubmittedEvent(
                 orderNo, order.getUserId(), order.getMerchantId(),
                 refund.getId(), code, text));
-
-        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={} reasonCode={}",
-                orderNo, refund.getId(), refund.getAmount(), code);
-        return toState(refund);
     }
 
     /** 只认最早一条成功流水：它才是把订单从 10 推到 20 的那笔钱。 */
@@ -177,12 +206,22 @@ public class UserRefundService {
                     order.getOrderNo(), order.getStatus());
             throw new BizException(ResultCode.BIZ_ERROR, "退款状态异常，请联系客服");
         }
+        requireRefundMatchesOrder(order, refund);
+        requireStatusAgreement(order, refund);
+    }
+
+    /** 退款单必须属于这张订单，且确实是「用户主动退款」那一类。 */
+    private void requireRefundMatchesOrder(Order order, PaymentRefund refund) {
         if (!order.getOrderNo().equals(refund.getOrderNo())
                 || !PaymentRefund.REASON_USER_CANCEL.equals(refund.getReason())) {
             log.error("[用户退款] 退款单与订单不匹配 orderNo={} refundId={} refundOrderNo={} reason={}",
                     order.getOrderNo(), refund.getId(), refund.getOrderNo(), refund.getReason());
             throw new BizException(ResultCode.BIZ_ERROR, "退款状态异常，请联系客服");
         }
+    }
+
+    /** 订单 80 要求退款单已到终态，订单 70 要求退款单尚未完成，两者不能错位。 */
+    private void requireStatusAgreement(Order order, PaymentRefund refund) {
         // 1 渠道已退款、5 运营已确认线下退款，都是「订单到 80」对应的退款单终态
         boolean done = refund.getStatus() != null
                 && (refund.getStatus() == PaymentRefund.DONE

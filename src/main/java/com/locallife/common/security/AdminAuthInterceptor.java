@@ -36,28 +36,40 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest req, HttpServletResponse resp, Object handler) {
         if (!(handler instanceof HandlerMethod)) return true;
 
+        AdminLogin login = parseAdminToken(req);
+        AdminUser admin = loadEnabledAdmin(login);
+
+        AdminContext.set(login, admin.getName(), admin.getRole());
+        return true;
+    }
+
+    /** 从 Authorization 头解析 admin token；头缺失或 token 非法都抛 401。 */
+    private AdminLogin parseAdminToken(HttpServletRequest req) {
         String header = req.getHeader("Authorization");
         if (header == null || !header.startsWith("Bearer ")) {
             throw new BizException(ResultCode.UNAUTHORIZED, "missing admin token");
         }
-
-        AdminLogin login;
         try {
-            login = jwtUtil.parseAdmin(header.substring(7).trim());
+            return jwtUtil.parseAdmin(header.substring(7).trim());
         } catch (Exception e) {
             // C 端 token、旧管理员 token、过期/伪造 token 一视同仁
             throw new BizException(ResultCode.UNAUTHORIZED, "invalid admin token");
         }
+    }
 
+    /** 回库确认账号仍然可用；禁用/删除后的旧 token 在这里失效。 */
+    private AdminUser loadEnabledAdmin(AdminLogin login) {
         AdminUser admin = adminUserMapper.selectById(login.adminId());
-        if (admin == null || admin.getStatus() == null
-                || admin.getStatus() != AdminUser.STATUS_ENABLED) {
+        if (!isEnabled(admin)) {
             // 放在 try 外面：账号被禁用抛的 401 不能被当成「token 坏了」吞掉
             throw new BizException(ResultCode.UNAUTHORIZED, "管理员账号不可用，请重新登录");
         }
+        return admin;
+    }
 
-        AdminContext.set(login, admin.getName(), admin.getRole());
-        return true;
+    private static boolean isEnabled(AdminUser admin) {
+        return admin != null && admin.getStatus() != null
+                && admin.getStatus() == AdminUser.STATUS_ENABLED;
     }
 
     @Override

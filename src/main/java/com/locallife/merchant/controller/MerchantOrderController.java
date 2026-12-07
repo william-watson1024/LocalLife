@@ -39,9 +39,9 @@ public class MerchantOrderController {
             @RequestParam(required = false) Boolean afterSales,
             @RequestParam(required = false) String keyword,
             PageQuery page) {
-        return R.ok(merchantOrderService.list(
-                MerchantContext.merchantId(), status, refundStatus,
-                Boolean.TRUE.equals(afterSales), keyword, page));
+        MerchantOrderService.OrderListQuery query = new MerchantOrderService.OrderListQuery(
+                status, refundStatus, Boolean.TRUE.equals(afterSales), keyword, page);
+        return R.ok(merchantOrderService.list(MerchantContext.merchantId(), query));
     }
 
     /** 本店订单详情；不存在/不是本店统一 NOT_FOUND。 */

@@ -99,6 +99,13 @@ public class MockPaymentGateway implements PaymentGateway {
             throw new BizException(ResultCode.PARAM_ERROR, "缺少签名头");
         }
 
+        long epochMillis = parseAndCheckTimestamp(timestamp);
+        verifySignature(signature, body, epochMillis);
+        return parseCallbackBody(body);
+    }
+
+    /** 时间戳必须是毫秒数，且落在防重放窗口内，最后原样返回用于验签。 */
+    private long parseAndCheckTimestamp(String timestamp) {
         long epochMillis;
         try {
             epochMillis = Long.parseLong(timestamp);
@@ -108,11 +115,19 @@ public class MockPaymentGateway implements PaymentGateway {
         if (Math.abs(System.currentTimeMillis() - epochMillis) / 1000 > windowSeconds) {
             throw new BizException(ResultCode.PARAM_ERROR, "签名已过期");
         }
+        return epochMillis;
+    }
+
+    /** 用请求里的原文和头部签名比对：常量时间比较，避免按字节提前返回。 */
+    private void verifySignature(String signature, String body, long epochMillis) {
         if (!MessageDigest.isEqual(signature.getBytes(StandardCharsets.UTF_8),
                 sign(body, epochMillis).getBytes(StandardCharsets.UTF_8))) {
             throw new BizException(ResultCode.PARAM_ERROR, "验签失败");
         }
+    }
 
+    /** 验签之后才解析报文，解析失败一律按参数错误回给调用方。 */
+    private CallbackMessage parseCallbackBody(String body) {
         try {
             Map<String, Object> raw = objectMapper.readValue(body, new TypeReference<>() {
             });

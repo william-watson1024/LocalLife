@@ -67,23 +67,38 @@ public class ClientIpResolver {
     private List<Ip> forwardedHops(HttpServletRequest request) {
         String forwarded = request.getHeader("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
-            if (forwarded.length() > MAX_HEADER_LENGTH) return List.of();
-            String[] parts = forwarded.split(",");
-            if (parts.length > MAX_HOPS) return List.of();
-            List<Ip> hops = new ArrayList<>(parts.length);
-            for (int i = parts.length - 1; i >= 0; i--) {
-                Ip hop = Ip.parse(parts[i]);
-                if (hop == null) return List.of();
-                hops.add(hop);
-            }
-            return hops;
+            return parseForwardedChain(forwarded);
         }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank() && realIp.length() <= MAX_HEADER_LENGTH) {
-            Ip hop = Ip.parse(realIp);
-            if (hop != null) return List.of(hop);
+        return parseRealIp(request.getHeader("X-Real-IP"));
+    }
+
+    /** {@code X-Forwarded-For} 存在就以它为准；超长或跳数过多时整条链都不采信。 */
+    private static List<Ip> parseForwardedChain(String forwarded) {
+        if (forwarded.length() > MAX_HEADER_LENGTH) return List.of();
+        String[] parts = forwarded.split(",");
+        if (parts.length > MAX_HOPS) return List.of();
+        return reversedHops(parts);
+    }
+
+    /** 代理逐跳追加，从最右边（最近一跳）往回读；任何一段非法就整段作废。 */
+    private static List<Ip> reversedHops(String[] parts) {
+        List<Ip> hops = new ArrayList<>(parts.length);
+        for (int i = parts.length - 1; i >= 0; i--) {
+            Ip hop = Ip.parse(parts[i]);
+            if (hop == null) return List.of();
+            hops.add(hop);
         }
-        return List.of();
+        return hops;
+    }
+
+    /** 没有 {@code X-Forwarded-For} 时才看 {@code X-Real-IP}，同样只接受合法 IP 字面量。 */
+    private static List<Ip> parseRealIp(String realIp) {
+        if (realIp == null || realIp.isBlank() || realIp.length() > MAX_HEADER_LENGTH) {
+            return List.of();
+        }
+        Ip hop = Ip.parse(realIp);
+        if (hop == null) return List.of();
+        return List.of(hop);
     }
 
     /** 已校验的 IP 字面量：文本用于 Redis key，字节用于网段匹配。 */
@@ -145,24 +160,32 @@ public class ClientIpResolver {
             List<IpRange> ranges = new ArrayList<>();
             if (spec == null) return ranges;
             for (String item : spec.split(",")) {
-                String value = item.trim();
-                if (value.isEmpty()) continue;
-                int slash = value.lastIndexOf('/');
-                Ip ip = Ip.parse(slash < 0 ? value : value.substring(0, slash));
-                if (ip == null) continue;
-                int maxPrefix = ip.bytes().length * 8;
-                int bits = maxPrefix;
-                if (slash >= 0) {
-                    try {
-                        bits = Integer.parseInt(value.substring(slash + 1).trim());
-                    } catch (NumberFormatException e) {
-                        continue;
-                    }
-                    if (bits < 0 || bits > maxPrefix) continue;
-                }
-                ranges.add(new IpRange(ip.bytes(), bits));
+                IpRange range = parseRange(item);
+                if (range != null) ranges.add(range);
             }
             return ranges;
+        }
+
+        /** 解析单个 CIDR 条目；空条目、非法 IP、非法前缀长度都返回 {@code null}。 */
+        private static IpRange parseRange(String item) {
+            String value = item.trim();
+            if (value.isEmpty()) return null;
+            int slash = value.lastIndexOf('/');
+            Ip ip = Ip.parse(slash < 0 ? value : value.substring(0, slash));
+            if (ip == null) return null;
+            int maxPrefix = ip.bytes().length * 8;
+            int bits = slash < 0 ? maxPrefix : parsePrefix(value, slash, maxPrefix);
+            return bits < 0 ? null : new IpRange(ip.bytes(), bits);
+        }
+
+        /** 解析 {@code /} 后面的前缀长度；不是十进制数或超出地址族位宽返回 -1。 */
+        private static int parsePrefix(String value, int slash, int maxPrefix) {
+            try {
+                int bits = Integer.parseInt(value.substring(slash + 1).trim());
+                return bits < 0 || bits > maxPrefix ? -1 : bits;
+            } catch (NumberFormatException e) {
+                return -1;
+            }
         }
     }
 }

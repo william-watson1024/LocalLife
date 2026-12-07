@@ -64,14 +64,11 @@ public class RefundSettlementService {
         if (refund == null) {
             throw new IllegalStateException("退款单不存在 refundId=" + refundId);
         }
-        if (refund.getStatus() != null && refund.getStatus() == PaymentRefund.DONE) {
+        if (isAlreadyDone(refund)) {
             log.info("[退款结算] 已完成，幂等返回 refundId={} orderNo={}", refundId, refund.getOrderNo());
             return Result.ALREADY_DONE;
         }
-        if (refund.getStatus() == null || refund.getStatus() != PaymentRefund.PROCESSING) {
-            throw new IllegalStateException("退款单不在退款中，不能结算 refundId=" + refundId
-                    + " status=" + refund.getStatus());
-        }
+        requireProcessing(refund, refundId);
 
         LocalDateTime refundedAt = LocalDateTime.now();
         int refundRows = refundMapper.update(null, new LambdaUpdateWrapper<PaymentRefund>()
@@ -103,6 +100,19 @@ public class RefundSettlementService {
         log.info("[退款结算] 成功 refundId={} orderNo={} amount={} reason={}",
                 refundId, refund.getOrderNo(), refund.getAmount(), refund.getReason());
         return Result.SETTLED;
+    }
+
+    /** 退款单已经是完成态时直接幂等返回，绝不再回补库存或退券。 */
+    private boolean isAlreadyDone(PaymentRefund refund) {
+        return refund.getStatus() != null && refund.getStatus() == PaymentRefund.DONE;
+    }
+
+    /** 结算的总闸门：只有 3 退款中的退款单能被结算，其余状态说明流程已经变了。 */
+    private void requireProcessing(PaymentRefund refund, Long refundId) {
+        if (refund.getStatus() == null || refund.getStatus() != PaymentRefund.PROCESSING) {
+            throw new IllegalStateException("退款单不在退款中，不能结算 refundId=" + refundId
+                    + " status=" + refund.getStatus());
+        }
     }
 
     /**

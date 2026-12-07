@@ -35,6 +35,16 @@ public class CouponTaskFollowUpService {
     private final CouponTaskPublisher publisher;
     private final CouponTaskProperties properties;
 
+    /** 由原任务派生一个新任务的入参；retryMode/suffix/admin 决定这次是哪种续传。 */
+    private record ResumeSpec(
+            CouponTask parent,
+            Long merchantId,
+            Long staffId,
+            int startRow,
+            String retryMode,
+            String suffix,
+            boolean admin) {}
+
     public CouponTask continueTask(Long merchantId, Long staffId, Long parentId) {
         CouponTask parent = taskService.detail(merchantId, parentId);
         if (parent.getStatus() == null || parent.getStatus() != CouponTask.INTERRUPTED) {
@@ -48,8 +58,8 @@ public class CouponTaskFollowUpService {
         if (earliest != null) {
             nextRow = Math.max(startRow, Math.min(nextRow, earliest));
         }
-        return createFromRow(merchantId, staffId, parent, nextRow, CouponTask.RETRY_CONTINUE,
-                "继续发放", false);
+        return createFromRow(new ResumeSpec(parent, merchantId, staffId, nextRow,
+                CouponTask.RETRY_CONTINUE, "继续发放", false));
     }
 
     public CouponTask retryFailed(Long merchantId, Long staffId, Long parentId) {
@@ -98,9 +108,23 @@ public class CouponTaskFollowUpService {
                 || parent.getStatus() == CouponTask.RUNNING) {
             throw new BizException(ResultCode.BIZ_ERROR, "当前状态不能定点续传");
         }
+        int row = resolveResumeRow(parent, fromBatch, fromRow);
+        CouponTask child = createFromRow(new ResumeSpec(parent, parent.getMerchantId(), null, row,
+                CouponTask.RETRY_RESUME, "定点续传", true));
+        child.setResumeFromBatch(fromBatch);
+        child.setCreatedBy(adminUserId);
+        taskMapper.updateById(child);
+        return child;
+    }
+
+    /**
+     * 定点续传的起点：优先按批次，其次按指定行，都没给就沿用原任务断点。
+     * 行号从 1 开始，0/负数视为“没指定”。
+     */
+    private int resolveResumeRow(CouponTask parent, Integer fromBatch, Integer fromRow) {
         int row = 0;
         if (fromBatch != null) {
-            CouponTaskBatch batch = batchMapper.selectByTaskBatch(parentId, fromBatch);
+            CouponTaskBatch batch = batchMapper.selectByTaskBatch(parent.getId(), fromBatch);
             if (batch == null) throw new BizException(ResultCode.BIZ_ERROR, "批次不存在");
             row = batch.getFromRow() == null ? 0 : batch.getFromRow();
         } else if (fromRow != null) {
@@ -110,38 +134,38 @@ public class CouponTaskFollowUpService {
             row = Math.max(parent.getReadRow() == null ? 0 : parent.getReadRow(),
                     (parent.getStartRow() == null ? 1 : parent.getStartRow()) - 1) + 1;
         }
-        CouponTask child = createFromRow(parent.getMerchantId(), null, parent, row,
-                CouponTask.RETRY_RESUME, "定点续传", true);
-        child.setResumeFromBatch(fromBatch);
-        child.setCreatedBy(adminUserId);
-        taskMapper.updateById(child);
-        return child;
+        return row;
     }
 
-    private CouponTask createFromRow(Long merchantId, Long staffId, CouponTask parent,
-                                     int startRow, String retryMode, String suffix, boolean admin) {
-        if (startRow < 1) throw new BizException(ResultCode.PARAM_ERROR, "续传行号必须从 1 开始");
-        CouponTemplate tpl = taskService.requireOwnedTargetTemplate(merchantId, parent.getTemplateId());
+    private CouponTask createFromRow(ResumeSpec spec) {
+        if (spec.startRow() < 1) throw new BizException(ResultCode.PARAM_ERROR, "续传行号必须从 1 开始");
+        CouponTemplate tpl = taskService.requireOwnedTargetTemplate(spec.merchantId(),
+                spec.parent().getTemplateId());
         CouponTaskExcelService.ScanResult scan = excelService.scanFrom(
-                taskService.pathOf(parent), startRow,
-                Math.min(properties.getMaxUsers(), taskService.isV1() ? properties.getV1MaxUsers() : properties.getMaxUsers()));
+                taskService.pathOf(spec.parent()), spec.startRow(), scanMaxUsers());
         if (scan.validUsers() == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "该位置之后没有可发放的用户");
         }
         requireStock(tpl, scan.validUsers());
 
-        CouponTask child = baseChild(parent, IdWorker.getId(), scan.validUsers(), startRow);
-        child.setSourceType(parent.getSourceType());
-        child.setSourceFile(parent.getSourceFile());
-        child.setSourceTotalRows(parent.getSourceTotalRows());
+        CouponTask child = baseChild(spec.parent(), IdWorker.getId(), scan.validUsers(), spec.startRow());
+        child.setSourceType(spec.parent().getSourceType());
+        child.setSourceFile(spec.parent().getSourceFile());
+        child.setSourceTotalRows(spec.parent().getSourceTotalRows());
         child.setDuplicateRows(scan.duplicateRows());
         child.setInvalidRows(scan.invalidRows());
-        child.setRetryMode(retryMode);
-        child.setResumeFromRow(startRow);
-        child.setTitle(trimTitle(parent.getTitle() + " " + suffix));
-        if (!admin) child.setCreatedBy(staffId);
+        child.setRetryMode(spec.retryMode());
+        child.setResumeFromRow(spec.startRow());
+        child.setTitle(trimTitle(spec.parent().getTitle() + " " + spec.suffix()));
+        if (!spec.admin()) child.setCreatedBy(spec.staffId());
         insertAndPublish(child, null);
         return child;
+    }
+
+    /** 续传/重试阶段允许扫描的行数上限；V1 还有更小的硬上限。 */
+    private int scanMaxUsers() {
+        return Math.min(properties.getMaxUsers(),
+                taskService.isV1() ? properties.getV1MaxUsers() : properties.getMaxUsers());
     }
 
     private CouponTask baseChild(CouponTask parent, long id, int total, int startRow) {

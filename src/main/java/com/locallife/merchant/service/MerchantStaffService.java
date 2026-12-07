@@ -127,55 +127,91 @@ public class MerchantStaffService {
     @Transactional
     public StaffRow update(Long merchantId, Long operatorId, Long id, UpdateStaffRequest req) {
         MerchantStaff target = requireOwned(merchantId, id);
-
-        String name = req.name() == null ? null : req.name().trim();
-        if (name != null && name.isEmpty()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "姓名为 1-32 个字符");
-        }
+        String name = normalizeName(req.name());
         Integer newRole = req.role();
         Integer newStatus = req.status();
 
-        if (Objects.equals(target.getId(), operatorId)) {
-            if (newRole != null && !newRole.equals(target.getRole())) {
-                throw new BizException(ResultCode.BIZ_ERROR, "不能修改自己的角色");
-            }
-            if (newStatus != null && newStatus == MerchantStaff.DISABLED) {
-                throw new BizException(ResultCode.BIZ_ERROR, "不能禁用自己的账号");
-            }
-        }
-
-        boolean losingOwner = target.getRole() != null
-                && target.getRole() == MerchantStaff.ROLE_OWNER
-                && ((newRole != null && newRole != MerchantStaff.ROLE_OWNER)
-                    || (newStatus != null && newStatus == MerchantStaff.DISABLED));
-        if (losingOwner) {
-            Long otherOwners = staffMapper.selectCount(new LambdaQueryWrapper<MerchantStaff>()
-                    .eq(MerchantStaff::getMerchantId, merchantId)
-                    .eq(MerchantStaff::getRole, MerchantStaff.ROLE_OWNER)
-                    .eq(MerchantStaff::getStatus, MerchantStaff.ENABLED)
-                    .ne(MerchantStaff::getId, target.getId()));
-            if (otherOwners == null || otherOwners == 0) {
-                throw new BizException(ResultCode.BIZ_ERROR, LAST_OWNER);
-            }
-        }
+        requireSelfChangeAllowed(target, operatorId, newRole, newStatus);
+        requireAnotherOwnerRemains(merchantId, target, newRole, newStatus);
 
         // 没有任何改动就不写库，省掉一次无意义的 UPDATE
-        if (name == null && newRole == null && newStatus == null) {
+        if (isNoChange(name, newRole, newStatus)) {
             return toRow(target);
         }
 
-        MerchantStaff patch = new MerchantStaff();
-        patch.setId(target.getId());
-        patch.setName(name);
-        patch.setRole(newRole);
-        patch.setStatus(newStatus);
-        staffMapper.updateById(patch);
+        staffMapper.updateById(buildPatch(target.getId(), name, newRole, newStatus));
+        return toRow(requireUpdated(target.getId()));
+    }
 
-        MerchantStaff updated = staffMapper.selectById(target.getId());
+    /** 姓名为 null 表示不改；trim 后为空按校验失败处理，与请求体上的长度校验兜底一致。 */
+    private static String normalizeName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String trimmed = name.trim();
+        if (trimmed.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "姓名为 1-32 个字符");
+        }
+        return trimmed;
+    }
+
+    /** 店长不能改自己的角色、不能禁用自己。 */
+    private static void requireSelfChangeAllowed(MerchantStaff target, Long operatorId,
+                                                 Integer newRole, Integer newStatus) {
+        if (!Objects.equals(target.getId(), operatorId)) {
+            return;
+        }
+        if (newRole != null && !newRole.equals(target.getRole())) {
+            throw new BizException(ResultCode.BIZ_ERROR, "不能修改自己的角色");
+        }
+        if (newStatus != null && newStatus == MerchantStaff.DISABLED) {
+            throw new BizException(ResultCode.BIZ_ERROR, "不能禁用自己的账号");
+        }
+    }
+
+    /** 任何会把本店最后一个启用店长降级或禁用的操作都拒绝，避免把店铺管理权限锁死。 */
+    private void requireAnotherOwnerRemains(Long merchantId, MerchantStaff target,
+                                            Integer newRole, Integer newStatus) {
+        if (!isLosingOwner(target, newRole, newStatus)) {
+            return;
+        }
+        Long otherOwners = staffMapper.selectCount(new LambdaQueryWrapper<MerchantStaff>()
+                .eq(MerchantStaff::getMerchantId, merchantId)
+                .eq(MerchantStaff::getRole, MerchantStaff.ROLE_OWNER)
+                .eq(MerchantStaff::getStatus, MerchantStaff.ENABLED)
+                .ne(MerchantStaff::getId, target.getId()));
+        if (otherOwners == null || otherOwners == 0) {
+            throw new BizException(ResultCode.BIZ_ERROR, LAST_OWNER);
+        }
+    }
+
+    /** 本次修改是否会让目标员工不再是「启用状态的店长」。 */
+    private static boolean isLosingOwner(MerchantStaff target, Integer newRole, Integer newStatus) {
+        return target.getRole() != null
+                && target.getRole() == MerchantStaff.ROLE_OWNER
+                && ((newRole != null && newRole != MerchantStaff.ROLE_OWNER)
+                    || (newStatus != null && newStatus == MerchantStaff.DISABLED));
+    }
+
+    private static boolean isNoChange(String name, Integer newRole, Integer newStatus) {
+        return name == null && newRole == null && newStatus == null;
+    }
+
+    private static MerchantStaff buildPatch(Long id, String name, Integer role, Integer status) {
+        MerchantStaff patch = new MerchantStaff();
+        patch.setId(id);
+        patch.setName(name);
+        patch.setRole(role);
+        patch.setStatus(status);
+        return patch;
+    }
+
+    private MerchantStaff requireUpdated(Long id) {
+        MerchantStaff updated = staffMapper.selectById(id);
         if (updated == null) {
             throw new BizException(ResultCode.NOT_FOUND, STAFF_NOT_FOUND);
         }
-        return toRow(updated);
+        return updated;
     }
 
     /** 店长重置本店员工密码；目标员工不存在或不属于本店统一 NOT_FOUND。 */

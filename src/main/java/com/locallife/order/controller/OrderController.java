@@ -7,7 +7,12 @@ import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
 import com.locallife.order.aftersale.AfterSaleService;
 import com.locallife.order.entity.Order;
+import com.locallife.order.service.CartCreateCommand;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
+import com.locallife.order.service.OrderPricingService;
+import com.locallife.order.service.OrderQueryService;
+import com.locallife.order.service.OrderSearchService;
 import com.locallife.order.service.OrderService;
 import com.locallife.payment.service.UserRefundService;
 import jakarta.validation.Valid;
@@ -16,11 +21,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
 
 @RestController
@@ -30,6 +33,9 @@ public class OrderController {
 
     private final OrderService orderService;
     private final OrderCreateService orderCreateService;
+    private final OrderQueryService orderQueryService;
+    private final OrderSearchService orderSearchService;
+    private final OrderPricingService orderPricingService;
     private final UserRefundService userRefundService;
     private final AfterSaleService afterSaleService;
     private final CustomerGuard customerGuard;
@@ -100,35 +106,26 @@ public class OrderController {
 
     @GetMapping("/mine")
     public R<PageResult<Order>> mine(@RequestParam(required = false) Integer status, PageQuery page) {
-        return R.ok(orderService.myOrders(UserContext.userId(), status, page));
+        return R.ok(orderQueryService.myOrders(UserContext.userId(), status, page));
     }
 
     /** Agent 查历史购买记录：先筛选再分页，结果不包含券码。 */
     @GetMapping("/mine/search")
     public R<PageResult<OrderService.OrderSearchItem>> searchMine(
-            @RequestParam(required = false) Integer status,
-            @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) String merchantName,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            LocalDateTime paidFrom,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            LocalDateTime paidTo,
-            @RequestParam(defaultValue = "created") String sort,
-            PageQuery page) {
-        return R.ok(orderService.searchMyOrders(UserContext.userId(), status, keyword,
-                merchantName, paidFrom, paidTo, sort, page));
+            @ModelAttribute OrderSearchService.OrderSearchQuery query, PageQuery page) {
+        return R.ok(orderSearchService.searchMyOrders(UserContext.userId(), query, page));
     }
 
     @PostMapping("/quote")
     public R<OrderService.Quote> quote(@RequestBody @Valid QuoteReq req) {
-        return R.ok(orderService.quote(UserContext.userId(), req.productId(),
+        return R.ok(orderPricingService.quote(UserContext.userId(), req.productId(),
                 req.quantity(), req.userCouponId()));
     }
 
     /** 购物车报价：一次一组同商家商品，返回明细、总额与券是否可用。 */
     @PostMapping("/cart/quote")
     public R<OrderService.CartQuote> cartQuote(@RequestBody @Valid CartQuoteReq req) {
-        return R.ok(orderService.quoteCart(UserContext.userId(), req.merchantId(),
+        return R.ok(orderPricingService.quoteCart(UserContext.userId(), req.merchantId(),
                 toCartLines(req.items()), req.userCouponId()));
     }
 
@@ -142,8 +139,9 @@ public class OrderController {
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 req.expectedOriginalAmount(), req.expectedDiscountAmount(),
                 req.expectedPayAmount());
-        return R.ok(orderCreateService.createCart(UserContext.userId(), req.merchantId(),
-                toCartLines(req.items()), req.userCouponId(), req.requestId(), expected));
+        return R.ok(orderCreateService.createCart(new CartCreateCommand(UserContext.userId(),
+                req.merchantId(), toCartLines(req.items()), req.userCouponId(), req.requestId(),
+                expected)));
     }
 
     /**
@@ -157,12 +155,12 @@ public class OrderController {
 
     @GetMapping("/{orderNo}")
     public R<Order> detail(@PathVariable String orderNo) {
-        return R.ok(orderService.detail(UserContext.userId(), orderNo));
+        return R.ok(orderQueryService.detail(UserContext.userId(), orderNo));
     }
 
     @GetMapping("/{orderNo}/voucher")
     public R<OrderService.Voucher> voucher(@PathVariable String orderNo) {
-        return R.ok(orderService.voucher(UserContext.userId(), orderNo));
+        return R.ok(orderQueryService.voucher(UserContext.userId(), orderNo));
     }
 
     @PostMapping
@@ -171,8 +169,8 @@ public class OrderController {
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 req.expectedOriginalAmount(), req.expectedDiscountAmount(),
                 req.expectedPayAmount());
-        return R.ok(orderCreateService.create(UserContext.userId(), req.productId(),
-                req.quantity(), req.userCouponId(), req.requestId(), expected));
+        return R.ok(orderCreateService.create(new OrderCreateCommand(UserContext.userId(),
+                req.productId(), req.quantity(), req.userCouponId(), req.requestId(), expected)));
     }
 
     @PostMapping("/{orderNo}/cancel")

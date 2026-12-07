@@ -150,28 +150,44 @@ public class MerchantCouponService {
     }
 
     private void validate(CreateCouponRequest req) {
-        if (!StringUtils.hasText(req.title())) {
-            throw new BizException(ResultCode.PARAM_ERROR, "请输入券名称");
-        }
-        if (req.discountAmount().compareTo(req.thresholdAmount()) > 0) {
-            throw new BizException(ResultCode.PARAM_ERROR, "优惠金额不能大于门槛金额");
-        }
-
-        boolean flash = Integer.valueOf(2).equals(req.saleMode());
-        if (!flash) {
-            if (req.startAt() != null || req.endAt() != null) {
-                throw new BizException(ResultCode.PARAM_ERROR, "普通券不需要活动时间");
-            }
+        requireTitle(req.title());
+        requireDiscountWithinThreshold(req.thresholdAmount(), req.discountAmount());
+        if (!Integer.valueOf(2).equals(req.saleMode())) {
+            requireNoSchedule(req.startAt(), req.endAt());
             return;
         }
+        requireFlashSchedule(req.startAt(), req.endAt());
+    }
 
-        if (req.startAt() == null || req.endAt() == null) {
+    private static void requireTitle(String title) {
+        if (!StringUtils.hasText(title)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "请输入券名称");
+        }
+    }
+
+    private static void requireDiscountWithinThreshold(BigDecimal thresholdAmount,
+                                                       BigDecimal discountAmount) {
+        if (discountAmount.compareTo(thresholdAmount) > 0) {
+            throw new BizException(ResultCode.PARAM_ERROR, "优惠金额不能大于门槛金额");
+        }
+    }
+
+    /** 普通券不允许携带活动时间。 */
+    private static void requireNoSchedule(LocalDateTime startAt, LocalDateTime endAt) {
+        if (startAt != null || endAt != null) {
+            throw new BizException(ResultCode.PARAM_ERROR, "普通券不需要活动时间");
+        }
+    }
+
+    /** 秒杀券必须有完整且位于将来的活动时间窗。 */
+    private static void requireFlashSchedule(LocalDateTime startAt, LocalDateTime endAt) {
+        if (startAt == null || endAt == null) {
             throw new BizException(ResultCode.PARAM_ERROR, "秒杀券必须设置开始和结束时间");
         }
-        if (!req.startAt().isBefore(req.endAt())) {
+        if (!startAt.isBefore(endAt)) {
             throw new BizException(ResultCode.PARAM_ERROR, "开始时间必须早于结束时间");
         }
-        if (!req.endAt().isAfter(LocalDateTime.now())) {
+        if (!endAt.isAfter(LocalDateTime.now())) {
             throw new BizException(ResultCode.PARAM_ERROR, "结束时间必须晚于当前时间");
         }
     }

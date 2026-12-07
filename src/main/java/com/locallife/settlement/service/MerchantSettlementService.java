@@ -195,21 +195,18 @@ public class MerchantSettlementService {
      * 调用方按「返回行数小于每页大小」判断结束时会把导出截断；keyset 也不受 OFFSET 漂移影响
      * （导出期间新写入的账单只会排在游标之前，不会重复或跳行）。
      *
-     * @param beforePeriodDate 上一页最后一行的 period_date；首页传 null
-     * @param beforeId         上一页最后一行的 id；首页传 null
-     * @param limit            每页行数，内部钳制到 1..5000
+     * 游标（上一页最后一行的 {@code period_date + id}）与每页行数由 {@link SettlementExportQuery}
+     * 承载：首页游标为 null，limit 在方法内钳制到 1..5000。
      */
-    public List<AdminSettlementRow> adminExportBatch(Long merchantId, Integer status,
-                                                     LocalDate periodDate,
-                                                     LocalDate beforePeriodDate, Long beforeId,
-                                                     int limit) {
-        requireStatus(status);
-        int size = Math.max(1, Math.min(limit, MAX_EXPORT_BATCH));
-        LambdaQueryWrapper<MerchantSettlement> wrapper = adminFilter(merchantId, status, periodDate);
-        if (beforePeriodDate != null && beforeId != null) {
-            wrapper.and(w -> w.lt(MerchantSettlement::getPeriodDate, beforePeriodDate)
-                    .or(x -> x.eq(MerchantSettlement::getPeriodDate, beforePeriodDate)
-                            .lt(MerchantSettlement::getId, beforeId)));
+    public List<AdminSettlementRow> adminExportBatch(SettlementExportQuery query) {
+        requireStatus(query.status());
+        int size = Math.max(1, Math.min(query.limit(), MAX_EXPORT_BATCH));
+        LambdaQueryWrapper<MerchantSettlement> wrapper =
+                adminFilter(query.merchantId(), query.status(), query.periodDate());
+        if (query.beforePeriodDate() != null && query.beforeId() != null) {
+            wrapper.and(w -> w.lt(MerchantSettlement::getPeriodDate, query.beforePeriodDate())
+                    .or(x -> x.eq(MerchantSettlement::getPeriodDate, query.beforePeriodDate())
+                            .lt(MerchantSettlement::getId, query.beforeId())));
         }
         // 拼接进 SQL 的只有上面钳制过的 int，其余条件仍走预编译参数
         wrapper.last("LIMIT " + size);

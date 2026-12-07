@@ -59,32 +59,15 @@ public class OrderTimeoutJob {
         int failed = 0;
 
         for (int round = 0; round < maxRounds; round++) {
-            LocalDateTime before = LocalDateTime.now().minusSeconds(graceSeconds);
-            List<Order> batch = orderService.findExpiredBefore(before, batchSize);
+            List<Order> batch = expiredBatch();
             if (batch.isEmpty()) {
                 break;
             }
-
-            int closedInBatch = 0;
-            for (Order order : batch) {
-                try {
-                    if (orderService.closeExpired(order)) {
-                        closed++;
-                        closedInBatch++;
-                    } else {
-                        skipped++;
-                    }
-                } catch (RuntimeException e) {
-                    failed++;
-                    log.warn("[关单兜底] 关闭失败 orderNo={}", order.getOrderNo(), e);
-                }
-            }
-
-            // 一整批都被别的线程抢先处理了，再查下去还是同一批，没必要空转
-            if (closedInBatch == 0) {
-                break;
-            }
-            if (batch.size() < batchSize) {
+            BatchOutcome outcome = closeBatch(batch);
+            closed += outcome.closed();
+            skipped += outcome.skipped();
+            failed += outcome.failed();
+            if (!shouldContinue(batch, outcome)) {
                 break;
             }
         }
@@ -94,4 +77,40 @@ public class OrderTimeoutJob {
         }
         return closed;
     }
+
+    private List<Order> expiredBatch() {
+        LocalDateTime before = LocalDateTime.now().minusSeconds(graceSeconds);
+        return orderService.findExpiredBefore(before, batchSize);
+    }
+
+    /** 关闭一批；单条失败只记日志，不影响同批其余订单，也不影响下一轮。 */
+    private BatchOutcome closeBatch(List<Order> batch) {
+        int closed = 0;
+        int skipped = 0;
+        int failed = 0;
+        for (Order order : batch) {
+            try {
+                if (orderService.closeExpired(order)) {
+                    closed++;
+                } else {
+                    skipped++;
+                }
+            } catch (RuntimeException e) {
+                failed++;
+                log.warn("[关单兜底] 关闭失败 orderNo={}", order.getOrderNo(), e);
+            }
+        }
+        return new BatchOutcome(closed, skipped, failed);
+    }
+
+    /**
+     * 一整批都被别的线程抢先处理了，再查下去还是同一批，没必要空转；
+     * 批次没取满说明已经捞到表尾，也可以收工。
+     */
+    private boolean shouldContinue(List<Order> batch, BatchOutcome outcome) {
+        return outcome.closed() > 0 && batch.size() >= batchSize;
+    }
+
+    /** 一批的关闭结果，用于累加总数并判断是否还要继续扫。 */
+    private record BatchOutcome(int closed, int skipped, int failed) {}
 }

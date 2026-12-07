@@ -77,19 +77,17 @@ public class CouponTaskAdminQueryService {
             String resolvedByTaskNo,
             LocalDateTime createdAt) {}
 
-    public PageResult<AdminCouponTaskView> list(boolean failed, Integer status, Long merchantId,
-                                                String keyword, LocalDateTime from, LocalDateTime to,
-                                                PageQuery query) {
-        String kw = normalizeKeyword(keyword);
-        validateRange(from, to);
-        validateTaskStatus(status);
+    public PageResult<AdminCouponTaskView> list(AdminCouponTaskQuery filter, PageQuery query) {
+        String kw = normalizeKeyword(filter.keyword());
+        validateRange(filter.from(), filter.to());
+        validateTaskStatus(filter.status());
 
         LambdaQueryWrapper<CouponTask> wrapper = new LambdaQueryWrapper<CouponTask>()
-                .in(failed, CouponTask::getStatus, FAILED_STATUSES)
-                .eq(status != null, CouponTask::getStatus, status)
-                .eq(merchantId != null, CouponTask::getMerchantId, merchantId)
-                .ge(from != null, CouponTask::getFinishedAt, from)
-                .le(to != null, CouponTask::getFinishedAt, to)
+                .in(filter.failed(), CouponTask::getStatus, FAILED_STATUSES)
+                .eq(filter.status() != null, CouponTask::getStatus, filter.status())
+                .eq(filter.merchantId() != null, CouponTask::getMerchantId, filter.merchantId())
+                .ge(filter.from() != null, CouponTask::getFinishedAt, filter.from())
+                .le(filter.to() != null, CouponTask::getFinishedAt, filter.to())
                 .orderByDesc(CouponTask::getUpdatedAt)
                 .orderByDesc(CouponTask::getId);
         if (kw != null) {

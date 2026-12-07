@@ -50,6 +50,25 @@ public class MerchantNotificationService {
     /** 未读数契约：{@code { count: n }}。 */
     public record UnreadCount(long count) {}
 
+    /**
+     * 一条站内通知的内容；收件方 merchantId 单独作为方法参数，
+     * 避免把「发给谁」和「发什么」混在一个对象里、调用时传错店铺。
+     */
+    public record NotificationMessage(
+            String type,
+            String title,
+            String content,
+            String refType,
+            String refId) {}
+
+    /** 定向发券收尾通知的内容（全部成功 / 部分成功）。 */
+    public record CouponTaskDoneNotice(
+            Long taskId,
+            String taskTitle,
+            boolean partial,
+            int successCount,
+            int failedCount) {}
+
     public PageResult<NotificationRow> list(Long merchantId, boolean unreadOnly, PageQuery query) {
         LambdaQueryWrapper<MerchantNotification> wrapper = new LambdaQueryWrapper<MerchantNotification>()
                 .eq(MerchantNotification::getMerchantId, merchantId)
@@ -102,25 +121,24 @@ public class MerchantNotificationService {
      * 写一条通知。refType/refId 参与唯一键，重复事件会被空更新吞掉。
      * 任何异常只记日志，绝不外抛。
      */
-    public void push(Long merchantId, String type, String title, String content,
-                     String refType, String refId) {
-        if (merchantId == null || type == null) return;
+    public void push(Long merchantId, NotificationMessage message) {
+        if (merchantId == null || message == null || message.type() == null) return;
         try {
             MerchantNotification row = new MerchantNotification();
             row.setMerchantId(merchantId);
-            row.setType(type);
-            row.setTitle(cut(title, MAX_TITLE));
-            row.setContent(cut(content, MAX_CONTENT));
-            row.setRefType(refType);
-            row.setRefId(refId);
+            row.setType(message.type());
+            row.setTitle(cut(message.title(), MAX_TITLE));
+            row.setContent(cut(message.content(), MAX_CONTENT));
+            row.setRefType(message.refType());
+            row.setRefId(message.refId());
             int rows = mapper.insertIgnore(row);
             if (rows == 0) {
                 log.debug("[商家通知] 重复事件已存在，跳过 merchantId={} type={} refType={} refId={}",
-                        merchantId, type, refType, refId);
+                        merchantId, message.type(), message.refType(), message.refId());
             }
         } catch (Exception e) {
             log.error("[商家通知] 写入失败 merchantId={} type={} refType={} refId={}，不影响主流程",
-                    merchantId, type, refType, refId, e);
+                    merchantId, message.type(), message.refType(), message.refId(), e);
         }
     }
 
@@ -133,19 +151,23 @@ public class MerchantNotificationService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void notifyVerifyConflict(Long merchantId, String orderNo) {
-        push(merchantId, MerchantNotification.TYPE_VERIFY_CONFLICT, "核销记录冲突",
+        push(merchantId, new NotificationMessage(
+                MerchantNotification.TYPE_VERIFY_CONFLICT,
+                "核销记录冲突",
                 "订单号：" + text(orderNo) + "，检测到核销记录冲突，本次核销未生效，请联系平台核对",
-                MerchantNotification.REF_VERIFY, orderNo);
+                MerchantNotification.REF_VERIFY,
+                orderNo));
     }
 
     /** 定向发券完成（全部成功或部分成功）。 */
-    public void notifyCouponTaskDone(Long merchantId, Long taskId, String taskTitle,
-                                     boolean partial, int successCount, int failedCount) {
-        String title = partial ? "定向发券部分完成" : "定向发券已完成";
-        String content = "任务「" + taskName(taskTitle) + "」" + (partial ? "部分完成" : "已完成")
-                + "：成功 " + successCount + " 人，失败 " + failedCount + " 人";
-        push(merchantId, MerchantNotification.TYPE_COUPON_TASK_DONE, title, content,
-                MerchantNotification.REF_COUPON_TASK, taskId == null ? null : String.valueOf(taskId));
+    public void notifyCouponTaskDone(Long merchantId, CouponTaskDoneNotice notice) {
+        String title = notice.partial() ? "定向发券部分完成" : "定向发券已完成";
+        String content = "任务「" + taskName(notice.taskTitle()) + "」"
+                + (notice.partial() ? "部分完成" : "已完成")
+                + "：成功 " + notice.successCount() + " 人，失败 " + notice.failedCount() + " 人";
+        push(merchantId, new NotificationMessage(MerchantNotification.TYPE_COUPON_TASK_DONE, title, content,
+                MerchantNotification.REF_COUPON_TASK,
+                notice.taskId() == null ? null : String.valueOf(notice.taskId())));
     }
 
     /** 定向发券失败。 */
@@ -153,8 +175,9 @@ public class MerchantNotificationService {
                                        int successCount, int failedCount) {
         String content = "任务「" + taskName(taskTitle) + "」执行失败"
                 + "：成功 " + successCount + " 人，失败 " + failedCount + " 人，请到定向发券页查看原因";
-        push(merchantId, MerchantNotification.TYPE_COUPON_TASK_FAILED, "定向发券失败", content,
-                MerchantNotification.REF_COUPON_TASK, taskId == null ? null : String.valueOf(taskId));
+        push(merchantId, new NotificationMessage(MerchantNotification.TYPE_COUPON_TASK_FAILED,
+                "定向发券失败", content, MerchantNotification.REF_COUPON_TASK,
+                taskId == null ? null : String.valueOf(taskId)));
     }
 
     private static NotificationRow toRow(MerchantNotification row) {

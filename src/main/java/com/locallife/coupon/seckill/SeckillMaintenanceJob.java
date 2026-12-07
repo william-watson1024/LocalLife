@@ -32,7 +32,9 @@ import java.util.concurrent.TimeUnit;
 @ConditionalOnProperty(name = "coupon.seckill.enabled", havingValue = "true", matchIfMissing = true)
 public class SeckillMaintenanceJob {
 
-    private final CouponSeckillService seckillService;
+    private final SeckillMetaStore metaStore;
+    private final SeckillClaimStore claimStore;
+    private final SeckillCompensationService compensationService;
     private final SeckillTerminalService terminalService;
     private final SeckillClaimWriter claimWriter;
     private final CouponTemplateMapper templateMapper;
@@ -81,102 +83,135 @@ public class SeckillMaintenanceJob {
     /** 返回某个活动本轮处理的超时 claim 数。public 方便手工触发。 */
     public int compensateOverdue(Long templateId) {
         long cutoff = System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(pendingTimeoutSeconds);
-        Set<String> ids = seckillService.overduePending(templateId, cutoff, pendingBatchSize);
-        if (ids == null || ids.isEmpty()) return 0;
+        Set<String> pendingIds = claimStore.overduePending(templateId, cutoff, pendingBatchSize);
+        if (pendingIds == null || pendingIds.isEmpty()) return 0;
 
         int handled = 0;
-        for (String pendingId : ids) {
-            SeckillAttempt attempt = seckillService.claimAttempt(pendingId);
-            if (attempt != null) {
-                CouponClaim db = claimWriter.findByClaimId(attempt.userId(), attempt.claimId());
-                if (db != null) {
-                    // DB 已有终态：只有 DB 记录的那次 attempt 是有效预扣；
-                    // pending 里的另一次 attempt 是缓存缺失后的重复预扣，单独回补。
-                    if (!pendingId.equals(db.getAttemptId())) {
-                        seckillService.compensateAttempt(pendingId, attempt.claimId(),
-                                attempt.userId(), attempt.templateId(), "DUPLICATE", "increment");
-                    }
-                    seckillService.finishClaim(db, attempt.claimId(), pendingId);
-                    handled++;
-                    continue;
-                }
-
-                // 没有 DB 行：按 attempt 记录写 FAILED/TIMEOUT，再回补这次预扣。
-                // 即使 claim hash 已经被删（P1.3），attempt 里仍有活动/用户/次数。
-                int claimCount = attempt.claimCount() == null ? 1 : attempt.claimCount();
-                CouponClaim failed = terminalService.markFailed(attempt.claimId(), pendingId,
-                        attempt.userId(), attempt.templateId(), claimCount, "TIMEOUT");
-                if (failed.getAttemptId() != null && !pendingId.equals(failed.getAttemptId())) {
-                    seckillService.compensateAttempt(pendingId, attempt.claimId(),
-                            attempt.userId(), attempt.templateId(), "DUPLICATE", "increment");
-                }
-                seckillService.finishClaim(failed, attempt.claimId(), pendingId);
+        for (String pendingId : pendingIds) {
+            if (compensatePending(templateId, pendingId)) {
                 handled++;
-                log.warn("[秒杀看门狗] attempt 超时，按 DB 终态收尾 claimId={} attemptId={} status={}",
-                        attempt.claimId(), pendingId, failed.getStatus());
-                continue;
             }
-
-            // 兼容旧数据：pending member 是 claimId，没有 attempt 记录
-            SeckillClaimState state = seckillService.claimState(pendingId);
-            CouponClaim claim = state == null || state.userId() == null
-                    ? null : claimWriter.findByClaimId(state.userId(), pendingId);
-            if (claim != null) {
-                // observedAttemptId 也传 pendingId，确保旧格式的 member 被清掉
-                seckillService.finishClaim(claim, pendingId, pendingId);
-                handled++;
-                continue;
-            }
-
-            if (state == null || !CouponSeckillService.QUEUED.equals(state.status())) {
-                seckillService.removePending(templateId, pendingId);
-                seckillService.discardClaim(pendingId);
-                continue;
-            }
-            if (state.templateId() == null || state.userId() == null) {
-                seckillService.removePending(templateId, pendingId);
-                seckillService.discardClaim(pendingId);
-                continue;
-            }
-
-            int claimCount = state.claimCount() == null ? 1 : state.claimCount();
-            CouponClaim failed = terminalService.markFailed(
-                    pendingId, null, state.userId(), state.templateId(), claimCount, "TIMEOUT");
-            seckillService.finishClaim(failed, pendingId, pendingId);
-            handled++;
-            log.warn("[秒杀看门狗] claim 超时，按 DB 终态收尾 claimId={} templateId={} status={}",
-                    pendingId, state.templateId(), failed.getStatus());
         }
         return handled;
     }
 
+    /** pending member 现在就是 attemptId；老数据没有 attempt 记录时退回 claimId 处理。 */
+    private boolean compensatePending(Long templateId, String pendingId) {
+        SeckillAttempt attempt = claimStore.claimAttempt(pendingId);
+        if (attempt != null) {
+            return compensateTrackedAttempt(pendingId, attempt);
+        }
+        return compensateUntrackedClaim(templateId, pendingId);
+    }
+
+    /** 有 attempt 记录：DB 已有终态就收尾，没有就按 attempt 写 FAILED/TIMEOUT 再回补。 */
+    private boolean compensateTrackedAttempt(String pendingId, SeckillAttempt attempt) {
+        CouponClaim db = claimWriter.findByClaimId(attempt.userId(), attempt.claimId());
+        if (db != null) {
+            // DB 已有终态：只有 DB 记录的那次 attempt 是有效预扣；
+            // pending 里的另一次 attempt 是缓存缺失后的重复预扣，单独回补。
+            if (!pendingId.equals(db.getAttemptId())) {
+                compensateDuplicate(pendingId, attempt);
+            }
+            compensationService.finishClaim(db, attempt.claimId(), pendingId);
+            return true;
+        }
+
+        // 没有 DB 行：按 attempt 记录写 FAILED/TIMEOUT，再回补这次预扣。
+        // 即使 claim hash 已经被删（P1.3），attempt 里仍有活动/用户/次数。
+        int claimCount = attempt.claimCount() == null ? 1 : attempt.claimCount();
+        CouponClaim failed = terminalService.markFailed(new SeckillFailedClaim(
+                attempt.claimId(), pendingId, attempt.userId(), attempt.templateId(),
+                claimCount, "TIMEOUT"));
+        if (failed.getAttemptId() != null && !pendingId.equals(failed.getAttemptId())) {
+            compensateDuplicate(pendingId, attempt);
+        }
+        compensationService.finishClaim(failed, attempt.claimId(), pendingId);
+        log.warn("[秒杀看门狗] attempt 超时，按 DB 终态收尾 claimId={} attemptId={} status={}",
+                attempt.claimId(), pendingId, failed.getStatus());
+        return true;
+    }
+
+    /** 兼容旧数据：pending member 是 claimId，没有 attempt 记录。 */
+    private boolean compensateUntrackedClaim(Long templateId, String pendingId) {
+        SeckillClaimState state = claimStore.readClaim(pendingId);
+        CouponClaim claim = state == null || state.userId() == null
+                ? null : claimWriter.findByClaimId(state.userId(), pendingId);
+        if (claim != null) {
+            // observedAttemptId 也传 pendingId，确保旧格式的 member 被清掉
+            compensationService.finishClaim(claim, pendingId, pendingId);
+            return true;
+        }
+        if (isOrphanPending(state)) {
+            claimStore.removePending(templateId, pendingId);
+            claimStore.discardClaim(pendingId);
+            return false;
+        }
+
+        int claimCount = state.claimCount() == null ? 1 : state.claimCount();
+        CouponClaim failed = terminalService.markFailed(new SeckillFailedClaim(
+                pendingId, null, state.userId(), state.templateId(), claimCount, "TIMEOUT"));
+        compensationService.finishClaim(failed, pendingId, pendingId);
+        log.warn("[秒杀看门狗] claim 超时，按 DB 终态收尾 claimId={} templateId={} status={}",
+                pendingId, state.templateId(), failed.getStatus());
+        return true;
+    }
+
+    /** 没有可恢复的 QUEUED claim：pending/claim 都是脏数据，直接清掉。 */
+    private static boolean isOrphanPending(SeckillClaimState state) {
+        return state == null || !CouponSeckillService.QUEUED.equals(state.status())
+                || state.templateId() == null || state.userId() == null;
+    }
+
+    private void compensateDuplicate(String pendingId, SeckillAttempt attempt) {
+        compensationService.compensateAttempt(new SeckillAttemptCompensation(
+                pendingId, attempt.claimId(), attempt.userId(), attempt.templateId(),
+                "DUPLICATE", "increment"));
+    }
+
     /** 返回本轮修正的模板数。public 方便手工触发。 */
     public int reconcileStock() {
-        List<CouponTemplate> templates = nextReconcilePage();
         int fixed = 0;
-        for (CouponTemplate candidate : templates) {
-            Long templateId = candidate.getId();
-            // 先记住 Redis 版本，再读 DB。期间新预扣即使已发券并清空 pending，也会改变版本。
-            CouponSeckillService.StockSnapshot snapshot = seckillService.stockSnapshot(templateId);
-            if (snapshot == null) continue; // 缓存缺失时由实际领取入口按需预热
-            Long pending = seckillService.pendingCount(templateId);
-            if (pending != null && pending > 0) {
-                continue;
-            }
-
-            CouponTemplate tpl = templateMapper.selectById(templateId);
-            if (tpl == null || !Integer.valueOf(1).equals(tpl.getStatus())) continue;
-            int total = tpl.getTotalCount() == null ? 0 : tpl.getTotalCount();
-            int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
-            long expected = Math.max(0, total - issued);
-
-            if (snapshot.stock() != expected && seckillService.reconcileStockAtomic(templateId, expected, snapshot)) {
-                log.warn("[秒杀对账] stock 不一致 templateId={} redis={} db={}",
-                        templateId, snapshot.stock(), expected);
+        for (CouponTemplate candidate : nextReconcilePage()) {
+            if (reconcileOne(candidate.getId())) {
                 fixed++;
             }
         }
         return fixed;
+    }
+
+    /** 单个活动对账：没有 pending 才用 DB 的 total - issued 校正 Redis stock。 */
+    private boolean reconcileOne(Long templateId) {
+        // 先记住 Redis 版本，再读 DB。期间新预扣即使已发券并清空 pending，也会改变版本。
+        SeckillMetaStore.StockSnapshot snapshot = metaStore.stockSnapshot(templateId);
+        if (snapshot == null) return false; // 缓存缺失时由实际领取入口按需预热
+        if (hasPendingClaim(templateId)) {
+            return false;
+        }
+
+        CouponTemplate tpl = templateMapper.selectById(templateId);
+        if (tpl == null || !Integer.valueOf(1).equals(tpl.getStatus())) return false;
+        long expected = expectedStock(tpl);
+        if (snapshot.stock() == expected) {
+            return false;
+        }
+        if (!metaStore.reconcileStockAtomic(templateId, expected, snapshot)) {
+            return false;
+        }
+        log.warn("[秒杀对账] stock 不一致 templateId={} redis={} db={}",
+                templateId, snapshot.stock(), expected);
+        return true;
+    }
+
+    private boolean hasPendingClaim(Long templateId) {
+        Long pending = claimStore.pendingCount(templateId);
+        return pending != null && pending > 0;
+    }
+
+    private static long expectedStock(CouponTemplate tpl) {
+        int total = tpl.getTotalCount() == null ? 0 : tpl.getTotalCount();
+        int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
+        return Math.max(0, total - issued);
     }
 
     private List<CouponTemplate> nextPendingPage() {

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.common.exception.BizException;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.order.service.OrderService.AmountSnapshot;
@@ -97,7 +98,8 @@ class PaymentCallbackTest {
         productMapper.insert(p);
         products.add(p.getId());
         AmountSnapshot expected = new AmountSnapshot(p.getSalePrice(), BigDecimal.ZERO, p.getSalePrice());
-        return orderCreateService.create(userId, p.getId(), 1, null, UUID.randomUUID().toString(), expected);
+        return orderCreateService.create(new OrderCreateCommand(userId, p.getId(), 1, null,
+                UUID.randomUUID().toString(), expected));
     }
 
     private boolean deliver(Order order, String tradeNo) {

@@ -24,23 +24,23 @@ public class SeckillTerminalService {
     private final SeckillClaimWriter claimWriter;
 
     public CouponClaim markFailed(SeckillClaimMessage msg, String reason) {
-        return markFailed(msg.claimId(), msg.attemptId(), msg.userId(), msg.templateId(),
-                Math.max(1, msg.claimCount()), reason);
+        return markFailed(new SeckillFailedClaim(msg.claimId(), msg.attemptId(), msg.userId(),
+                msg.templateId(), Math.max(1, msg.claimCount()), reason));
     }
 
-    public CouponClaim markFailed(String claimId, String attemptId, Long userId, Long templateId,
-                                  int claimCount, String reason) {
+    public CouponClaim markFailed(SeckillFailedClaim failedClaim) {
         try {
-            return claimWriter.markFailed(claimId, attemptId, userId, templateId, claimCount, reason);
+            return claimWriter.markFailed(failedClaim);
         } catch (DuplicateKeyException e) {
             // 另一个线程（consumer/看门狗/另一次 API 失败）先写成了终态
-            CouponClaim existing = claimWriter.findByClaimId(userId, claimId);
+            CouponClaim existing = claimWriter.findByClaimId(
+                    failedClaim.userId(), failedClaim.claimId());
             if (existing == null) {
                 // 唯一键冲突但查不到，说明是别的问题；交给 MQ 重试/上层处理
                 throw e;
             }
             log.info("[秒杀终态] 已有 claim 先落库，按已有结果收尾 claimId={} status={}",
-                    claimId, existing.getStatus());
+                    failedClaim.claimId(), existing.getStatus());
             return existing;
         }
     }

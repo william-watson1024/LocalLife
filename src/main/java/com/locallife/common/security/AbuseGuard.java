@@ -36,6 +36,9 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class AbuseGuard {
 
+    /** Redis 故障且规则要求拒绝时的统一兜底文案。 */
+    private static final String DEFAULT_FAILURE_MESSAGE = "服务暂不可用，请稍后重试";
+
     private final StringRedisTemplate redis;
     private final RedisScript<Long> incrWithTtl;
 
@@ -56,48 +59,55 @@ public class AbuseGuard {
 
     /** 下单接口请求：默认 10 次/分钟/用户，在账号状态查库之前执行。 */
     public void checkOrderCreate(Long userId) {
-        hit("order:create", userId, orderCreateMax, orderCreateWindow,
+        hit(new AbuseRule("order:create", orderCreateMax, orderCreateWindow,
                 "下单请求过于频繁，请 %d 秒后再试", true,
-                "下单服务暂不可用，请稍后重试");
+                "下单服务暂不可用，请稍后重试"), userId);
     }
 
     /** 领券：默认 5 次/分钟/用户 */
     public void checkCouponReceive(Long userId) {
-        hit("coupon:receive", userId, couponReceiveMax, couponReceiveWindow,
-                "领取过于频繁，请 %d 秒后再试", false, null);
+        hit(new AbuseRule("coupon:receive", couponReceiveMax, couponReceiveWindow,
+                "领取过于频繁，请 %d 秒后再试", false, null), userId);
     }
 
     /** 秒杀：默认 10 次/分钟/用户；Redis 故障时拒绝，避免绕过预扣直接打 DB。 */
     public void checkCouponSeckill(Long userId) {
-        hit("coupon:seckill", userId, couponSeckillMax, couponSeckillWindow,
+        hit(new AbuseRule("coupon:seckill", couponSeckillMax, couponSeckillWindow,
                 "抢购过于频繁，请 %d 秒后再试", true,
-                "秒杀服务暂不可用，请稍后再试");
+                "秒杀服务暂不可用，请稍后再试"), userId);
     }
 
-    private void hit(String bucket, Long subject, int max, long windowSeconds, String message,
-                     boolean rejectOnFailure, String failureMessage) {
+    private void hit(AbuseRule rule, Long subject) {
         // 阈值配成 0 或负数等于关闭这条限流
-        if (max <= 0 || subject == null) return;
+        if (rule.disabled() || subject == null) return;
 
-        String key = "abuse:" + bucket + ":" + subject;
-        long current;
+        String key = "abuse:" + rule.bucket() + ":" + subject;
+        Long current = countRequest(rule, key, subject);
+        // Redis 故障且规则允许放行时，countRequest 返回 null
+        if (current == null) return;
+
+        if (current <= rule.max()) return;
+        long wait = remainingSeconds(key, rule.windowSeconds());
+        throw new BizException(ResultCode.TOO_MANY_REQUESTS, String.format(rule.message(), wait));
+    }
+
+    /**
+     * 计一次请求，返回窗口内的累计次数；Redis 异常时按规则策略处理：
+     * 要求拒绝的规则直接抛 {@link BizException}，允许放行的规则返回 {@code null}。
+     */
+    private Long countRequest(AbuseRule rule, String key, Long subject) {
         try {
-            Long count = redis.execute(incrWithTtl, List.of(key), String.valueOf(windowSeconds));
+            Long count = redis.execute(incrWithTtl, List.of(key), String.valueOf(rule.windowSeconds()));
             if (count == null) throw new IllegalStateException("限流脚本未返回计数");
-            current = count;
+            return count;
         } catch (RuntimeException e) {
             log.warn("[防刷] 计数失败 bucket={} subject={} rejectOnFailure={}",
-                    bucket, subject, rejectOnFailure, e);
-            if (rejectOnFailure) {
-                throw new BizException(ResultCode.SYSTEM_ERROR,
-                        failureMessage == null ? "服务暂不可用，请稍后重试" : failureMessage);
+                    rule.bucket(), subject, rule.rejectOnFailure(), e);
+            if (rule.rejectOnFailure()) {
+                throw new BizException(ResultCode.SYSTEM_ERROR, rule.failureMessageOrDefault());
             }
-            return;
+            return null;
         }
-
-        if (current <= max) return;
-        long wait = remainingSeconds(key, windowSeconds);
-        throw new BizException(ResultCode.TOO_MANY_REQUESTS, String.format(message, wait));
     }
 
     /** 告诉用户还要等多久，比一句「太频繁」有用；TTL 拿不到就按整个窗口算。 */
@@ -107,6 +117,24 @@ public class AbuseGuard {
             return ttl == null || ttl < 0 ? fallback : ttl;
         } catch (RuntimeException e) {
             return fallback;
+        }
+    }
+
+    /**
+     * 一条限流规则：动作桶、阈值、窗口、超限文案与 Redis 故障策略。
+     * 每次调用时用当前配置字段组装，配置刷新后立即生效。
+     */
+    private record AbuseRule(String bucket, int max, long windowSeconds, String message,
+                             boolean rejectOnFailure, String failureMessage) {
+
+        /** 阈值配成 0 或负数等于关闭这条限流。 */
+        boolean disabled() {
+            return max <= 0;
+        }
+
+        /** 故障拒绝时给用户的提示；规则没单独配置就用统一兜底文案。 */
+        String failureMessageOrDefault() {
+            return failureMessage == null ? DEFAULT_FAILURE_MESSAGE : failureMessage;
         }
     }
 }

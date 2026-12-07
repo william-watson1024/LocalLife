@@ -76,13 +76,22 @@ public class AdminPermissionInterceptor implements HandlerInterceptor {
         }
 
         String path = PATH_HELPER.getPathWithinApplication(req);
-        if (matchesAny(path, COMMON_PREFIXES)) return true;
-
-        if (role == AdminUser.ROLE_OPERATOR && matchesAny(path, OPERATOR_PREFIXES)) return true;
-        if (role == AdminUser.ROLE_FINANCE && matchesAny(path, FINANCE_PREFIXES)) return true;
+        if (isAllowed(role, path)) return true;
 
         // 未知前缀（含 /api/admin/admins、/api/admin/audit-logs）只有超级管理员能进
         throw forbidden();
+    }
+
+    /** 公共前缀所有角色都可访问，其余按角色所属模块的前缀判定。 */
+    private static boolean isAllowed(Integer role, String path) {
+        return matchesAny(path, COMMON_PREFIXES) || matchesAny(path, modulePrefixes(role));
+    }
+
+    /** 角色可访问的模块前缀；不认识的角色返回空列表，等价于默认拒绝。 */
+    private static List<String> modulePrefixes(Integer role) {
+        if (role == AdminUser.ROLE_OPERATOR) return OPERATOR_PREFIXES;
+        if (role == AdminUser.ROLE_FINANCE) return FINANCE_PREFIXES;
+        return List.of();
     }
 
     /** 路径前缀匹配：/api/admin/users 与 /api/admin/users/123 都算命中，usersX 不算。 */

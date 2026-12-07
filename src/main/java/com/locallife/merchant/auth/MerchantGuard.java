@@ -28,25 +28,43 @@ public class MerchantGuard {
     private final MerchantMapper merchantMapper;
 
     public MerchantStaff check(MerchantLogin login) {
+        requireToken(login);
+
+        MerchantStaff staff = staffMapper.selectById(login.staffId());
+        requireActiveStaff(staff);
+        requireSameMerchant(login, staff);
+
+        Merchant merchant = merchantMapper.selectById(login.merchantId());
+        requireActiveMerchant(merchant);
+
+        return staff;
+    }
+
+    /** 没有解析出商户登录信息时按未登录处理。 */
+    private static void requireToken(MerchantLogin login) {
         if (login == null) {
             throw new BizException(ResultCode.UNAUTHORIZED, "missing merchant token");
         }
+    }
 
-        MerchantStaff staff = staffMapper.selectById(login.staffId());
+    /** 员工被禁用（或已被删除）时，签发时拿到的 token 立即失效。 */
+    private static void requireActiveStaff(MerchantStaff staff) {
         if (staff == null || staff.getStatus() == null || staff.getStatus() != MerchantStaff.ENABLED) {
             throw new BizException(ResultCode.UNAUTHORIZED, "商户账号不可用，请重新登录");
         }
+    }
 
-        // 员工被调去别的店后，旧 token 里的 merchantId 必须失效
+    /** 员工被调去别的店后，旧 token 里的 merchantId 必须失效。 */
+    private static void requireSameMerchant(MerchantLogin login, MerchantStaff staff) {
         if (!login.merchantId().equals(staff.getMerchantId())) {
             throw new BizException(ResultCode.UNAUTHORIZED, "商户登录信息已失效，请重新登录");
         }
+    }
 
-        Merchant merchant = merchantMapper.selectById(login.merchantId());
+    /** 平台账号停用后，该商户名下的所有员工都不得再调用商户接口。 */
+    private static void requireActiveMerchant(Merchant merchant) {
         if (merchant == null || merchant.getStatus() == null || merchant.getStatus() != 1) {
             throw new BizException(ResultCode.UNAUTHORIZED, "商户已停用");
         }
-
-        return staff;
     }
 }

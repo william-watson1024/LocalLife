@@ -8,6 +8,7 @@ import com.locallife.order.entity.Order;
 import com.locallife.order.job.OrderTimeoutJob;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutListener;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.product.entity.Product;
@@ -116,8 +117,8 @@ class OrderTimeoutCloseTest {
         OrderService.Quote quote = orderService.quote(userId, productId, quantity, couponId);
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 quote.originalAmount(), quote.discountAmount(), quote.payAmount());
-        return orderCreateService.create(userId, productId, quantity, couponId,
-                UUID.randomUUID().toString(), expected);
+        return orderCreateService.create(new OrderCreateCommand(userId, productId, quantity, couponId,
+                UUID.randomUUID().toString(), expected));
     }
 
     // ------------------------------------------------------------

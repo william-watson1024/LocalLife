@@ -108,28 +108,45 @@ public class MerchantProfileService {
      * 也不允许待开业店直接停业——停业是「开过业再休息」，没有开业记录的店没有这个语义。
      */
     public Merchant updateOpenStatus(Long merchantId, int openStatus) {
+        validateTargetOpenStatus(openStatus);
+
+        Merchant current = requireOwned(merchantId);
+        validateTransition(current, openStatus);
+
+        persistOpenStatus(merchantId, openStatus);
+        return requireOwned(merchantId);
+    }
+
+    /** 只允许切到 1（营业中）/2（停业）：0 是注册时的初始态，不能由 API 写回。 */
+    private static void validateTargetOpenStatus(int openStatus) {
         if (openStatus == OPEN_STATUS_PENDING) {
             throw new BizException(ResultCode.PARAM_ERROR, "不支持手动设置为待开业");
         }
         if (openStatus != OPEN_STATUS_OPEN && openStatus != OPEN_STATUS_CLOSED) {
             throw new BizException(ResultCode.PARAM_ERROR, "营业状态不正确");
         }
+    }
 
-        Merchant current = requireOwned(merchantId);
-        if (current.getOpenStatus() == null || current.getOpenStatus() == OPEN_STATUS_PENDING) {
-            if (openStatus != OPEN_STATUS_OPEN) {
-                throw new BizException(ResultCode.PARAM_ERROR, "待开业店铺请先开业");
-            }
+    /** 停业是「开过业再休息」：没有开业记录的店不能直接停业。 */
+    private static void validateTransition(Merchant current, int openStatus) {
+        if (isPendingOpen(current) && openStatus != OPEN_STATUS_OPEN) {
+            throw new BizException(ResultCode.PARAM_ERROR, "待开业店铺请先开业");
         }
+    }
 
+    private static boolean isPendingOpen(Merchant merchant) {
+        return merchant.getOpenStatus() == null || merchant.getOpenStatus() == OPEN_STATUS_PENDING;
+    }
+
+    private void persistOpenStatus(Long merchantId, int openStatus) {
         Merchant patch = new Merchant();
         patch.setId(merchantId);
         patch.setOpenStatus(openStatus);
+        // id 来自 token，不存在「改到别家」的入口；影响 0 行只可能是本店已被删除
         int affected = merchantMapper.updateById(patch);
         if (affected == 0) {
             throw new BizException(ResultCode.NOT_FOUND, "merchant not found");
         }
-        return requireOwned(merchantId);
     }
 
     private Merchant requireOwned(Long merchantId) {

@@ -7,6 +7,7 @@ import com.locallife.coupon.job.CouponExpireJob;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.payment.entity.PaymentRecord;
@@ -114,8 +115,8 @@ class CouponStatusTest {
         OrderService.Quote quote = orderService.quote(userId, product.getId(), 1, couponId);
         OrderService.AmountSnapshot expected = new OrderService.AmountSnapshot(
                 quote.originalAmount(), quote.discountAmount(), quote.payAmount());
-        Order o = orderCreateService.create(userId, product.getId(), 1, couponId,
-                UUID.randomUUID().toString(), expected);
+        Order o = orderCreateService.create(new OrderCreateCommand(userId, product.getId(), 1, couponId,
+                UUID.randomUUID().toString(), expected));
         orderNos.add(o.getOrderNo());
         return o;
     }

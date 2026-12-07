@@ -1,6 +1,7 @@
 package com.locallife.common.security;
 
 import com.locallife.admin.service.AdminAuditLogService;
+import com.locallife.admin.service.AuditLogEntry;
 import com.locallife.auth.AdminContext;
 import com.locallife.common.web.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
@@ -79,7 +80,7 @@ public class AdminAuditInterceptor implements HandlerInterceptor {
             Integer bizCode = bizCode(req);
             String bizMessage = (String) req.getAttribute(AuditAttributes.ERROR_MESSAGE);
             boolean success = ex == null && status < 400 && (bizCode == null || bizCode == 0);
-            auditLogService.record(
+            auditLogService.record(new AuditLogEntry(
                     adminId,
                     (String) req.getAttribute(ATTR_ADMIN_NAME),
                     req.getMethod(),
@@ -88,7 +89,7 @@ public class AdminAuditInterceptor implements HandlerInterceptor {
                     status,
                     success,
                     errorMessage(ex, bizMessage, success, status),
-                    clientIpResolver.resolve(req));
+                    clientIpResolver.resolve(req)));
         } catch (RuntimeException e) {
             // 审计是旁路：写失败只记日志，不能把已经完成的业务请求变成失败
             log.warn("[审计] 管理端操作日志写入失败 adminId={} method={} path={}",

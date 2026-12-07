@@ -58,8 +58,9 @@ public class MerchantNotificationListener {
                 + "，金额：" + money(event.order().getPayAmount())
                 + "，订单号：" + text(event.orderNo());
         notifications.push(event.order().getMerchantId(),
-                MerchantNotification.TYPE_ORDER_PAID, "新订单已支付", content,
-                MerchantNotification.REF_ORDER, event.orderNo());
+                new MerchantNotificationService.NotificationMessage(
+                        MerchantNotification.TYPE_ORDER_PAID, "新订单已支付", content,
+                        MerchantNotification.REF_ORDER, event.orderNo()));
     }
 
     private void onRefundApplied(MerchantOrderEvent event) {
@@ -73,8 +74,9 @@ public class MerchantNotificationListener {
                 : (event.order() == null ? null : event.order().getPayAmount());
         String content = "订单号：" + text(event.orderNo()) + "，退款金额：" + money(amount)
                 + "，请在售后中关注处理进度";
-        notifications.push(merchantId, MerchantNotification.TYPE_REFUND_APPLIED,
-                "用户申请退款", content, MerchantNotification.REF_REFUND, refundRefId(event));
+        notifications.push(merchantId, new MerchantNotificationService.NotificationMessage(
+                MerchantNotification.TYPE_REFUND_APPLIED, "用户申请退款", content,
+                MerchantNotification.REF_REFUND, refundRefId(event)));
     }
 
     private void onRefundSettled(MerchantOrderEvent event) {
@@ -87,8 +89,9 @@ public class MerchantNotificationListener {
         String content = "订单号：" + text(event.orderNo())
                 + "，退款金额：" + money(refund == null ? null : refund.getAmount())
                 + "，退款已完成";
-        notifications.push(merchantId, MerchantNotification.TYPE_REFUND_SETTLED,
-                "退款已完成", content, MerchantNotification.REF_REFUND, refundRefId(event));
+        notifications.push(merchantId, new MerchantNotificationService.NotificationMessage(
+                MerchantNotification.TYPE_REFUND_SETTLED, "退款已完成", content,
+                MerchantNotification.REF_REFUND, refundRefId(event)));
     }
 
     private void onRefundManualDone(MerchantOrderEvent event) {
@@ -99,8 +102,9 @@ public class MerchantNotificationListener {
             return;
         }
         String content = "订单号：" + text(event.orderNo()) + "，平台已完成人工退款处理";
-        notifications.push(merchantId, MerchantNotification.TYPE_REFUND_MANUAL_DONE,
-                "退款已人工处理", content, MerchantNotification.REF_REFUND, event.orderNo());
+        notifications.push(merchantId, new MerchantNotificationService.NotificationMessage(
+                MerchantNotification.TYPE_REFUND_MANUAL_DONE, "退款已人工处理", content,
+                MerchantNotification.REF_REFUND, event.orderNo()));
     }
 
     /** 事件优先带订单快照；系统退款（关单/重复支付）没有订单时回查读模型。 */

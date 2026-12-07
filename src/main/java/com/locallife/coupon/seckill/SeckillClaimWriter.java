@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -50,52 +51,20 @@ public class SeckillClaimWriter {
         }
 
         CouponTemplate tpl = templateMapper.selectById(msg.templateId());
-        if (tpl == null || !Integer.valueOf(2).equals(tpl.getSaleMode())
-                || tpl.getStatus() == null || tpl.getStatus() != 1) {
-            return insertFailed(msg, "INVALID");
+        String rejectReason = rejectReason(tpl);
+        if (rejectReason != null) {
+            return insertFailed(msg, rejectReason);
         }
-        LocalDateTime now = LocalDateTime.now();
-        if (tpl.getStartAt() != null && tpl.getStartAt().isAfter(now)) {
-            return insertFailed(msg, "NOT_STARTED");
-        }
-        if (tpl.getEndAt() != null && !tpl.getEndAt().isAfter(now)) {
-            return insertFailed(msg, "ENDED");
-        }
-
         if (templateMapper.deductIssuedCountForSeckill(tpl.getId()) == 0) {
             return insertFailed(msg, "SOLD_OUT");
         }
 
-        int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1
-                ? 1 : tpl.getPerUserLimit();
-        Long owned = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
-                .eq(UserCoupon::getUserId, msg.userId())
-                .eq(UserCoupon::getTemplateId, msg.templateId()));
+        int limit = limitOf(tpl);
+        Long owned = countOwned(msg);
         if (owned != null && owned >= limit) {
             throw new PerUserLimitExceededException(owned.intValue());
         }
-
-        UserCoupon uc = new UserCoupon();
-        uc.setUserId(msg.userId());
-        uc.setTemplateId(msg.templateId());
-        uc.setMerchantId(msg.merchantId());
-        uc.setThresholdAmount(msg.thresholdAmount() == null
-                ? java.math.BigDecimal.ZERO : msg.thresholdAmount());
-        uc.setDiscountAmount(msg.discountAmount() == null
-                ? java.math.BigDecimal.ZERO : msg.discountAmount());
-        uc.setStatus(UserCoupon.UNUSED);
-        uc.setExpireAt(expireAt(msg));
-        userCouponMapper.insert(uc);
-        // 券和 claim 在同一个事务：只有整笔提交成功，AFTER_COMMIT 监听器才会写「券到账」通知。
-        // 撞 uk_claim_id 回滚时（别人已经先抢到终态）不会留下一条用户收不到的券的通知。
-        events.publishEvent(new CouponIssuedEvent(msg.userId(), uc.getId(), tpl.getId(), tpl.getTitle()));
-
-        CouponClaim claim = base(msg);
-        claim.setStatus(CouponClaim.SUCCESS);
-        claim.setUserCouponId(uc.getId());
-        claim.setClaimCount((int) (owned == null ? 0 : owned) + 1);
-        claimMapper.insert(claim);
-        return claim;
+        return issue(msg, tpl, owned);
     }
 
     /**
@@ -107,26 +76,77 @@ public class SeckillClaimWriter {
      * DuplicateKeyException 后回查已存在的行。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
-    public CouponClaim markFailed(String claimId, String attemptId, Long userId, Long templateId,
-                                  int claimCount, String reason) {
-        CouponClaim existing = claimMapper.selectByClaimId(userId, claimId);
+    public CouponClaim markFailed(SeckillFailedClaim failedClaim) {
+        CouponClaim existing = claimMapper.selectByClaimId(
+                failedClaim.userId(), failedClaim.claimId());
         if (existing != null) {
             return existing;
         }
         CouponClaim claim = new CouponClaim();
-        claim.setClaimId(claimId);
-        claim.setAttemptId(attemptId);
-        claim.setUserId(userId);
-        claim.setTemplateId(templateId);
+        claim.setClaimId(failedClaim.claimId());
+        claim.setAttemptId(failedClaim.attemptId());
+        claim.setUserId(failedClaim.userId());
+        claim.setTemplateId(failedClaim.templateId());
         claim.setStatus(CouponClaim.FAILED);
-        claim.setFailReason(reason);
-        claim.setClaimCount(claimCount <= 0 ? 1 : claimCount);
+        claim.setFailReason(failedClaim.reason());
+        claim.setClaimCount(failedClaim.claimCount() <= 0 ? 1 : failedClaim.claimCount());
         claimMapper.insert(claim);
         return claim;
     }
 
     public CouponClaim findByClaimId(Long userId, String claimId) {
         return claimMapper.selectByClaimId(userId, claimId);
+    }
+
+    /** 模板不满足秒杀发券条件时返回失败原因；返回 null 表示可以继续扣库存。 */
+    private static String rejectReason(CouponTemplate tpl) {
+        if (!isSeckillOnSale(tpl)) {
+            return "INVALID";
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (hasNotStarted(tpl, now)) {
+            return "NOT_STARTED";
+        }
+        if (hasEnded(tpl, now)) {
+            return "ENDED";
+        }
+        return null;
+    }
+
+    private CouponClaim issue(SeckillClaimMessage msg, CouponTemplate tpl, Long owned) {
+        UserCoupon uc = buildUserCoupon(msg);
+        userCouponMapper.insert(uc);
+        // 券和 claim 在同一个事务：只有整笔提交成功，AFTER_COMMIT 监听器才会写「券到账」通知。
+        // 撞 uk_claim_id 回滚时（别人已经先抢到终态）不会留下一条用户收不到的券的通知。
+        events.publishEvent(new CouponIssuedEvent(msg.userId(), uc.getId(),
+                tpl.getId(), tpl.getTitle()));
+
+        CouponClaim claim = base(msg);
+        claim.setStatus(CouponClaim.SUCCESS);
+        claim.setUserCouponId(uc.getId());
+        claim.setClaimCount((int) (owned == null ? 0 : owned) + 1);
+        claimMapper.insert(claim);
+        return claim;
+    }
+
+    private UserCoupon buildUserCoupon(SeckillClaimMessage msg) {
+        UserCoupon uc = new UserCoupon();
+        uc.setUserId(msg.userId());
+        uc.setTemplateId(msg.templateId());
+        uc.setMerchantId(msg.merchantId());
+        uc.setThresholdAmount(msg.thresholdAmount() == null
+                ? BigDecimal.ZERO : msg.thresholdAmount());
+        uc.setDiscountAmount(msg.discountAmount() == null
+                ? BigDecimal.ZERO : msg.discountAmount());
+        uc.setStatus(UserCoupon.UNUSED);
+        uc.setExpireAt(expireAt(msg));
+        return uc;
+    }
+
+    private Long countOwned(SeckillClaimMessage msg) {
+        return userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
+                .eq(UserCoupon::getUserId, msg.userId())
+                .eq(UserCoupon::getTemplateId, msg.templateId()));
     }
 
     private CouponClaim insertFailed(SeckillClaimMessage msg, String reason) {
@@ -152,5 +172,25 @@ public class SeckillClaimWriter {
                 ? msg.expireAt()
                 : msg.claimAt() + TimeUnit.DAYS.toMillis(Math.max(1, msg.validDays()));
         return LocalDateTime.ofInstant(Instant.ofEpochMilli(base), ZoneId.systemDefault());
+    }
+
+    private static int limitOf(CouponTemplate tpl) {
+        return tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1
+                ? 1 : tpl.getPerUserLimit();
+    }
+
+    private static boolean isSeckillOnSale(CouponTemplate tpl) {
+        return tpl != null
+                && Integer.valueOf(2).equals(tpl.getSaleMode())
+                && tpl.getStatus() != null
+                && tpl.getStatus() == 1;
+    }
+
+    private static boolean hasNotStarted(CouponTemplate tpl, LocalDateTime now) {
+        return tpl.getStartAt() != null && tpl.getStartAt().isAfter(now);
+    }
+
+    private static boolean hasEnded(CouponTemplate tpl, LocalDateTime now) {
+        return tpl.getEndAt() != null && !tpl.getEndAt().isAfter(now);
     }
 }

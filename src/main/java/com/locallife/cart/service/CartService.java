@@ -82,61 +82,90 @@ public class CartService {
      * 行本身仍返回，前端提示「已下架」并允许删除。
      */
     public CartView list(Long userId) {
-        List<CartItem> rows = cartItemMapper.selectList(new LambdaQueryWrapper<CartItem>()
-                .eq(CartItem::getUserId, userId)
-                .orderByDesc(CartItem::getCreatedAt)
-                .orderByDesc(CartItem::getId));
+        List<CartItem> rows = selectRows(userId);
         if (rows.isEmpty()) {
             return new CartView(List.of(), 0);
         }
 
         Map<Long, Product> products = loadProducts(rows);
         Map<Long, Merchant> merchants = loadMerchants(rows);
-
-        // LinkedHashMap 保住「最近加购的商家在前」；groupingBy 默认 HashMap 会打乱顺序
-        Map<Long, List<CartItem>> byMerchant = new LinkedHashMap<>();
-        int totalQuantity = 0;
-        for (CartItem row : rows) {
-            byMerchant.computeIfAbsent(row.getMerchantId(), ignored -> new ArrayList<>()).add(row);
-            totalQuantity += quantityOf(row);
-        }
+        Map<Long, List<CartItem>> byMerchant = groupByMerchant(rows);
 
         List<CartGroup> groups = new ArrayList<>(byMerchant.size());
         for (Map.Entry<Long, List<CartItem>> entry : byMerchant.entrySet()) {
-            Merchant merchant = merchants.get(entry.getKey());
-            List<CartRow> itemRows = new ArrayList<>(entry.getValue().size());
-            int groupQuantity = 0;
-            BigDecimal groupAmount = BigDecimal.ZERO;
-            for (CartItem row : entry.getValue()) {
-                Product product = products.get(row.getProductId());
-                int quantity = quantityOf(row);
-                BigDecimal price = product == null ? null : product.getSalePrice();
-                BigDecimal amount = price == null ? null
-                        : price.multiply(BigDecimal.valueOf(quantity))
-                        .setScale(2, RoundingMode.HALF_UP);
-                if (amount != null) {
-                    groupAmount = groupAmount.add(amount);
-                }
-                groupQuantity += quantity;
-                itemRows.add(new CartRow(
-                        row.getId(),
-                        row.getProductId(),
-                        product == null ? null : product.getTitle(),
-                        price,
-                        quantity,
-                        amount,
-                        product == null ? null : product.getStock(),
-                        product == null ? 0 : product.getStatus()));
-            }
-            groups.add(new CartGroup(
-                    entry.getKey(),
-                    merchant == null ? null : merchant.getName(),
-                    merchant == null ? null : merchant.getOpenStatus(),
-                    itemRows,
-                    groupQuantity,
-                    groupAmount.setScale(2, RoundingMode.HALF_UP)));
+            groups.add(toGroup(entry.getKey(), entry.getValue(), products, merchants));
         }
-        return new CartView(groups, totalQuantity);
+        return new CartView(groups, totalQuantityOf(rows));
+    }
+
+    /** 当前用户的购物车原始行：最近加购在前。 */
+    private List<CartItem> selectRows(Long userId) {
+        return cartItemMapper.selectList(new LambdaQueryWrapper<CartItem>()
+                .eq(CartItem::getUserId, userId)
+                .orderByDesc(CartItem::getCreatedAt)
+                .orderByDesc(CartItem::getId));
+    }
+
+    /** LinkedHashMap 保住「最近加购的商家在前」；groupingBy 默认 HashMap 会打乱顺序。 */
+    private static Map<Long, List<CartItem>> groupByMerchant(List<CartItem> rows) {
+        Map<Long, List<CartItem>> byMerchant = new LinkedHashMap<>();
+        for (CartItem row : rows) {
+            byMerchant.computeIfAbsent(row.getMerchantId(), ignored -> new ArrayList<>()).add(row);
+        }
+        return byMerchant;
+    }
+
+    /** 一个商家分组：商品信息来自批量查询，套餐被删时对应字段留 null，行本身仍返回。 */
+    private static CartGroup toGroup(Long merchantId, List<CartItem> rows,
+                                     Map<Long, Product> products, Map<Long, Merchant> merchants) {
+        Merchant merchant = merchants.get(merchantId);
+        List<CartRow> itemRows = new ArrayList<>(rows.size());
+        int groupQuantity = 0;
+        BigDecimal groupAmount = BigDecimal.ZERO;
+        for (CartItem row : rows) {
+            CartRow item = toRow(row, products.get(row.getProductId()));
+            itemRows.add(item);
+            groupQuantity += item.quantity();
+            if (item.amount() != null) {
+                groupAmount = groupAmount.add(item.amount());
+            }
+        }
+        return new CartGroup(
+                merchantId,
+                merchant == null ? null : merchant.getName(),
+                merchant == null ? null : merchant.getOpenStatus(),
+                itemRows,
+                groupQuantity,
+                groupAmount.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private static CartRow toRow(CartItem row, Product product) {
+        int quantity = quantityOf(row);
+        BigDecimal price = product == null ? null : product.getSalePrice();
+        return new CartRow(
+                row.getId(),
+                row.getProductId(),
+                product == null ? null : product.getTitle(),
+                price,
+                quantity,
+                amountOf(price, quantity),
+                product == null ? null : product.getStock(),
+                product == null ? 0 : product.getStatus());
+    }
+
+    /** 行金额 = 售价 × 数量，保留两位小数；商品被删、售价缺失时整行为 null。 */
+    private static BigDecimal amountOf(BigDecimal price, int quantity) {
+        return price == null ? null
+                : price.multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** 所有商品的件数之和，用于购物车顶部/角标。 */
+    private static int totalQuantityOf(List<CartItem> rows) {
+        int total = 0;
+        for (CartItem row : rows) {
+            total += quantityOf(row);
+        }
+        return total;
     }
 
     /**
@@ -236,7 +265,7 @@ public class CartService {
         return qty;
     }
 
-    private int quantityOf(CartItem row) {
+    private static int quantityOf(CartItem row) {
         return row.getQuantity() == null ? 0 : row.getQuantity();
     }
 

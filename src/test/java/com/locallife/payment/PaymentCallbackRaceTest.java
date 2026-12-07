@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService.AmountSnapshot;
 import com.locallife.payment.entity.PaymentRecord;
@@ -95,7 +96,8 @@ class PaymentCallbackRaceTest {
         products.add(p.getId());
 
         AmountSnapshot expected = new AmountSnapshot(p.getSalePrice(), BigDecimal.ZERO, p.getSalePrice());
-        return orderCreateService.create(userId, p.getId(), 1, null, UUID.randomUUID().toString(), expected);
+        return orderCreateService.create(new OrderCreateCommand(userId, p.getId(), 1, null,
+                UUID.randomUUID().toString(), expected));
     }
 
     private long recordCount(String orderNo) {

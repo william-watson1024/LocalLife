@@ -13,7 +13,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Set;
 
@@ -59,25 +58,24 @@ public class AdminAuditLogService {
             LocalDateTime createdAt) {}
 
     /**
-     * 写入一条审计日志，按列宽截断。adminId 为空直接跳过（没有身份的操作不记）。
+     * 写入一条审计日志，按列宽截断。entry 的 adminId 为空直接跳过（没有身份的操作不记）。
      * <p>
      * 不吞异常：写库失败由调用方（拦截器）记日志，避免这里静默丢掉链路信息。
      */
-    public void record(Long adminId, String adminName, String method, String path, String query,
-                       Integer statusCode, boolean success, String errorMessage, String ip) {
-        if (adminId == null) {
+    public void record(AuditLogEntry entry) {
+        if (entry.adminId() == null) {
             return;
         }
         AdminOperationLog row = new AdminOperationLog();
-        row.setAdminId(adminId);
-        row.setAdminName(truncate(adminName, ADMIN_NAME_MAX_LENGTH));
-        row.setMethod(truncate(method, METHOD_MAX_LENGTH));
-        row.setPath(truncate(path, PATH_MAX_LENGTH));
-        row.setQuery(truncate(query, QUERY_MAX_LENGTH));
-        row.setStatusCode(statusCode);
-        row.setSuccess(success ? AdminOperationLog.SUCCESS : AdminOperationLog.FAILURE);
-        row.setErrorMessage(truncate(errorMessage, ERROR_MAX_LENGTH));
-        row.setIp(truncate(ip, IP_MAX_LENGTH));
+        row.setAdminId(entry.adminId());
+        row.setAdminName(truncate(entry.adminName(), ADMIN_NAME_MAX_LENGTH));
+        row.setMethod(truncate(entry.method(), METHOD_MAX_LENGTH));
+        row.setPath(truncate(entry.path(), PATH_MAX_LENGTH));
+        row.setQuery(truncate(entry.query(), QUERY_MAX_LENGTH));
+        row.setStatusCode(entry.statusCode());
+        row.setSuccess(entry.success() ? AdminOperationLog.SUCCESS : AdminOperationLog.FAILURE);
+        row.setErrorMessage(truncate(entry.errorMessage(), ERROR_MAX_LENGTH));
+        row.setIp(truncate(entry.ip(), IP_MAX_LENGTH));
         row.setCreatedAt(LocalDateTime.now());
         logMapper.insert(row);
     }
@@ -85,33 +83,30 @@ public class AdminAuditLogService {
     /**
      * 管理端操作日志分页。
      *
-     * @param adminId 操作人，精确匹配
-     * @param path    路径关键词，模糊匹配
-     * @param success 1 成功 / 0 失败，为空表示全部
-     * @param from    开始日期（yyyy-MM-dd，含当天）
-     * @param to      结束日期（yyyy-MM-dd，含当天）
+     * @param query 筛选条件：adminId 精确匹配、path 模糊匹配、success 1 成功 / 0 失败（为空表示全部）、
+     *              from/to 日期闭区间（yyyy-MM-dd，含当天）
+     * @param page  分页参数
      */
-    public PageResult<AuditLogRow> list(Long adminId, String path, Integer success,
-                                        LocalDate from, LocalDate to, PageQuery query) {
-        requireSuccess(success);
-        if (from != null && to != null && from.isAfter(to)) {
+    public PageResult<AuditLogRow> list(AuditLogQuery query, PageQuery page) {
+        requireSuccess(query.success());
+        if (query.from() != null && query.to() != null && query.from().isAfter(query.to())) {
             throw new BizException(ResultCode.PARAM_ERROR, "开始日期不能晚于结束日期");
         }
-        String pathKeyword = plainPath(path);
+        String pathKeyword = plainPath(query.path());
 
         LambdaQueryWrapper<AdminOperationLog> wrapper = new LambdaQueryWrapper<AdminOperationLog>()
-                .eq(adminId != null, AdminOperationLog::getAdminId, adminId)
+                .eq(query.adminId() != null, AdminOperationLog::getAdminId, query.adminId())
                 .like(pathKeyword != null, AdminOperationLog::getPath, pathKeyword)
-                .eq(success != null, AdminOperationLog::getSuccess, success)
+                .eq(query.success() != null, AdminOperationLog::getSuccess, query.success())
                 // LocalDate 的 to 是闭区间：上界取 to + 1 天 00:00 的开区间
-                .ge(from != null, AdminOperationLog::getCreatedAt,
-                        from == null ? null : from.atStartOfDay())
-                .lt(to != null, AdminOperationLog::getCreatedAt,
-                        to == null ? null : to.plusDays(1).atStartOfDay())
+                .ge(query.from() != null, AdminOperationLog::getCreatedAt,
+                        query.from() == null ? null : query.from().atStartOfDay())
+                .lt(query.to() != null, AdminOperationLog::getCreatedAt,
+                        query.to() == null ? null : query.to().plusDays(1).atStartOfDay())
                 .orderByDesc(AdminOperationLog::getCreatedAt)
                 .orderByDesc(AdminOperationLog::getId);
 
-        IPage<AdminOperationLog> result = logMapper.selectPage(query.toPage(), wrapper);
+        IPage<AdminOperationLog> result = logMapper.selectPage(page.toPage(), wrapper);
         Page<AuditLogRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());
         out.setRecords(result.getRecords().stream().map(AdminAuditLogService::toRow).toList());
         return PageResult.of(out);

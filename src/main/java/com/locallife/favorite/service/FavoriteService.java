@@ -112,65 +112,96 @@ public class FavoriteService {
      */
     public PageResult<FavoriteRow> list(Long userId, String targetType, PageQuery query) {
         String type = StringUtils.hasText(targetType) ? requireTargetType(targetType) : null;
+        IPage<UserFavorite> page = favoriteMapper.selectPage(query.toPage(), listQuery(userId, type));
 
-        LambdaQueryWrapper<UserFavorite> wrapper = new LambdaQueryWrapper<UserFavorite>()
-                .eq(UserFavorite::getUserId, userId)
-                .eq(type != null, UserFavorite::getTargetType, type)
-                .orderByDesc(UserFavorite::getCreatedAt)
-                .orderByDesc(UserFavorite::getId);
-        IPage<UserFavorite> page = favoriteMapper.selectPage(query.toPage(), wrapper);
-
-        Set<Long> merchantIds = new HashSet<>();
-        Set<Long> productIds = new HashSet<>();
-        for (UserFavorite favorite : page.getRecords()) {
-            if (UserFavorite.TARGET_MERCHANT.equals(favorite.getTargetType())) {
-                merchantIds.add(favorite.getTargetId());
-            } else if (UserFavorite.TARGET_PRODUCT.equals(favorite.getTargetType())) {
-                productIds.add(favorite.getTargetId());
-            }
-        }
-
-        Map<Long, Product> products = loadProducts(productIds);
-        Map<Long, Merchant> merchants = loadMerchants(merchantIds);
-        // 套餐行也要展示商家名：把套餐所属商家和商家收藏的 id 合并成一次批量查询
-        Set<Long> productMerchantIds = new HashSet<>();
-        for (Product product : products.values()) {
-            if (product.getMerchantId() != null) productMerchantIds.add(product.getMerchantId());
-        }
-        productMerchantIds.removeAll(merchants.keySet());
-        merchants.putAll(loadMerchants(productMerchantIds));
+        Map<Long, Product> products = loadProducts(
+                targetIdsOf(page.getRecords(), UserFavorite.TARGET_PRODUCT));
+        Map<Long, Merchant> merchants = loadMerchantsFor(
+                targetIdsOf(page.getRecords(), UserFavorite.TARGET_MERCHANT), products);
 
         List<FavoriteRow> rows = new ArrayList<>(page.getRecords().size());
         for (UserFavorite favorite : page.getRecords()) {
-            if (UserFavorite.TARGET_MERCHANT.equals(favorite.getTargetType())) {
-                Merchant merchant = merchants.get(favorite.getTargetId());
-                rows.add(new MerchantFavoriteRow(
-                        favorite.getId(),
-                        favorite.getTargetType(),
-                        favorite.getTargetId(),
-                        merchant == null ? null : merchant.getName(),
-                        merchant == null ? null : merchant.getCategory(),
-                        merchant == null ? null : merchant.getRating(),
-                        merchant == null ? null : merchant.getAddress(),
-                        merchant == null ? null : merchant.getOpenStatus()));
-            } else if (UserFavorite.TARGET_PRODUCT.equals(favorite.getTargetType())) {
-                Product product = products.get(favorite.getTargetId());
-                Merchant merchant = product == null ? null : merchants.get(product.getMerchantId());
-                rows.add(new ProductFavoriteRow(
-                        favorite.getId(),
-                        favorite.getTargetType(),
-                        favorite.getTargetId(),
-                        product == null ? null : product.getTitle(),
-                        product == null ? null : product.getSalePrice(),
-                        product == null ? null : product.getMerchantId(),
-                        merchant == null ? null : merchant.getName(),
-                        product == null ? null : product.getStatus()));
+            FavoriteRow row = toRow(favorite, products, merchants);
+            if (row != null) {
+                rows.add(row);
             }
         }
 
         Page<FavoriteRow> out = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         out.setRecords(rows);
         return PageResult.of(out);
+    }
+
+    /** 收藏分页查询条件；id 排序与上面 list 的 tie-breaker 规则对应。 */
+    private static LambdaQueryWrapper<UserFavorite> listQuery(Long userId, String type) {
+        return new LambdaQueryWrapper<UserFavorite>()
+                .eq(UserFavorite::getUserId, userId)
+                .eq(type != null, UserFavorite::getTargetType, type)
+                .orderByDesc(UserFavorite::getCreatedAt)
+                .orderByDesc(UserFavorite::getId);
+    }
+
+    /** 本页收藏里指定类型的目标 id，去重后用于批量回填。 */
+    private static Set<Long> targetIdsOf(List<UserFavorite> records, String targetType) {
+        Set<Long> ids = new HashSet<>();
+        for (UserFavorite favorite : records) {
+            if (targetType.equals(favorite.getTargetType())) {
+                ids.add(favorite.getTargetId());
+            }
+        }
+        return ids;
+    }
+
+    /** 商家收藏的商家 + 套餐所属商家合并成一次批量查询：套餐行也要展示商家名。 */
+    private Map<Long, Merchant> loadMerchantsFor(Set<Long> merchantIds, Map<Long, Product> products) {
+        Map<Long, Merchant> merchants = loadMerchants(merchantIds);
+        Set<Long> productMerchantIds = new HashSet<>();
+        for (Product product : products.values()) {
+            if (product.getMerchantId() != null) {
+                productMerchantIds.add(product.getMerchantId());
+            }
+        }
+        productMerchantIds.removeAll(merchants.keySet());
+        merchants.putAll(loadMerchants(productMerchantIds));
+        return merchants;
+    }
+
+    /** 按收藏类型还原成对应行；未知类型（历史脏数据）不出现在结果里，与原来一致。 */
+    private static FavoriteRow toRow(UserFavorite favorite, Map<Long, Product> products,
+                                     Map<Long, Merchant> merchants) {
+        if (UserFavorite.TARGET_MERCHANT.equals(favorite.getTargetType())) {
+            return toMerchantRow(favorite, merchants.get(favorite.getTargetId()));
+        }
+        if (UserFavorite.TARGET_PRODUCT.equals(favorite.getTargetType())) {
+            Product product = products.get(favorite.getTargetId());
+            Merchant merchant = product == null ? null : merchants.get(product.getMerchantId());
+            return toProductRow(favorite, product, merchant);
+        }
+        return null;
+    }
+
+    private static MerchantFavoriteRow toMerchantRow(UserFavorite favorite, Merchant merchant) {
+        return new MerchantFavoriteRow(
+                favorite.getId(),
+                favorite.getTargetType(),
+                favorite.getTargetId(),
+                merchant == null ? null : merchant.getName(),
+                merchant == null ? null : merchant.getCategory(),
+                merchant == null ? null : merchant.getRating(),
+                merchant == null ? null : merchant.getAddress(),
+                merchant == null ? null : merchant.getOpenStatus());
+    }
+
+    private static ProductFavoriteRow toProductRow(UserFavorite favorite, Product product, Merchant merchant) {
+        return new ProductFavoriteRow(
+                favorite.getId(),
+                favorite.getTargetType(),
+                favorite.getTargetId(),
+                product == null ? null : product.getTitle(),
+                product == null ? null : product.getSalePrice(),
+                product == null ? null : product.getMerchantId(),
+                merchant == null ? null : merchant.getName(),
+                product == null ? null : product.getStatus());
     }
 
     /**
@@ -247,6 +278,18 @@ public class FavoriteService {
      * 超过上限按<b>原始项数</b>算，重复写 101 个 1 同样拒绝。
      */
     private static List<Long> parseTargetIds(String raw) {
+        LinkedHashSet<Long> ids = new LinkedHashSet<>();
+        for (String part : splitTargetIds(raw)) {
+            ids.add(parseTargetId(part));
+        }
+        if (ids.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不能为空");
+        }
+        return new ArrayList<>(ids);
+    }
+
+    /** 按逗号切开并校验原始项数：空串与超上限都在这里拒绝。 */
+    private static String[] splitTargetIds(String raw) {
         if (!StringUtils.hasText(raw)) {
             throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不能为空");
         }
@@ -255,23 +298,20 @@ public class FavoriteService {
             throw new BizException(ResultCode.PARAM_ERROR,
                     "targetIds 最多 " + MAX_STATUS_TARGETS + " 个");
         }
-        LinkedHashSet<Long> ids = new LinkedHashSet<>();
-        for (String part : parts) {
-            String text = part.trim();
-            long id;
-            try {
-                id = Long.parseLong(text);
-            } catch (NumberFormatException e) {
-                throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不合法");
-            }
-            if (id <= 0) {
-                throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不合法");
-            }
-            ids.add(id);
+        return parts;
+    }
+
+    /** 单项必须是正整数；逗号串里的空项、非数字同样按不合法拒绝。 */
+    private static long parseTargetId(String part) {
+        long id;
+        try {
+            id = Long.parseLong(part.trim());
+        } catch (NumberFormatException e) {
+            throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不合法");
         }
-        if (ids.isEmpty()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不能为空");
+        if (id <= 0) {
+            throw new BizException(ResultCode.PARAM_ERROR, "targetIds 不合法");
         }
-        return new ArrayList<>(ids);
+        return id;
     }
 }

@@ -6,6 +6,7 @@ import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
+import com.locallife.order.service.OrderCreateCommand;
 import com.locallife.order.service.OrderCreateService;
 import com.locallife.order.service.OrderService;
 import com.locallife.product.entity.Product;
@@ -106,8 +107,8 @@ class OrderCreateTest {
     }
 
     private Order createOrder(long userId, Long productId, int quantity, Long couponId) {
-        return orderCreateService.create(userId, productId, quantity, couponId,
-                UUID.randomUUID().toString(), quotedAmounts(userId, productId, quantity, couponId));
+        return orderCreateService.create(new OrderCreateCommand(userId, productId, quantity, couponId,
+                UUID.randomUUID().toString(), quotedAmounts(userId, productId, quantity, couponId)));
     }
 
     private OrderService.AmountSnapshot quotedAmounts(long userId, Long productId, int quantity, Long couponId) {
@@ -250,8 +251,8 @@ class OrderCreateTest {
         String requestId = UUID.randomUUID().toString();
         OrderService.AmountSnapshot expected = quotedAmounts(userId, p.getId(), 1, null);
 
-        Order first = orderCreateService.create(userId, p.getId(), 1, null, requestId, expected);
-        Order second = orderCreateService.create(userId, p.getId(), 1, null, requestId, expected);
+        Order first = orderCreateService.create(new OrderCreateCommand(userId, p.getId(), 1, null, requestId, expected));
+        Order second = orderCreateService.create(new OrderCreateCommand(userId, p.getId(), 1, null, requestId, expected));
 
         assertEquals(first.getOrderNo(), second.getOrderNo(), "重复提交要返回同一张单");
         assertEquals(1, orderCountOf(userId));

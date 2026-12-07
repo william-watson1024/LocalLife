@@ -5,6 +5,8 @@ import com.locallife.settlement.service.MerchantSettlementService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 
@@ -32,17 +34,46 @@ public final class SettlementExportSheet {
     /** 一行数据；空值展示成空串或 0，与页面表格口径一致。 */
     public static List<Object> row(MerchantSettlementService.AdminSettlementRow row) {
         return List.of(
-                row.merchantId() == null ? "" : row.merchantId(),
-                row.merchantName() == null ? "" : row.merchantName(),
-                row.periodDate() == null ? "" : row.periodDate().toString(),
-                row.orderCount() == null ? 0 : row.orderCount(),
-                row.grossAmount() == null ? BigDecimal.ZERO : row.grossAmount(),
+                textOrEmpty(row.merchantId()),
+                textOrEmpty(row.merchantName()),
+                dateText(row.periodDate()),
+                countOrZero(row.orderCount()),
+                amountOrZero(row.grossAmount()),
                 percent(row.commissionRate()),
-                row.commissionAmount() == null ? BigDecimal.ZERO : row.commissionAmount(),
-                row.netAmount() == null ? BigDecimal.ZERO : row.netAmount(),
-                row.status() != null && row.status() == MerchantSettlement.STATUS_PAID
-                        ? "已打款" : "待打款",
-                row.paidAt() == null ? "" : row.paidAt().format(CELL_TIME));
+                amountOrZero(row.commissionAmount()),
+                amountOrZero(row.netAmount()),
+                payStatusText(row.status()),
+                timeText(row.paidAt()));
+    }
+
+    /** 文本列：null 展示成空串；表格里不能出现 null 单元格。 */
+    private static Object textOrEmpty(Object value) {
+        return value == null ? "" : value;
+    }
+
+    /** 日期列：统一按 ISO 的 yyyy-MM-dd 文本导出，空值留空。 */
+    private static String dateText(LocalDate periodDate) {
+        return periodDate == null ? "" : periodDate.toString();
+    }
+
+    /** 计数列：null 按 0 导出。 */
+    private static int countOrZero(Integer orderCount) {
+        return orderCount == null ? 0 : orderCount;
+    }
+
+    /** 金额列：null 按 0 导出，保留库内精度。 */
+    private static BigDecimal amountOrZero(BigDecimal amount) {
+        return amount == null ? BigDecimal.ZERO : amount;
+    }
+
+    /** 状态列：只有已打款展示「已打款」，null 或未知状态与页面一致按待打款。 */
+    private static String payStatusText(Integer status) {
+        return status != null && status == MerchantSettlement.STATUS_PAID ? "已打款" : "待打款";
+    }
+
+    /** 打款时间列：yyyy-MM-dd HH:mm:ss，空值留空。 */
+    private static String timeText(LocalDateTime paidAt) {
+        return paidAt == null ? "" : paidAt.format(CELL_TIME);
     }
 
     /** 佣金率库内是 0-1 的小数，导出按页面口径展示成两位小数的百分比。 */

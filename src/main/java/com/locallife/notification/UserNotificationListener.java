@@ -62,8 +62,9 @@ public class UserNotificationListener {
                 + "，金额：" + money(event.order().getPayAmount())
                 + "，订单号：" + text(event.orderNo())
                 + "，请到店出示券码核销";
-        notifications.push(userId, UserNotification.TYPE_ORDER_PAID, "支付成功", content,
-                UserNotification.REF_ORDER, event.orderNo());
+        notifications.push(userId, new UserNotificationService.NotificationMessage(
+                UserNotification.TYPE_ORDER_PAID, "支付成功", content,
+                UserNotification.REF_ORDER, event.orderNo()));
     }
 
     private void onVerified(MerchantOrderEvent event) {
@@ -76,8 +77,9 @@ public class UserNotificationListener {
                 + "，订单号：" + text(event.orderNo())
                 + "，核销时间：" + time(event.order().getVerifiedAt())
                 + "，感谢使用";
-        notifications.push(userId, UserNotification.TYPE_ORDER_VERIFIED, "核销成功", content,
-                UserNotification.REF_ORDER, event.orderNo());
+        notifications.push(userId, new UserNotificationService.NotificationMessage(
+                UserNotification.TYPE_ORDER_VERIFIED, "核销成功", content,
+                UserNotification.REF_ORDER, event.orderNo()));
     }
 
     private void onRefundApplied(MerchantOrderEvent event) {
@@ -91,8 +93,9 @@ public class UserNotificationListener {
         String content = "订单号：" + text(event.orderNo())
                 + "，退款金额：" + money(amount)
                 + "，平台正在处理，请留意退款进度";
-        notifications.push(userId, UserNotification.TYPE_REFUND_APPLIED, "退款申请已提交", content,
-                UserNotification.REF_REFUND, refundRefId(event));
+        notifications.push(userId, new UserNotificationService.NotificationMessage(
+                UserNotification.TYPE_REFUND_APPLIED, "退款申请已提交", content,
+                UserNotification.REF_REFUND, refundRefId(event)));
     }
 
     private void onRefundSettled(MerchantOrderEvent event) {
@@ -106,8 +109,9 @@ public class UserNotificationListener {
         String content = "订单号：" + text(event.orderNo())
                 + "，退款金额：" + money(refund == null ? null : refund.getAmount())
                 + "，已原路退回，请留意到账";
-        notifications.push(userId, UserNotification.TYPE_REFUND_SETTLED, "退款已完成", content,
-                UserNotification.REF_REFUND, refundRefId(event));
+        notifications.push(userId, new UserNotificationService.NotificationMessage(
+                UserNotification.TYPE_REFUND_SETTLED, "退款已完成", content,
+                UserNotification.REF_REFUND, refundRefId(event)));
     }
 
     /** 事件快照必须同时有订单和用户；缺一个就不猜，直接跳过。 */

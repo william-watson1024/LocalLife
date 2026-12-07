@@ -22,7 +22,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -119,36 +118,35 @@ public class AdminOrderService {
      * 排序：paid_at DESC（MySQL 的 DESC 把 NULL 排最后，待支付/关闭单自然落到有支付时间的单之后）、
      * created_at DESC、order_no DESC；同一毫秒用单号兜底，翻页不重不漏。
      *
-     * @param from 支付开始日期（yyyy-MM-dd，含当天）
-     * @param to   支付结束日期（yyyy-MM-dd，含当天）
+     * @param query 筛选条件：merchantId / status / refundStatus / keyword / from、to（按 paidAt 的日期闭区间）
+     * @param page  分页参数
      */
-    public PageResult<AdminOrderRow> list(Long merchantId, Integer status, Integer refundStatus,
-                                          String keyword, LocalDate from, LocalDate to,
-                                          PageQuery query) {
-        requireStatus(status);
-        requireRefundStatus(refundStatus);
-        String kw = plainKeyword(keyword);
-        if (from != null && to != null && from.isAfter(to)) {
+    public PageResult<AdminOrderRow> list(AdminOrderQuery query, PageQuery page) {
+        requireStatus(query.status());
+        requireRefundStatus(query.refundStatus());
+        String kw = plainKeyword(query.keyword());
+        if (query.from() != null && query.to() != null && query.from().isAfter(query.to())) {
             throw new BizException(ResultCode.PARAM_ERROR, "开始日期不能晚于结束日期");
         }
 
         LambdaQueryWrapper<AdminOrderIndex> wrapper = new LambdaQueryWrapper<AdminOrderIndex>()
-                .eq(merchantId != null, AdminOrderIndex::getMerchantId, merchantId)
-                .eq(status != null, AdminOrderIndex::getOrderStatus, status)
-                .eq(refundStatus != null, AdminOrderIndex::getRefundStatus, refundStatus)
+                .eq(query.merchantId() != null, AdminOrderIndex::getMerchantId, query.merchantId())
+                .eq(query.status() != null, AdminOrderIndex::getOrderStatus, query.status())
+                .eq(query.refundStatus() != null,
+                        AdminOrderIndex::getRefundStatus, query.refundStatus())
                 .and(kw != null, w -> w.like(AdminOrderIndex::getOrderNo, kw)
                         .or().like(AdminOrderIndex::getProductTitle, kw))
                 // LocalDate 的 to 是闭区间：上界取 to + 1 天 00:00 的开区间
-                .ge(from != null, AdminOrderIndex::getPaidAt,
-                        from == null ? null : from.atStartOfDay())
-                .lt(to != null, AdminOrderIndex::getPaidAt,
-                        to == null ? null : to.plusDays(1).atStartOfDay())
+                .ge(query.from() != null, AdminOrderIndex::getPaidAt,
+                        query.from() == null ? null : query.from().atStartOfDay())
+                .lt(query.to() != null, AdminOrderIndex::getPaidAt,
+                        query.to() == null ? null : query.to().plusDays(1).atStartOfDay())
                 // paid_at DESC 把 NULL 排最后；created_at/order_no 兜住同一时刻
                 .orderByDesc(AdminOrderIndex::getPaidAt)
                 .orderByDesc(AdminOrderIndex::getCreatedAt)
                 .orderByDesc(AdminOrderIndex::getOrderNo);
 
-        IPage<AdminOrderIndex> result = adminOrderIndexMapper.selectPage(query.toPage(), wrapper);
+        IPage<AdminOrderIndex> result = adminOrderIndexMapper.selectPage(page.toPage(), wrapper);
         Map<Long, String> merchantNames = merchantNames(result.getRecords());
         Map<Long, User> users = users(result.getRecords());
 

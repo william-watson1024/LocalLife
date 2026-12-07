@@ -1,7 +1,7 @@
 package com.locallife.order.aftersale;
 
 import com.locallife.order.entity.Order;
-import com.locallife.order.service.OrderService;
+import com.locallife.order.service.OrderQueryService;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import lombok.RequiredArgsConstructor;
@@ -12,6 +12,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
@@ -29,7 +30,7 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class AfterSaleService {
 
-    private final OrderService orderService;
+    private final OrderQueryService orderQueryService;
     private final PaymentRefundMapper refundMapper;
     private final OrderAfterSaleMapper afterSaleMapper;
 
@@ -54,11 +55,11 @@ public class AfterSaleService {
             List<TimelineItem> timeline) {}
 
     /**
-     * 订单归属校验复用 {@link OrderService#detail}：不存在/不是本人的订单统一 404，
+     * 订单归属校验复用 {@link OrderQueryService#detail}：不存在/不是本人的订单统一 404，
      * 不在这里另写一套查询条件。
      */
     public AfterSaleView afterSale(Long userId, String orderNo) {
-        Order order = orderService.detail(userId, orderNo);
+        Order order = orderQueryService.detail(userId, orderNo);
         PaymentRefund refund = refundMapper.selectLatestUserRefund(orderNo);
         OrderAfterSale reason = afterSaleMapper.selectByOrderNo(orderNo);
 
@@ -100,40 +101,55 @@ public class AfterSaleService {
      */
     private List<TimelineItem> buildTimeline(Order order, PaymentRefund refund) {
         List<TimelineItem> items = new ArrayList<>();
-        int orderStatus = order.getStatus() == null ? 0 : order.getStatus();
+        addPaidStep(items, order);
+        if (refund != null) {
+            items.add(new TimelineItem("REFUND_APPLIED", "退款申请已提交", refund.getCreatedAt()));
+            addRefundStatusStep(items, refund);
+        }
+        items.sort(TIMELINE_ORDER);
+        return items;
+    }
 
+    /** 支付：paid_at 有值，或订单已进入支付后的状态（历史单缺 paid_at 也不漏掉这一步）。 */
+    private static void addPaidStep(List<TimelineItem> items, Order order) {
+        int orderStatus = order.getStatus() == null ? 0 : order.getStatus();
         if (order.getPaidAt() != null || isPaidStatus(orderStatus)) {
             items.add(new TimelineItem("PAID", "订单已支付", order.getPaidAt()));
         }
-
-        if (refund != null) {
-            items.add(new TimelineItem("REFUND_APPLIED", "退款申请已提交", refund.getCreatedAt()));
-
-            int refundStatus = refund.getStatus() == null ? -1 : refund.getStatus();
-            switch (refundStatus) {
-                case PaymentRefund.PROCESSING -> items.add(
-                        new TimelineItem("REFUND_PROCESSING", "退款处理中", null));
-                case PaymentRefund.FAILED -> items.add(
-                        new TimelineItem("REFUND_FAILED", failedText(refund.getLastError()), null));
-                case PaymentRefund.MANUAL -> items.add(
-                        new TimelineItem("REFUND_MANUAL", "退款需人工核对，请联系客服", null));
-                case PaymentRefund.DONE -> items.add(
-                        new TimelineItem("REFUND_DONE", "退款已完成", refund.getRefundedAt()));
-                case PaymentRefund.MANUAL_DONE -> items.add(
-                        new TimelineItem("REFUND_MANUAL_DONE",
-                                "平台已确认退款，具体到账时间以渠道为准", refund.getRefundedAt()));
-                default -> { }
-            }
-        }
-
-        items.sort((a, b) -> {
-            if (a.time() == null && b.time() == null) return 0;
-            if (a.time() == null) return 1;
-            if (b.time() == null) return -1;
-            return a.time().compareTo(b.time());
-        });
-        return items;
     }
+
+    /** 退款状态节点：处理中/失败/需人工没有独立时间字段，time 保持 null；完成以 refunded_at 为准。 */
+    private static void addRefundStatusStep(List<TimelineItem> items, PaymentRefund refund) {
+        int refundStatus = refund.getStatus() == null ? -1 : refund.getStatus();
+        switch (refundStatus) {
+            case PaymentRefund.PROCESSING -> items.add(
+                    new TimelineItem("REFUND_PROCESSING", "退款处理中", null));
+            case PaymentRefund.FAILED -> items.add(
+                    new TimelineItem("REFUND_FAILED", failedText(refund.getLastError()), null));
+            case PaymentRefund.MANUAL -> items.add(
+                    new TimelineItem("REFUND_MANUAL", "退款需人工核对，请联系客服", null));
+            case PaymentRefund.DONE -> items.add(
+                    new TimelineItem("REFUND_DONE", "退款已完成", refund.getRefundedAt()));
+            case PaymentRefund.MANUAL_DONE -> items.add(
+                    new TimelineItem("REFUND_MANUAL_DONE",
+                            "平台已确认退款，具体到账时间以渠道为准", refund.getRefundedAt()));
+            default -> { }
+        }
+    }
+
+    /** 同一时间点按插入顺序稳定，null 时间排在最后。 */
+    private static final Comparator<TimelineItem> TIMELINE_ORDER = (a, b) -> {
+        if (a.time() == null && b.time() == null) {
+            return 0;
+        }
+        if (a.time() == null) {
+            return 1;
+        }
+        if (b.time() == null) {
+            return -1;
+        }
+        return a.time().compareTo(b.time());
+    };
 
     /** 支付后的订单状态：20 已支付 / 60 已核销 / 70 退款中 / 80 已退款。 */
     private static boolean isPaidStatus(int status) {

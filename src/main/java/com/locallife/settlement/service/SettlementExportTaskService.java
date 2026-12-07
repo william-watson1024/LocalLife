@@ -247,8 +247,8 @@ public class SettlementExportTaskService {
             WriteSheet sheet = EasyExcel.writerSheet(SettlementExportSheet.SHEET_NAME).build();
             while (true) {
                 List<MerchantSettlementService.AdminSettlementRow> page = settlementService.adminExportBatch(
-                        task.getMerchantId(), task.getStatusFilter(), task.getPeriodDate(),
-                        cursorDate, cursorId, size);
+                        new SettlementExportQuery(task.getMerchantId(), task.getStatusFilter(),
+                                task.getPeriodDate(), cursorDate, cursorId, size));
                 if (page.isEmpty()) {
                     break;
                 }

@@ -70,31 +70,37 @@ public class MerchantOrderService {
             LocalDateTime refundedAt,
             List<OrderItem> items) {}
 
+    /** 商家订单列表的筛选条件；分页对象随条件一起传，Service 不再逐个接参数。 */
+    public record OrderListQuery(
+            Integer status,
+            Integer refundStatus,
+            boolean afterSales,
+            String keyword,
+            PageQuery page) {}
+
     /**
      * 商家订单分页。
      *
-     * @param afterSales  true 时只返回 refund_status 非空的行（售后列表）
-     * @param refundStatus 具体退款状态，和 afterSales 可叠加
-     * @param keyword    订单号或套餐名模糊匹配
+     * @param query 筛选条件；afterSales=true 时只返回 refund_status 非空的行（售后列表），
+     *              refundStatus 是具体退款状态，和 afterSales 可叠加，keyword 匹配订单号或套餐名
      */
-    public PageResult<OrderRow> list(Long merchantId, Integer status, Integer refundStatus,
-                                     boolean afterSales, String keyword, PageQuery query) {
-        requireStatus(status);
-        requireRefundStatus(refundStatus);
-        String kw = plainKeyword(keyword);
+    public PageResult<OrderRow> list(Long merchantId, OrderListQuery query) {
+        requireStatus(query.status());
+        requireRefundStatus(query.refundStatus());
+        String kw = plainKeyword(query.keyword());
 
         LambdaQueryWrapper<MerchantOrder> wrapper = new LambdaQueryWrapper<MerchantOrder>()
                 .eq(MerchantOrder::getMerchantId, merchantId)
-                .eq(status != null, MerchantOrder::getOrderStatus, status)
-                .eq(refundStatus != null, MerchantOrder::getRefundStatus, refundStatus)
-                .isNotNull(afterSales, MerchantOrder::getRefundStatus)
+                .eq(query.status() != null, MerchantOrder::getOrderStatus, query.status())
+                .eq(query.refundStatus() != null, MerchantOrder::getRefundStatus, query.refundStatus())
+                .isNotNull(query.afterSales(), MerchantOrder::getRefundStatus)
                 .and(kw != null, w -> w.like(MerchantOrder::getOrderNo, kw)
                         .or().like(MerchantOrder::getProductTitle, kw))
                 // paid_at 为空的历史补偿行会排在最后；订单号兜住同一毫秒，翻页不重不漏
                 .orderByDesc(MerchantOrder::getPaidAt)
                 .orderByDesc(MerchantOrder::getOrderNo);
 
-        Page<MerchantOrder> page = query.toPage();
+        Page<MerchantOrder> page = query.page().toPage();
         IPage<MerchantOrder> result = merchantOrderMapper.selectPage(page, wrapper);
 
         Page<OrderRow> out = new Page<>(result.getCurrent(), result.getSize(), result.getTotal());

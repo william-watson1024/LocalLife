@@ -44,23 +44,48 @@ public class VoucherMaskingStdOutImpl extends StdOutImpl {
             return null;
         }
         String line = s.stripLeading();
-        if (line.startsWith("==>") && line.contains("Preparing:")) {
+        if (isPreparingLine(line)) {
             // 只有 WHERE / SET 真正用到 voucher_code 的语句才需要遮参数；
             // SELECT 的列清单里出现 voucher_code 不算。
             MASK_PARAMETERS.set(VOUCHER_CONDITION.matcher(line).find());
             return s;
         }
-        if (MASK_PARAMETERS.get() && line.startsWith("==>") && line.contains("Parameters:")) {
+        if (isParametersLine(line)) {
             return EIGHT_DIGITS.matcher(s).replaceAll(MASK);
         }
-        if (line.startsWith("<==") && line.contains("Columns:")) {
+        if (isColumnsLine(line)) {
             rememberVoucherColumn(line);
             return s;
         }
-        if (line.startsWith("<==") && line.contains("Row:")) {
+        if (isRowLine(line)) {
             return maskRow(s);
         }
         return s;
+    }
+
+    /** {@code ==>  Preparing:}：语句准备阶段，先记下这条语句是否真的带了券码条件。 */
+    private static boolean isPreparingLine(String line) {
+        return isMyBatisLine(line, "==>", "Preparing:");
+    }
+
+    /** {@code ==>  Parameters:}：只有带券码条件的语句才遮参数。 */
+    private static boolean isParametersLine(String line) {
+        return MASK_PARAMETERS.get() && isMyBatisLine(line, "==>", "Parameters:");
+    }
+
+    /** {@code <==      Columns:}：结果集列清单，记下券码所在列。 */
+    private static boolean isColumnsLine(String line) {
+        return isMyBatisLine(line, "<==", "Columns:");
+    }
+
+    /** {@code <==      Row:}：结果行，按记下的列位置遮券码。 */
+    private static boolean isRowLine(String line) {
+        return isMyBatisLine(line, "<==", "Row:");
+    }
+
+    /** MyBatis 日志行形如 {@code ==>  Preparing: ...}，方向符号加关键字才能确定行类型。 */
+    private static boolean isMyBatisLine(String line, String direction, String marker) {
+        return line.startsWith(direction) && line.contains(marker);
     }
 
     private void rememberVoucherColumn(String line) {

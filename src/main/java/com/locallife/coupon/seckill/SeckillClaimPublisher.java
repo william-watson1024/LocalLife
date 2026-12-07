@@ -41,27 +41,41 @@ public class SeckillClaimPublisher {
         if (!publishEnabled) {
             throw new IllegalStateException("rocketmq.publish-enabled=false");
         }
-        String payload;
+        Message<String> mq = buildMessage(message, serialize(message));
+        sendAndVerify(mq, message);
+    }
+
+    private String serialize(SeckillClaimMessage message) {
         try {
-            payload = objectMapper.writeValueAsString(message);
+            return objectMapper.writeValueAsString(message);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("秒杀消息序列化失败", e);
         }
+    }
 
-        Message<String> mq = MessageBuilder.withPayload(payload)
+    private static Message<String> buildMessage(SeckillClaimMessage message, String payload) {
+        return MessageBuilder.withPayload(payload)
                 .setHeader(RocketMQHeaders.KEYS, message.claimId())
                 .build();
+    }
+
+    private void sendAndVerify(Message<String> mq, SeckillClaimMessage message) {
         try {
             SendResult result = rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
             // syncSend 返回只代表 broker ack；非 SEND_OK 不能当成已受理。
             // 本地 broker 是 ASYNC_FLUSH，SEND_OK 也不等于落盘；真正的发券终态仍由 DB 唯一键裁决。
-            if (result == null || result.getSendStatus() != SendStatus.SEND_OK) {
-                String status = result == null ? "null" : String.valueOf(result.getSendStatus());
-                throw new IllegalStateException("秒杀消息发送状态非 SEND_OK: " + status);
-            }
+            requireSendOk(result);
         } catch (RuntimeException e) {
             log.warn("[秒杀] 消息发送失败 claimId={}", message.claimId(), e);
             throw new IllegalStateException("秒杀消息发送失败", e);
         }
+    }
+
+    private static void requireSendOk(SendResult result) {
+        if (result != null && result.getSendStatus() == SendStatus.SEND_OK) {
+            return;
+        }
+        String status = result == null ? "null" : String.valueOf(result.getSendStatus());
+        throw new IllegalStateException("秒杀消息发送状态非 SEND_OK: " + status);
     }
 }

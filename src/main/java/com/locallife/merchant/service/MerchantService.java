@@ -47,21 +47,19 @@ public class MerchantService {
      * 价格、评分、包间、地铁距离同样写进 WHERE，先过滤再 {@code selectPage}；
      * 不能先取前 N 条再由调用方过滤，否则「符合条件的商家」会被分页截断。
      */
-    public PageResult<Merchant> list(String category, String keyword,
-                                     BigDecimal maxAvgPrice, BigDecimal minRating,
-                                     Boolean hasPrivateRoom, Integer maxMetroDistanceM,
-                                     PageQuery query) {
-        String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
+    public PageResult<Merchant> list(MerchantListQuery query, PageQuery page) {
+        String kw = StringUtils.hasText(query.keyword()) ? query.keyword().trim() : null;
         LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
                 // 平台账号正常只代表能登录；C 端只展示真正开门营业的店
                 .eq(Merchant::getStatus, 1)
                 .eq(Merchant::getOpenStatus, 1)
-                .eq(StringUtils.hasText(category), Merchant::getCategory, category)
-                .le(maxAvgPrice != null, Merchant::getAvgPrice, maxAvgPrice)
-                .ge(minRating != null, Merchant::getRating, minRating)
-                .eq(hasPrivateRoom != null, Merchant::getHasPrivateRoom,
-                        Boolean.TRUE.equals(hasPrivateRoom) ? 1 : 0)
-                .le(maxMetroDistanceM != null, Merchant::getMetroDistanceM, maxMetroDistanceM);
+                .eq(StringUtils.hasText(query.category()), Merchant::getCategory, query.category())
+                .le(query.maxAvgPrice() != null, Merchant::getAvgPrice, query.maxAvgPrice())
+                .ge(query.minRating() != null, Merchant::getRating, query.minRating())
+                .eq(query.hasPrivateRoom() != null, Merchant::getHasPrivateRoom,
+                        Boolean.TRUE.equals(query.hasPrivateRoom()) ? 1 : 0)
+                .le(query.maxMetroDistanceM() != null, Merchant::getMetroDistanceM,
+                        query.maxMetroDistanceM());
         if (kw != null) {
             w.and(x -> x.like(Merchant::getName, kw)
                     .or().like(Merchant::getCategory, kw)
@@ -70,7 +68,7 @@ public class MerchantService {
         }
         // id 是 tie-breaker：同评分的商家不能靠数据库默认顺序，否则翻页会重复/漏
         w.orderByDesc(Merchant::getRating).orderByDesc(Merchant::getId);
-        return PageResult.of(merchantMapper.selectPage(query.toPage(), w));
+        return PageResult.of(merchantMapper.selectPage(page.toPage(), w));
     }
 
     /** 分类下拉：从全库取。分页后当前页可能只含一两个品类，不能在页面上算 */
@@ -105,12 +103,7 @@ public class MerchantService {
      */
     public PageResult<Merchant> adminList(String keyword, Integer status, Integer openStatus,
                                           PageQuery query) {
-        if (status != null && status != 0 && status != 1) {
-            throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
-        }
-        if (openStatus != null && (openStatus < 0 || openStatus > 2)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "营业状态不正确");
-        }
+        validateAdminFilters(status, openStatus);
         String kw = StringUtils.hasText(keyword) ? keyword.trim() : null;
         LambdaQueryWrapper<Merchant> w = new LambdaQueryWrapper<Merchant>()
                 .eq(status != null, Merchant::getStatus, status)
@@ -121,6 +114,16 @@ public class MerchantService {
                     .or().like(Merchant::getAddress, kw));
         }
         return PageResult.of(merchantMapper.selectPage(query.toPage(), w));
+    }
+
+    /** 平台后台列表的筛选值校验：status 只认 0/1，openStatus 只认 0-2，null 表示全部。 */
+    private static void validateAdminFilters(Integer status, Integer openStatus) {
+        if (status != null && status != 0 && status != 1) {
+            throw new BizException(ResultCode.PARAM_ERROR, "状态不正确");
+        }
+        if (openStatus != null && (openStatus < 0 || openStatus > 2)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "营业状态不正确");
+        }
     }
 
     /**

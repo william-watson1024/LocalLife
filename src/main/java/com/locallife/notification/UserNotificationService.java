@@ -55,6 +55,17 @@ public class UserNotificationService {
     /** 一笔已发出的券：定向发券批量通知时只需要这两个字段。 */
     public record CouponReceipt(Long userId, Long userCouponId) {}
 
+    /**
+     * 一条用户站内通知的内容；收件方 userId 单独作为方法参数，
+     * 避免把「发给谁」和「发什么」混在一个对象里、调用时传错用户。
+     */
+    public record NotificationMessage(
+            String type,
+            String title,
+            String content,
+            String refType,
+            String refId) {}
+
     public PageResult<NotificationRow> list(Long userId, boolean unreadOnly, PageQuery query) {
         LambdaQueryWrapper<UserNotification> wrapper = new LambdaQueryWrapper<UserNotification>()
                 .eq(UserNotification::getUserId, userId)
@@ -107,25 +118,24 @@ public class UserNotificationService {
      * 写一条通知。refType/refId 参与唯一键，重复事件会被空更新吞掉。
      * 任何异常只记日志，绝不外抛。
      */
-    public void push(Long userId, String type, String title, String content,
-                     String refType, String refId) {
-        if (userId == null || type == null) return;
+    public void push(Long userId, NotificationMessage message) {
+        if (userId == null || message == null || message.type() == null) return;
         try {
             UserNotification row = new UserNotification();
             row.setUserId(userId);
-            row.setType(type);
-            row.setTitle(cut(title, MAX_TITLE));
-            row.setContent(cut(content, MAX_CONTENT));
-            row.setRefType(refType);
-            row.setRefId(refId);
+            row.setType(message.type());
+            row.setTitle(cut(message.title(), MAX_TITLE));
+            row.setContent(cut(message.content(), MAX_CONTENT));
+            row.setRefType(message.refType());
+            row.setRefId(message.refId());
             int rows = mapper.insertIgnore(row);
             if (rows == 0) {
                 log.debug("[用户通知] 重复事件已存在，跳过 userId={} type={} refType={} refId={}",
-                        userId, type, refType, refId);
+                        userId, message.type(), message.refType(), message.refId());
             }
         } catch (Exception e) {
             log.error("[用户通知] 写入失败 userId={} type={} refType={} refId={}，不影响主流程",
-                    userId, type, refType, refId, e);
+                    userId, message.type(), message.refType(), message.refId(), e);
         }
     }
 
@@ -134,9 +144,10 @@ public class UserNotificationService {
      * 券 id 缺失（几乎不会发生）时退回「模板 + 用户」，至少同一用户同一模板只留一条。
      */
     public void pushCouponReceived(Long userId, Long userCouponId, Long templateId, String couponTitle) {
-        push(userId, UserNotification.TYPE_COUPON_RECEIVED, "优惠券到账",
+        push(userId, new NotificationMessage(
+                UserNotification.TYPE_COUPON_RECEIVED, "优惠券到账",
                 couponContent(couponTitle), UserNotification.REF_COUPON,
-                couponRefId(userCouponId, templateId, userId));
+                couponRefId(userCouponId, templateId, userId)));
     }
 
     /**

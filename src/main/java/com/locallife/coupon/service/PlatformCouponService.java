@@ -186,8 +186,22 @@ public class PlatformCouponService {
         LambdaUpdateWrapper<CouponTemplate> wrapper = new LambdaUpdateWrapper<CouponTemplate>()
                 .eq(CouponTemplate::getId, id)
                 .isNull(CouponTemplate::getMerchantId);
-        boolean changed = false;
+        boolean changed = applyAmountChanges(wrapper, req);
+        changed |= applyRuleChanges(wrapper, current, req);
+        changed |= applyStatusChange(wrapper, req);
+        if (!changed) {
+            throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
+        }
+        if (templateMapper.update(null, wrapper) == 0) {
+            return resolveStaleUpdate(id, req);
+        }
+        return PlatformCouponRow.of(requirePlatform(id));
+    }
 
+    /** 券面内容：名称、门槛金额、优惠金额；返回本次是否提交了这些字段。 */
+    private static boolean applyAmountChanges(LambdaUpdateWrapper<CouponTemplate> wrapper,
+                                              UpdateRequest req) {
+        boolean changed = false;
         if (req.title() != null) {
             wrapper.set(CouponTemplate::getTitle, requireTitle(req.title()));
             changed = true;
@@ -202,11 +216,16 @@ public class PlatformCouponService {
             wrapper.set(CouponTemplate::getDiscountAmount, req.discountAmount());
             changed = true;
         }
+        return changed;
+    }
+
+    /** 发行与领取规则：发行量（带并发安全条件）、每人限领、有效天数。 */
+    private static boolean applyRuleChanges(LambdaUpdateWrapper<CouponTemplate> wrapper,
+                                            CouponTemplate current, UpdateRequest req) {
+        boolean changed = false;
         if (req.totalCount() != null) {
             requireTotal(req.totalCount());
-            if (current.getIssuedCount() != null && req.totalCount() < current.getIssuedCount()) {
-                throw new BizException(ResultCode.BIZ_ERROR, "发行量不能小于已发放数量");
-            }
+            requireTotalNotBelowIssued(current.getIssuedCount(), req.totalCount());
             // 条件写进 WHERE：并发领取把 issued_count 推高时，这一条会更新 0 行
             wrapper.le(CouponTemplate::getIssuedCount, req.totalCount());
             wrapper.set(CouponTemplate::getTotalCount, req.totalCount());
@@ -222,29 +241,39 @@ public class PlatformCouponService {
             wrapper.set(CouponTemplate::getValidDays, req.validDays());
             changed = true;
         }
-        if (req.status() != null) {
-            requireStatus(req.status());
-            wrapper.set(CouponTemplate::getStatus, req.status());
-            changed = true;
-        }
-        if (!changed) {
-            throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
-        }
+        return changed;
+    }
 
-        if (templateMapper.update(null, wrapper) == 0) {
-            // 0 行只可能是：并发删除 / 已不是平台券 / 发行量条件不满足 / 值未变化
-            CouponTemplate fresh = id == null ? null : templateMapper.selectById(id);
-            if (fresh == null || fresh.getMerchantId() != null) {
-                throw new BizException(ResultCode.NOT_FOUND, "平台券不存在");
-            }
-            if (req.totalCount() != null && fresh.getIssuedCount() != null
-                    && fresh.getIssuedCount() > req.totalCount()) {
-                throw new BizException(ResultCode.BIZ_ERROR, "发行量不能小于已发放数量");
-            }
-            // MySQL 在 useAffectedRows 模式下同值更新会返回 0；这里按当前行返回，不误报失败
-            return PlatformCouponRow.of(fresh);
+    private static boolean applyStatusChange(LambdaUpdateWrapper<CouponTemplate> wrapper,
+                                             UpdateRequest req) {
+        if (req.status() == null) {
+            return false;
         }
-        return PlatformCouponRow.of(requirePlatform(id));
+        requireStatus(req.status());
+        wrapper.set(CouponTemplate::getStatus, req.status());
+        return true;
+    }
+
+    /** 发行量不允许改到已发出数量以下，防止出现负库存。 */
+    private static void requireTotalNotBelowIssued(Integer issuedCount, int newTotal) {
+        if (issuedCount != null && newTotal < issuedCount) {
+            throw new BizException(ResultCode.BIZ_ERROR, "发行量不能小于已发放数量");
+        }
+    }
+
+    /**
+     * 条件 UPDATE 更新 0 行时判断原因：并发删除 / 已不是平台券 / 发行量条件不满足。
+     * MySQL 在 useAffectedRows 模式下同值更新也会返回 0，此时按当前行返回，不误报失败。
+     */
+    private PlatformCouponRow resolveStaleUpdate(Long id, UpdateRequest req) {
+        CouponTemplate fresh = id == null ? null : templateMapper.selectById(id);
+        if (fresh == null || fresh.getMerchantId() != null) {
+            throw new BizException(ResultCode.NOT_FOUND, "平台券不存在");
+        }
+        if (req.totalCount() != null) {
+            requireTotalNotBelowIssued(fresh.getIssuedCount(), req.totalCount());
+        }
+        return PlatformCouponRow.of(fresh);
     }
 
     /** 平台券启停：0 停用 / 1 启用；目标必须是 merchant_id IS NULL 的平台券。 */

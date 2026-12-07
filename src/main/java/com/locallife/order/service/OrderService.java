@@ -1,47 +1,39 @@
 package com.locallife.order.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.locallife.common.api.PageQuery;
-import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.common.id.CanonicalId;
 import com.locallife.common.id.CanonicalIds;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.mapper.UserCouponMapper;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.order.entity.Order;
 import com.locallife.order.entity.OrderItem;
 import com.locallife.order.event.AdminOrderEvent;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.support.OrderItemJson;
-import com.locallife.order.support.OrderNoGenerator;
-import com.locallife.payment.entity.PaymentRefund;
-import com.locallife.payment.mapper.PaymentRefundMapper;
 import com.locallife.product.entity.Product;
-import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
+/**
+ * 订单写路径：落单与关单。
+ * <p>
+ * 查询拆到 {@link OrderQueryService} / {@link OrderSearchService}，报价与金额计算拆到
+ * {@link OrderPricingService}；这里只保留「订单 + 券在同一个分片库里的原子写」：
+ * 下单时锁券插单，取消/超时时改状态、释放券、回补库存。
+ * <p>
+ * 事务边界仍在本类的方法上；跨类拆出来的都是无事务的查询/计算，不会把 {@code @Transactional}
+ * 拆成自调用而失效。
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -52,211 +44,21 @@ public class OrderService {
     public static final int MAX_CART_LINES = 20;
 
     private final OrderMapper orderMapper;
-    private final ProductMapper productMapper;
     private final UserCouponMapper userCouponMapper;
-    private final MerchantMapper merchantMapper;
-    private final PaymentRefundMapper refundMapper;
     private final InventoryService inventoryService;
-    private final OrderUserIndex orderUserIndex;
     private final OrderItemJson orderItemJson;
     private final ApplicationEventPublisher events;
+    private final OrderPricingService orderPricingService;
+    private final OrderQueryService orderQueryService;
+    private final OrderUserIndex orderUserIndex;
 
     @Value("${order.pay-timeout-seconds:900}")
     private long payTimeoutSeconds;
-
-    @Value("${order.max-quantity:9}")
-    private int maxQuantity;
-
-    public PageResult<Order> myOrders(Long userId, Integer status, PageQuery query) {
-        Page<Order> page = orderMapper.selectPage(query.toPage(),
-                new LambdaQueryWrapper<Order>()
-                        .eq(Order::getUserId, userId)
-                        .eq(status != null, Order::getStatus, status)
-                        // id 兜住同一毫秒创建的订单，翻页不重不漏
-                        .orderByDesc(Order::getCreatedAt)
-                        .orderByDesc(Order::getId));
-        // 只给当前页补退款字段：原先是在整表结果上补，分页后没必要也没法一次拿全
-        fillRefundStates(page.getRecords());
-        fillItems(page.getRecords());
-        return PageResult.of(page);
-    }
-
-    public Order detail(Long userId, String orderNo) {
-        Order o = orderMapper.selectOne(new LambdaQueryWrapper<Order>()
-                .eq(Order::getUserId, userId)
-                .eq(Order::getOrderNo, orderNo));
-        if (o == null || !o.getUserId().equals(userId)) {
-            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
-        }
-        fillRefundState(o, findUserRefund(orderNo));
-        return withItems(o);
-    }
-
-    /** 回填解析后的明细；旧单 items_json 为空时回退到 product_id/product_title/quantity。 */
-    public Order withItems(Order order) {
-        if (order != null) {
-            order.setItems(orderItemJson.resolve(order));
-        }
-        return order;
-    }
-
-    private void fillItems(List<Order> orders) {
-        if (orders == null || orders.isEmpty()) {
-            return;
-        }
-        for (Order order : orders) {
-            order.setItems(orderItemJson.resolve(order));
-        }
-    }
 
     public record OrderSearchItem(
             String orderNo, Integer status, String productTitle, String merchantName,
             Integer quantity, BigDecimal payAmount, LocalDateTime createdAt,
             LocalDateTime paidAt, LocalDateTime verifiedAt) {}
-
-    public PageResult<OrderSearchItem> searchMyOrders(
-            Long userId, Integer status, String keyword, String merchantName,
-            LocalDateTime paidFrom, LocalDateTime paidTo, String sort, PageQuery query) {
-        if (status != null && !List.of(10, 20, 30, 40, 50, 60, 70, 80).contains(status)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "订单状态不正确");
-        }
-        if (!"created".equals(sort) && !"paid".equals(sort)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "排序方式不正确");
-        }
-        if (paidFrom != null && paidTo != null && !paidFrom.isBefore(paidTo)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "支付时间范围不正确");
-        }
-
-        String kw = plainText(keyword);
-        String mn = plainText(merchantName);
-
-        // 商家在默认库、订单在分片库，join 会跨数据源。改成两段查：
-        // 先用商家名换出 merchantId 列表（商家表很小），再在订单分片上过滤。
-        List<Long> keywordMerchantIds = kw == null ? List.of() : merchantIdsMatching(kw);
-        List<Long> filterMerchantIds = null;
-        if (mn != null) {
-            filterMerchantIds = merchantIdsMatching(mn);
-            if (filterMerchantIds.isEmpty()) {
-                return new PageResult<>(List.of(), 0, query.pageNo(), query.sizeNo(), false);
-            }
-        }
-
-        boolean paidOrder = "paid".equals(sort);
-        LambdaQueryWrapper<Order> wrapper = new LambdaQueryWrapper<Order>()
-                .eq(Order::getUserId, userId)
-                .eq(status != null, Order::getStatus, status)
-                .in(filterMerchantIds != null, Order::getMerchantId, filterMerchantIds)
-                .ge(paidFrom != null, Order::getPaidAt, paidFrom)
-                .lt(paidTo != null, Order::getPaidAt, paidTo)
-                .isNotNull(paidOrder, Order::getPaidAt);
-        if (kw != null) {
-            wrapper.and(w -> {
-                w.like(Order::getProductTitle, kw);
-                if (!keywordMerchantIds.isEmpty()) {
-                    w.or().in(Order::getMerchantId, keywordMerchantIds);
-                }
-            });
-        }
-        if (paidOrder) {
-            wrapper.orderByDesc(Order::getPaidAt);
-        }
-        wrapper.orderByDesc(Order::getCreatedAt).orderByDesc(Order::getId);
-
-        Page<Order> page = orderMapper.selectPage(query.toPage(), wrapper);
-        Map<Long, String> names = merchantNames(page.getRecords());
-
-        Page<OrderSearchItem> out = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
-        out.setRecords(page.getRecords().stream().map(o -> toSearchItem(o, names)).toList());
-        return PageResult.of(out);
-    }
-
-    private String plainText(String value) {
-        if (!StringUtils.hasText(value)) return null;
-        String text = value.trim();
-        if (text.length() > 100) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return text;
-    }
-
-    /** 按商家名换 id。商家表在默认库，不在分片范围内；加 cap 防止一次带出过多 id。 */
-    private List<Long> merchantIdsMatching(String name) {
-        return merchantMapper.selectList(new LambdaQueryWrapper<Merchant>()
-                        .select(Merchant::getId)
-                        .like(Merchant::getName, name)
-                        .last("LIMIT 500"))
-                .stream().map(Merchant::getId).toList();
-    }
-
-    private Map<Long, String> merchantNames(List<Order> orders) {
-        if (orders == null || orders.isEmpty()) return Map.of();
-        List<Long> ids = orders.stream().map(Order::getMerchantId).distinct().toList();
-        return merchantMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(Merchant::getId, Merchant::getName));
-    }
-
-    private OrderSearchItem toSearchItem(Order o, Map<Long, String> names) {
-        return new OrderSearchItem(o.getOrderNo(), o.getStatus(), o.getProductTitle(),
-                names.get(o.getMerchantId()), o.getQuantity(), o.getPayAmount(),
-                o.getCreatedAt(), o.getPaidAt(), o.getVerifiedAt());
-    }
-
-    /**
-     * 到店券。只认本人订单，状态不再是「已支付」时给出可读的业务错误。
-     * <p>
-     * 历史单可能没有券码（券码是后加的能力），这里如实返回 null 并留一条 warn，
-     * 不回填、不伪造——前端会提示刷新重试，演示用新单即可。
-     */
-    public Voucher voucher(Long userId, String orderNo) {
-        Order o = detail(userId, orderNo);
-        int status = o.getStatus() == null ? 0 : o.getStatus();
-        if (status == Order.WAIT_PAY) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单未支付");
-        }
-        if (status == Order.CANCELLED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已取消");
-        }
-        if (status == Order.TIMEOUT_CLOSED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已超时");
-        }
-        if (status == Order.ABNORMAL) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单异常");
-        }
-        if (status == Order.REFUNDING) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单退款中，券码已失效");
-        }
-        if (status == Order.REFUNDED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单已退款");
-        }
-        // 已核销的券仍要能看：用户到店用完，回来查记录、给店员看核销时间都靠它
-        if (status != Order.PAID && status != Order.VERIFIED) {
-            throw new BizException(ResultCode.BIZ_ERROR, "订单状态不支持查看券码");
-        }
-
-        Merchant merchant = merchantMapper.selectById(o.getMerchantId());
-        if (merchant == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
-        }
-        if (!StringUtils.hasText(o.getVoucherCode())) {
-            log.warn("[到店券] 已支付订单缺少券码 orderNo={}", orderNo);
-        }
-
-        return new Voucher(
-                o.getOrderNo(),
-                StringUtils.hasText(o.getVoucherCode()) ? o.getVoucherCode() : null,
-                o.getStatus(),
-                o.getPaidAt(),
-                o.getVerifiedAt(),
-                o.getProductTitle(),
-                o.getQuantity(),
-                o.getPayAmount(),
-                merchant.getId(),
-                merchant.getName(),
-                merchant.getAddress(),
-                merchant.getPhone(),
-                merchant.getBusinessHours(),
-                VOUCHER_USAGE_NOTE);
-    }
 
     public record Voucher(
             String orderNo,
@@ -319,60 +121,27 @@ public class OrderService {
     public record AmountSnapshot(BigDecimal originalAmount, BigDecimal discountAmount,
                                  BigDecimal payAmount) {}
 
+    /** 锁券结果：券 id 与本次可抵扣金额；没用券时 couponId 为 null、抵扣为 0。 */
+    private record CouponLock(Long couponId, BigDecimal discountAmount) {}
+
+    /** 组装订单行所需字段；参数多且都是订单自身的属性，收成一个私有规格对象。 */
+    private record NewOrderSpec(
+            Long userId,
+            Long merchantId,
+            List<OrderItem> items,
+            BigDecimal originalAmount,
+            BigDecimal discountAmount,
+            BigDecimal payAmount,
+            Long userCouponId,
+            String requestId,
+            String orderNo) {}
+
     /**
-     * 估算报价。规则与 {@link #create} 共用：数量范围、单价 × 数量、券的适用条件；
-     * 区别只在于这里全是读操作，库存和券状态都不会被改写。
-     * <p>
-     * 券不可用时对外只说「优惠券不可用」，不区分不存在与非本人，避免拿券 id 试探归属；
-     * 同时仍返回未用券的价格，让 Agent 能明确告诉用户这张券没抵扣。
+     * 估算报价。字段语义见 {@link Quote}，具体规则在 {@link OrderPricingService#quote}：
+     * 数量范围、单价 × 数量、券的适用条件，与下单路径共用同一套判定。
      */
     public Quote quote(Long userId, Long productId, Integer quantity, Long userCouponId) {
-        int qty = normalizeQuantity(quantity);
-
-        Product product = productMapper.selectById(productId);
-        if (product == null || product.getStatus() == null || product.getStatus() != 1) {
-            throw new BizException(ResultCode.NOT_FOUND, "套餐不存在或已下架");
-        }
-        Merchant merchant = merchantMapper.selectById(product.getMerchantId());
-        if (merchant == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
-        }
-
-        BigDecimal originalAmount = originalAmount(product, qty);
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        boolean couponApplied = false;
-        String couponReason = null;
-        Long appliedCouponId = null;
-
-        if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
-            if (couponIssue(coupon, userId, product, originalAmount) == null) {
-                couponApplied = true;
-                discountAmount = coupon.getDiscountAmount().min(originalAmount);
-                appliedCouponId = coupon.getId();
-            } else {
-                couponReason = "优惠券不可用";
-            }
-        }
-
-        int availableStock = product.getStock() == null ? 0 : product.getStock();
-        BigDecimal payAmount = originalAmount.subtract(discountAmount)
-                .setScale(2, RoundingMode.HALF_UP);
-        return new Quote(
-                product.getId(),
-                product.getTitle(),
-                merchant.getId(),
-                merchant.getName(),
-                qty,
-                originalAmount,
-                discountAmount,
-                payAmount,
-                availableStock >= qty,
-                availableStock,
-                appliedCouponId,
-                couponApplied,
-                couponReason,
-                true);
+        return orderPricingService.quote(userId, productId, quantity, userCouponId);
     }
 
     /**
@@ -386,96 +155,26 @@ public class OrderService {
      * <p>
      * 锁顺序固定为「先商品行（在 deduct 里）、后券行」：一笔订单只碰这两行，顺序一致就不可能成环。
      * 券的「能不能用」全部写在 UPDATE 的 WHERE 里，前面的 select 只负责给出可读的失败原因。
-     *
-     * @param orderNo 由调用方提前生成（含逻辑分片号），扣库存和落单用同一个号
      */
     @Transactional
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId, AmountSnapshot expected, String orderNo) {
-        int qty = normalizeQuantity(quantity);
+    public Order create(PlaceOrderCommand command) {
+        int qty = orderPricingService.normalizeQuantity(command.quantity());
+        Product product = orderPricingService.requireOnSaleProduct(command.productId());
+        OrderItem item = orderPricingService.item(product, qty);
+        BigDecimal originalAmount = item.amount();
 
-        Product product = productMapper.selectById(productId);
-        if (product == null || product.getStatus() == null || product.getStatus() != 1) {
-            throw new BizException(ResultCode.NOT_FOUND, "套餐不存在或已下架");
-        }
-
-        BigDecimal originalAmount = originalAmount(product, qty);
-
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        Long lockedCouponId = null;
-
-        if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
-            CouponIssue issue = couponIssue(coupon, userId, product, originalAmount);
-            if (issue != null) {
-                throw new BizException(ResultCode.BIZ_ERROR, couponMessage(issue, coupon));
-            }
-            if (userCouponMapper.lock(coupon.getId(), userId, orderNo) == 0) {
-                throw new BizException(ResultCode.BIZ_ERROR, "优惠券刚被别的订单占用，请重新选择");
-            }
-            // 券不能把订单减成负数
-            discountAmount = coupon.getDiscountAmount().min(originalAmount);
-            lockedCouponId = coupon.getId();
-        }
-
-        BigDecimal payAmount = originalAmount.subtract(discountAmount)
-                .setScale(2, RoundingMode.HALF_UP);
+        CouponLock coupon = lockCoupon(command.userId(), product.getMerchantId(),
+                command.userCouponId(), originalAmount, command.orderNo());
+        BigDecimal payAmount = orderPricingService.payAmount(originalAmount, coupon.discountAmount());
         // 在扣库存/锁券的同一事务里校验用户确认的金额；不一致时抛异常回滚库存和券
-        requireExpectedAmounts(expected, originalAmount, discountAmount, payAmount);
+        OrderPricingService.requireExpectedAmounts(command.expected(), originalAmount,
+                coupon.discountAmount(), payAmount);
 
         // 单菜品也写 items_json：库存回补/商家详情走同一套明细，旧单仍按摘要字段回退
-        Order order = newOrder(userId, product.getMerchantId(), List.of(item(product, qty)),
-                originalAmount, discountAmount, payAmount, lockedCouponId, requestId, orderNo);
-        orderMapper.insert(order);
-        // 事务提交后由 AdminOrderListener 写管理端全状态索引；写失败只记日志，不影响下单
-        events.publishEvent(AdminOrderEvent.created(order));
-        return order;
-    }
-
-    /**
-     * 购物车报价。校验规则与 {@link #createCart} 共用：行数、数量、商品归属/上架、商家营业。
-     * 只读，不扣库存、不锁券。券不可用时返回 couponApplied=false 和原价，不抛错。
-     */
-    public CartQuote quoteCart(Long userId, Long merchantId, List<CartLine> lines,
-                               Long userCouponId) {
-        List<CartLine> normalized = normalizeCartItems(lines);
-        CartPricing pricing = priceCart(merchantId, normalized);
-
-        BigDecimal originalAmount = pricing.originalAmount();
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        boolean couponApplied = false;
-        String couponReason = null;
-        Long appliedCouponId = null;
-
-        if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
-            if (couponIssue(coupon, userId, merchantId, originalAmount) == null) {
-                couponApplied = true;
-                discountAmount = coupon.getDiscountAmount().min(originalAmount);
-                appliedCouponId = coupon.getId();
-            } else {
-                couponReason = "优惠券不可用";
-            }
-        }
-
-        boolean inStock = pricing.items().stream().allMatch(line -> {
-            Product product = pricing.products().get(line.productId());
-            int stock = product == null || product.getStock() == null ? 0 : product.getStock();
-            return stock >= line.quantity();
-        });
-        BigDecimal payAmount = originalAmount.subtract(discountAmount)
-                .setScale(2, RoundingMode.HALF_UP);
-        return new CartQuote(
-                pricing.merchant().getId(),
-                pricing.merchant().getName(),
-                pricing.items(),
-                originalAmount,
-                discountAmount,
-                payAmount,
-                inStock,
-                couponApplied,
-                couponReason,
-                appliedCouponId);
+        Order order = newOrder(new NewOrderSpec(command.userId(), product.getMerchantId(),
+                List.of(item), originalAmount, coupon.discountAmount(), payAmount,
+                coupon.couponId(), command.requestId(), command.orderNo()));
+        return insertAndPublish(order);
     }
 
     /**
@@ -485,172 +184,81 @@ public class OrderService {
      * 金额在事务里按当前商品重新计算，并和用户确认的快照比对，防止报价后改价。
      */
     @Transactional
-    public Order createCart(Long userId, Long merchantId, List<CartLine> lines, Long userCouponId,
-                            String requestId, AmountSnapshot expected, String orderNo) {
-        List<CartLine> normalized = normalizeCartItems(lines);
-        CartPricing pricing = priceCart(merchantId, normalized);
+    public Order createCart(PlaceCartOrderCommand command) {
+        List<CartLine> lines = orderPricingService.normalizeCartItems(command.lines());
+        OrderPricingService.CartPricing pricing =
+                orderPricingService.priceCart(command.merchantId(), lines);
+
         BigDecimal originalAmount = pricing.originalAmount();
+        CouponLock coupon = lockCoupon(command.userId(), command.merchantId(),
+                command.userCouponId(), originalAmount, command.orderNo());
+        BigDecimal payAmount = orderPricingService.payAmount(originalAmount, coupon.discountAmount());
+        OrderPricingService.requireExpectedAmounts(command.expected(), originalAmount,
+                coupon.discountAmount(), payAmount);
 
-        BigDecimal discountAmount = BigDecimal.ZERO;
-        Long lockedCouponId = null;
-
-        if (userCouponId != null) {
-            UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
-            CouponIssue issue = couponIssue(coupon, userId, merchantId, originalAmount);
-            if (issue != null) {
-                throw new BizException(ResultCode.BIZ_ERROR, couponMessage(issue, coupon));
-            }
-            if (userCouponMapper.lock(coupon.getId(), userId, orderNo) == 0) {
-                throw new BizException(ResultCode.BIZ_ERROR, "优惠券刚被别的订单占用，请重新选择");
-            }
-            // 券不能把订单减成负数
-            discountAmount = coupon.getDiscountAmount().min(originalAmount);
-            lockedCouponId = coupon.getId();
-        }
-
-        BigDecimal payAmount = originalAmount.subtract(discountAmount)
-                .setScale(2, RoundingMode.HALF_UP);
-        requireExpectedAmounts(expected, originalAmount, discountAmount, payAmount);
-
-        Order order = newOrder(userId, merchantId, pricing.items(), originalAmount,
-                discountAmount, payAmount, lockedCouponId, requestId, orderNo);
-        orderMapper.insert(order);
+        Order order = newOrder(new NewOrderSpec(command.userId(), command.merchantId(),
+                pricing.items(), originalAmount, coupon.discountAmount(), payAmount,
+                coupon.couponId(), command.requestId(), command.orderNo()));
         // 购物车与单菜品走同一条事件：管理端索引按 order_no upsert，重复事件不会多行
+        return insertAndPublish(order);
+    }
+
+    /**
+     * 锁券并把「能不能用」的判定落到订单上。
+     * <p>
+     * 券的可用性由 {@link OrderPricingService#checkCoupon} 先给出可读原因，真正的互斥仍靠
+     * UPDATE 里的条件：并发订单同时读到可用，只有一个能把状态从 0 改成 1。
+     */
+    private CouponLock lockCoupon(Long userId, Long merchantId, Long userCouponId,
+                                  BigDecimal originalAmount, String orderNo) {
+        if (userCouponId == null) {
+            return new CouponLock(null, BigDecimal.ZERO);
+        }
+        UserCoupon coupon = userCouponMapper.selectOwned(userId, userCouponId);
+        OrderPricingService.CouponIssue issue =
+                orderPricingService.checkCoupon(coupon, userId, merchantId, originalAmount);
+        if (issue != null) {
+            throw new BizException(ResultCode.BIZ_ERROR,
+                    orderPricingService.couponMessage(issue, coupon));
+        }
+        if (userCouponMapper.lock(coupon.getId(), userId, orderNo) == 0) {
+            throw new BizException(ResultCode.BIZ_ERROR, "优惠券刚被别的订单占用，请重新选择");
+        }
+        // 券不能把订单减成负数
+        return new CouponLock(coupon.getId(), coupon.getDiscountAmount().min(originalAmount));
+    }
+
+    /** 插单并发布管理端索引事件；事件在事务提交后由监听器消费，写失败只记日志。 */
+    private Order insertAndPublish(Order order) {
+        orderMapper.insert(order);
+        // 事务提交后由 AdminOrderListener 写管理端全状态索引；写失败只记日志，不影响下单
         events.publishEvent(AdminOrderEvent.created(order));
         return order;
     }
 
-    /**
-     * 校验并在下单前确认这组菜可以结算（商品存在/上架、属于该商家、商家营业）。
-     * {@code OrderCreateService} 在扣库存前先调一次，避免扣到一半才发现跨商家或店铺停业。
-     */
-    public void requireCartSellable(Long merchantId, List<CartLine> normalizedLines) {
-        priceCart(merchantId, normalizedLines);
-    }
-
-    /**
-     * 归一化购物车结算行：非空、最多 {@value #MAX_CART_LINES} 行、商品不重复、
-     * 数量在 1–{@code order.max-quantity} 之间。保持请求里的顺序（明细和摘要按用户选择展示），
-     * 扣库存时由调用方另排成 productId 升序，避免并发订单以相反顺序锁商品行。
-     */
-    public List<CartLine> normalizeCartItems(List<CartLine> lines) {
-        if (lines == null || lines.isEmpty()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "请选择商品");
-        }
-        if (lines.size() > MAX_CART_LINES) {
-            throw new BizException(ResultCode.PARAM_ERROR,
-                    "一次最多结算 " + MAX_CART_LINES + " 件商品");
-        }
-        Set<Long> seen = new HashSet<>();
-        List<CartLine> normalized = new ArrayList<>(lines.size());
-        for (CartLine line : lines) {
-            if (line == null || line.productId() == null) {
-                throw new BizException(ResultCode.PARAM_ERROR, "缺少商品");
-            }
-            if (!seen.add(line.productId())) {
-                throw new BizException(ResultCode.PARAM_ERROR, "商品重复，请合并数量");
-            }
-            normalized.add(new CartLine(line.productId(), normalizeQuantity(line.quantity())));
-        }
-        return normalized;
-    }
-
-    /**
-     * 校验用户确认的金额与当前计算金额一致。expected 为空时跳过校验；只校验非空字段。
-     */
-    public static void requireExpectedAmounts(AmountSnapshot expected, BigDecimal originalAmount,
-                                              BigDecimal discountAmount, BigDecimal payAmount) {
-        if (expected == null) {
-            return;
-        }
-        requireSameAmount(expected.originalAmount(), originalAmount, "价格已变化，请重新确认");
-        requireSameAmount(expected.discountAmount(), discountAmount, "优惠已变化，请重新确认");
-        requireSameAmount(expected.payAmount(), payAmount, "价格已变化，请重新确认");
-    }
-
-    private static void requireSameAmount(BigDecimal expected, BigDecimal actual, String message) {
-        if (expected != null && (actual == null || expected.compareTo(actual) != 0)) {
-            throw new BizException(ResultCode.BIZ_ERROR, message);
-        }
-    }
-
-    public int normalizeQuantity(Integer quantity) {
-        int qty = quantity == null ? 1 : quantity;
-        if (qty < 1 || qty > maxQuantity) {
-            throw new BizException(ResultCode.PARAM_ERROR, "购买数量需在 1–" + maxQuantity + " 之间");
-        }
-        return qty;
-    }
-
-    /** 购物车价格计算结果的内部快照：商家、明细、总额和商品行（算库存用）。 */
-    private record CartPricing(Merchant merchant, List<OrderItem> items,
-                               BigDecimal originalAmount, Map<Long, Product> products) {}
-
-    /**
-     * 读取商家和商品，校验归属/上架/营业，按当前售价生成明细。
-     * 下单和报价共用，保证两边对「能不能买」的判断一致。
-     */
-    private CartPricing priceCart(Long merchantId, List<CartLine> lines) {
-        if (merchantId == null) {
-            throw new BizException(ResultCode.PARAM_ERROR, "缺少商家");
-        }
-        Merchant merchant = merchantMapper.selectById(merchantId);
-        if (merchant == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
-        }
-        if (merchant.getStatus() == null || merchant.getStatus() != 1
-                || merchant.getOpenStatus() == null || merchant.getOpenStatus() != 1) {
-            throw new BizException(ResultCode.BIZ_ERROR, "商家暂停营业");
-        }
-
-        List<Long> productIds = lines.stream().map(CartLine::productId).toList();
-        Map<Long, Product> products = productMapper.selectBatchIds(productIds).stream()
-                .collect(Collectors.toMap(Product::getId, p -> p));
-
-        List<OrderItem> items = new ArrayList<>(lines.size());
-        BigDecimal originalAmount = BigDecimal.ZERO;
-        for (CartLine line : lines) {
-            Product product = products.get(line.productId());
-            if (product == null || product.getStatus() == null || product.getStatus() != 1) {
-                throw new BizException(ResultCode.NOT_FOUND, "套餐不存在或已下架");
-            }
-            if (!merchantId.equals(product.getMerchantId())) {
-                throw new BizException(ResultCode.PARAM_ERROR, "商品不属于该商家，请按商家分别结算");
-            }
-            OrderItem item = item(product, line.quantity());
-            items.add(item);
-            originalAmount = originalAmount.add(item.amount());
-        }
-        return new CartPricing(merchant, List.copyOf(items),
-                originalAmount.setScale(2, RoundingMode.HALF_UP), products);
-    }
-
     /** 组装订单行：汇总字段取第一件/总数量，明细写 items_json。 */
-    private Order newOrder(Long userId, Long merchantId, List<OrderItem> items,
-                           BigDecimal originalAmount, BigDecimal discountAmount,
-                           BigDecimal payAmount, Long userCouponId, String requestId,
-                           String orderNo) {
-        if (items == null || items.isEmpty()) {
+    private Order newOrder(NewOrderSpec spec) {
+        if (spec.items() == null || spec.items().isEmpty()) {
             throw new BizException(ResultCode.PARAM_ERROR, "请选择商品");
         }
-        int totalQuantity = items.stream().mapToInt(OrderItem::quantity).sum();
-        OrderItem first = items.get(0);
+        int totalQuantity = spec.items().stream().mapToInt(OrderItem::quantity).sum();
+        OrderItem first = spec.items().get(0);
 
         Order order = new Order();
-        order.setOrderNo(orderNo);
-        order.setUserId(userId);
-        order.setMerchantId(merchantId);
+        order.setOrderNo(spec.orderNo());
+        order.setUserId(spec.userId());
+        order.setMerchantId(spec.merchantId());
         order.setProductId(first.productId());
-        order.setProductTitle(summary(first.productTitle(), items.size(), totalQuantity));
+        order.setProductTitle(summary(first.productTitle(), spec.items().size(), totalQuantity));
         order.setQuantity(totalQuantity);
-        order.setItemsJson(orderItemJson.write(items));
-        order.setItems(items);
-        order.setOriginalAmount(originalAmount);
-        order.setDiscountAmount(discountAmount);
-        order.setPayAmount(payAmount);
-        order.setUserCouponId(userCouponId);
+        order.setItemsJson(orderItemJson.write(spec.items()));
+        order.setItems(spec.items());
+        order.setOriginalAmount(spec.originalAmount());
+        order.setDiscountAmount(spec.discountAmount());
+        order.setPayAmount(spec.payAmount());
+        order.setUserCouponId(spec.userCouponId());
         // 兜底：即使绕过 OrderCreateService 直接调用，也保证落库的是 canonical requestId
-        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
+        CanonicalId canonicalRequestId = CanonicalIds.optional(spec.requestId(), "requestId");
         order.setRequestId(canonicalRequestId == null ? null : canonicalRequestId.value());
         order.setStatus(Order.WAIT_PAY);
         order.setPayDeadline(LocalDateTime.now().plusSeconds(payTimeoutSeconds));
@@ -675,95 +283,11 @@ public class OrderService {
         return head + suffix;
     }
 
-    /** 单件明细：价格与金额都按下单时的商品售价计算。 */
-    private OrderItem item(Product product, int quantity) {
-        BigDecimal amount = product.getSalePrice()
-                .multiply(BigDecimal.valueOf(quantity))
-                .setScale(2, RoundingMode.HALF_UP);
-        return new OrderItem(product.getId(), product.getTitle(),
-                product.getSalePrice(), quantity, amount);
-    }
-
-    private BigDecimal originalAmount(Product product, int quantity) {
-        return product.getSalePrice()
-                .multiply(BigDecimal.valueOf(quantity))
-                .setScale(2, RoundingMode.HALF_UP);
-    }
-
-    /** 券不可用的原因；null 表示可用。下单和报价共用同一套判定顺序。 */
-    private enum CouponIssue {
-        MISSING,
-        NOT_OWNER,
-        NOT_UNUSED,
-        EXPIRED,
-        MERCHANT_MISMATCH,
-        BELOW_THRESHOLD
-    }
-
-    /**
-     * 单菜品路径的券判定：商家取自商品，行为与改造前一致。
-     * 购物车路径直接传 merchantId，复用同一套规则。
-     */
-    private CouponIssue couponIssue(UserCoupon coupon, Long userId, Product product,
-                                    BigDecimal originalAmount) {
-        return couponIssue(coupon, userId, product.getMerchantId(), originalAmount);
-    }
-
-    /**
-     * 校验券能否用于这笔订单。单菜品路径的商家取自商品，购物车路径直接传结算商家，
-     * 两条路径共用同一套规则，避免平台券只通了一条路。
-     */
-    private CouponIssue couponIssue(UserCoupon coupon, Long userId, Long merchantId,
-                                    BigDecimal originalAmount) {
-        if (coupon == null) {
-            return CouponIssue.MISSING;
-        }
-        if (!coupon.getUserId().equals(userId)) {
-            return CouponIssue.NOT_OWNER;
-        }
-        if (coupon.getStatus() == null || coupon.getStatus() != 0) {
-            return CouponIssue.NOT_UNUSED;
-        }
-        if (coupon.getExpireAt() == null || coupon.getExpireAt().isBefore(LocalDateTime.now())) {
-            return CouponIssue.EXPIRED;
-        }
-        if (!appliesToMerchant(coupon, merchantId)) {
-            return CouponIssue.MERCHANT_MISMATCH;
-        }
-        if (coupon.getThresholdAmount() != null
-                && coupon.getThresholdAmount().compareTo(originalAmount) > 0) {
-            return CouponIssue.BELOW_THRESHOLD;
-        }
-        return null;
-    }
-
-    /**
-     * 券是否适用于订单商家：平台券（{@code user_coupon.merchant_id} 为 NULL）适用于任意商家，
-     * 商家券仍必须与订单商家一致。单菜品和购物车两条下单路径都走这里。
-     */
-    private static boolean appliesToMerchant(UserCoupon coupon, Long merchantId) {
-        return coupon.getMerchantId() == null || coupon.getMerchantId().equals(merchantId);
-    }
-
-    /**
-     * 下单侧的券错误文案。不存在与不是本人统一成「优惠券不可用」，
-     * 不让调用方靠错误信息区分「这张券不存在」和「这张券是别人的」。
-     */
-    private String couponMessage(CouponIssue issue, UserCoupon coupon) {
-        return switch (issue) {
-            case MISSING, NOT_OWNER -> "优惠券不可用";
-            case NOT_UNUSED -> "优惠券已被使用或已锁定";
-            case EXPIRED -> "优惠券已过期";
-            case MERCHANT_MISMATCH -> "该券不适用于此商家";
-            case BELOW_THRESHOLD -> "未满 " + coupon.getThresholdAmount() + " 元，无法使用该券";
-        };
-    }
-
     /** 取消：条件更新做守卫，影响行数为 0 就是状态不允许 */
     @Transactional
     public void cancel(Long userId, String orderNo) {
-        Order o = detail(userId, orderNo);
-        if (!close(o, Order.CANCELLED, false)) {
+        Order order = orderQueryService.detail(userId, orderNo);
+        if (!close(order, Order.CANCELLED, false)) {
             throw new BizException(ResultCode.BIZ_ERROR, "订单当前状态不允许取消");
         }
     }
@@ -847,42 +371,5 @@ public class OrderService {
                 .eq(UserCoupon::getStatus, UserCoupon.LOCKED)
                 .set(UserCoupon::getOrderNo, null)
                 .setSql("status = CASE WHEN expire_at <= NOW() THEN 3 ELSE 0 END"));
-    }
-
-    /** 列表一次批量取退款状态，避免每张订单各查一次。 */
-    private void fillRefundStates(List<Order> orders) {
-        if (orders == null || orders.isEmpty()) {
-            return;
-        }
-        List<String> orderNos = orders.stream().map(Order::getOrderNo).toList();
-        List<PaymentRefund> refunds = refundMapper.selectList(new LambdaQueryWrapper<PaymentRefund>()
-                .in(PaymentRefund::getOrderNo, orderNos)
-                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
-                .orderByDesc(PaymentRefund::getId));
-        Map<String, PaymentRefund> latestByOrder = new HashMap<>();
-        for (PaymentRefund refund : refunds) {
-            latestByOrder.putIfAbsent(refund.getOrderNo(), refund);
-        }
-        for (Order order : orders) {
-            fillRefundState(order, latestByOrder.get(order.getOrderNo()));
-        }
-    }
-
-    private void fillRefundState(Order order, PaymentRefund refund) {
-        if (order == null || refund == null) {
-            return;
-        }
-        order.setRefundStatus(refund.getStatus());
-        order.setRefundReason(refund.getReason());
-        order.setRefundedAt(refund.getRefundedAt());
-        order.setRefundLastError(refund.getLastError());
-    }
-
-    private PaymentRefund findUserRefund(String orderNo) {
-        return refundMapper.selectOne(new LambdaQueryWrapper<PaymentRefund>()
-                .eq(PaymentRefund::getOrderNo, orderNo)
-                .eq(PaymentRefund::getReason, PaymentRefund.REASON_USER_CANCEL)
-                .orderByDesc(PaymentRefund::getId)
-                .last("LIMIT 1"));
     }
 }

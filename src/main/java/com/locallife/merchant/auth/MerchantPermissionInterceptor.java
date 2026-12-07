@@ -70,12 +70,21 @@ public class MerchantPermissionInterceptor implements HandlerInterceptor {
         if ("GET".equals(method)) return true;
 
         // 非 GET 默认店长专属，只有下面三条例外可以给店员
-        if ("POST".equals(method) && "/api/merchant/verify".equals(path)) return true;
-        if ("PATCH".equals(method) && MATCHER.match(PRODUCT_STATUS_PATH, path)) return true;
-        if ("PUT".equals(method) && "/api/merchant/auth/password".equals(path)) return true;
+        if (isStaffWritable(method, path)) return true;
 
         // 未知的非 GET（含后续新增的写接口）一律按店长专属处理
         throw forbidden();
+    }
+
+    /**
+     * 店员被允许的三类写操作：核销、菜品上/下架、改自己的密码。
+     * 通知已读在上面的整段前缀里放行，不在这里重复。
+     */
+    private static boolean isStaffWritable(String method, String path) {
+        if ("POST".equals(method) && "/api/merchant/verify".equals(path)) return true;
+        if ("PATCH".equals(method) && MATCHER.match(PRODUCT_STATUS_PATH, path)) return true;
+        if ("PUT".equals(method) && "/api/merchant/auth/password".equals(path)) return true;
+        return false;
     }
 
     private static boolean matchesAny(String path, List<String> patterns) {

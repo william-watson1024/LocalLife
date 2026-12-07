@@ -124,31 +124,63 @@ public class CouponService {
         // 先限流、再扣发行量：被频控挡下的请求连库存都不该碰
         abuseGuard.checkCouponReceive(userId);
 
+        CouponTemplate tpl = requireOnShelfTemplate(templateId);
+        requireDirectClaimMode(tpl);
+
+        deductIssuedCount(templateId);
+        requireUserLimitNotReached(userId, templateId, resolvePerUserLimit(tpl));
+
+        UserCoupon uc = buildUserCoupon(userId, templateId, tpl);
+        userCouponMapper.insert(uc);
+        // 提交之后（AFTER_COMMIT）给用户写「券到账」站内通知；回滚则不会有通知。
+        // 通知是旁路：监听器内部吞异常，不影响本次领券。
+        events.publishEvent(new CouponIssuedEvent(userId, uc.getId(), templateId, tpl.getTitle()));
+        return uc;
+    }
+
+    /** 模板必须存在且已上架；不存在与未上架统一按「券不存在」处理。 */
+    private CouponTemplate requireOnShelfTemplate(Long templateId) {
         CouponTemplate tpl = templateMapper.selectById(templateId);
         if (tpl == null || tpl.getStatus() == null || tpl.getStatus() != 1) {
             throw new BizException(ResultCode.NOT_FOUND, "coupon not found");
         }
+        return tpl;
+    }
+
+    /** 秒杀券与定向券不能走普通领取入口，必须由各自渠道发放。 */
+    private static void requireDirectClaimMode(CouponTemplate tpl) {
         if (Integer.valueOf(2).equals(tpl.getSaleMode())) {
             throw new BizException(ResultCode.BIZ_ERROR, "该券为秒杀券，请到券页抢购");
         }
         if (Integer.valueOf(3).equals(tpl.getSaleMode())) {
             throw new BizException(ResultCode.BIZ_ERROR, "该券为定向券，仅由商家发放");
         }
+    }
 
-        int affected = templateMapper.deductIssuedCount(templateId);
-        if (affected == 0) {
+    /** 先锁模板行扣发行量；扣减 0 行说明已抢光。 */
+    private void deductIssuedCount(Long templateId) {
+        if (templateMapper.deductIssuedCount(templateId) == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "sold out");
         }
+    }
 
-        int limit = tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1
+    private static int resolvePerUserLimit(CouponTemplate tpl) {
+        return tpl.getPerUserLimit() == null || tpl.getPerUserLimit() < 1
                 ? 1 : tpl.getPerUserLimit();
+    }
+
+    /** 用当前读统计已领数量，达到限领数则拒绝，触发整个事务回滚。 */
+    private void requireUserLimitNotReached(Long userId, Long templateId, int limit) {
         Long owned = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
                 .eq(UserCoupon::getUserId, userId)
                 .eq(UserCoupon::getTemplateId, templateId));
         if (owned != null && owned >= limit) {
             throw new BizException(ResultCode.BIZ_ERROR, "最多领取 " + limit + " 张");
         }
+    }
 
+    /** 按模板快照生成待领取的券，有效期从领取时刻起算。 */
+    private static UserCoupon buildUserCoupon(Long userId, Long templateId, CouponTemplate tpl) {
         UserCoupon uc = new UserCoupon();
         uc.setUserId(userId);
         uc.setTemplateId(templateId);
@@ -157,10 +189,6 @@ public class CouponService {
         uc.setDiscountAmount(tpl.getDiscountAmount());
         uc.setStatus(0);
         uc.setExpireAt(LocalDateTime.now().plusDays(tpl.getValidDays()));
-        userCouponMapper.insert(uc);
-        // 提交之后（AFTER_COMMIT）给用户写「券到账」站内通知；回滚则不会有通知。
-        // 通知是旁路：监听器内部吞异常，不影响本次领券。
-        events.publishEvent(new CouponIssuedEvent(userId, uc.getId(), templateId, tpl.getTitle()));
         return uc;
     }
 }

@@ -8,7 +8,6 @@ import com.locallife.common.id.CanonicalIds;
 import com.locallife.order.entity.Order;
 import com.locallife.order.mapper.OrderMapper;
 import com.locallife.order.mq.OrderTimeoutPublisher;
-import com.locallife.order.support.OrderIdempotencyCache;
 import com.locallife.order.support.OrderNoGenerator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +22,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.UUID;
 
 /**
  * 下单入口：Redis 查结果 → 请求认领 → 用户锁与待支付上限 → 事务下单，失败后查原单。
@@ -35,6 +33,9 @@ import java.util.UUID;
  * Redis 读取、认领及用户锁获取失败时，暂时拒绝新下单。已提交订单的缓存回填失败仅记录日志，
  * 处理中短租期到期后可从数据库找回原单。数据库联合唯一键继续限制重复落单。
  * 用户锁覆盖待支付计数和事务提交，持锁时由 Redisson 看门狗续期，finally 释放。
+ * <p>
+ * 这里只编排「幂等 + 库存 + 落单」的顺序，Redis 幂等细节在 {@link OrderIdempotencyGuard}，
+ * 参数校验与金额计算在 {@link OrderPricingService}，订单/券的原子写仍由 {@link OrderService} 完成。
  */
 @Slf4j
 @Service
@@ -44,8 +45,10 @@ public class OrderCreateService {
     private static final String PENDING_LOCK_PREFIX = "lock:order:pending:";
 
     private final OrderService orderService;
+    private final OrderQueryService orderQueryService;
+    private final OrderPricingService orderPricingService;
+    private final OrderIdempotencyGuard idempotencyGuard;
     private final OrderMapper orderMapper;
-    private final OrderIdempotencyCache idempotency;
     private final OrderTimeoutPublisher timeoutPublisher;
     private final RedissonClient redisson;
     private final InventoryService inventoryService;
@@ -55,6 +58,9 @@ public class OrderCreateService {
     /** 落单结果：{@code fresh=false} 表示这单本来就存在，本次扣的库存要退回去。 */
     private record Created(Order order, boolean fresh) {}
 
+    /** 一次请求的幂等上下文：命中原单时 completed 非空，否则继续走 claim + 下单。 */
+    private record Started(OrderIdempotencyGuard.Token token, Order completed) {}
+
     @Value("${abuse.pending-orders.max:3}")
     private int maxPendingOrders;
 
@@ -62,76 +68,16 @@ public class OrderCreateService {
      * @param expected 用户确认时看到的金额；非空时 Service 会在落库事务里校验，
      *                 防止报价与建单之间改价。
      */
-    public Order create(Long userId, Long productId, Integer quantity, Long userCouponId,
-                        String requestId, OrderService.AmountSnapshot expected) {
-        // requestId 是 Redis 幂等 key + MySQL uk_user_request 的唯一键；
-        // 必须在两个存储之前统一成 canonical 小写，否则大小写变化会被当成新请求重复预扣。
-        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
-        String requestIdValue = canonicalRequestId == null ? null : canonicalRequestId.value();
-        String key = canonicalRequestId == null
-                ? null : idempotency.key(userId, canonicalRequestId);
-
-        // 1. 先读 Redis。处理中直接返回提示，已完成按订单号读取原单。
-        if (key != null) {
-            Order cached = cachedOrder(userId, key);
-            if (cached != null) {
-                requireExpected(expected, cached);
-                return orderService.withItems(cached);
-            }
+    public Order create(OrderCreateCommand command) {
+        Started started = start(command.userId(), command.requestId(), command.expected());
+        if (started.completed() != null) {
+            return started.completed();
         }
-
-        // 2. 缓存未命中直接原子认领，正常新单不预查持久幂等键。
-        String owner = OrderIdempotencyCache.PENDING + ":" + UUID.randomUUID();
-        if (key != null && !claim(key, owner)) {
-            Order cached = cachedOrder(userId, key);
-            if (cached == null) throw processing();
-            requireExpected(expected, cached);
-            return orderService.withItems(cached);
-        }
-
         try {
-            // 3. 按用户加锁，保护待支付检查、库存扣减、事务执行和失败后的结果恢复。
-            // 不等待竞争者释放锁，省略固定租期以启用看门狗续期。
-            int qty = orderService.normalizeQuantity(quantity);
-            String orderNo = orderNoGenerator.next(userId);
-
-            RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
-            requirePendingOrderLock(lock);
-            Order order;
-            try {
-                // 4. 先扣库存（独立事务，立即提交），再落单（另一个独立事务）。
-                // 顺序不能反：先落单最坏是「钱收了没货」，先扣库存最坏是「少卖一份」，后者能对账修。
-                requirePendingOrdersBelow(userId);
-                inventoryService.deduct(productId, qty);
-                Created created;
-                try {
-                    created = createWithFailureFallback(userId, productId, quantity, userCouponId,
-                            requestIdValue, expected, orderNo);
-                } catch (RuntimeException e) {
-                    // 落单失败：把刚扣的库存退回去，再把原始异常抛出去
-                    releaseStockQuietly(orderNo, productId, qty, "ORDER_CREATE_FAILED");
-                    throw e;
-                }
-                if (!created.fresh()) {
-                    // 这单本该由更早的请求创建，本次扣的库存是多的，退回去
-                    releaseStockQuietly(orderNo, productId, qty, "DUPLICATE_REQUEST");
-                }
-                order = created.order();
-                // 订单号 -> user_id 索引：支付回调、退款、关单只有单号，靠它找回分片键
-                orderUserIndex.remember(order.getOrderNo(), order.getUserId());
-                if (key != null) markDone(order);
-            } finally {
-                unlockPendingOrderLock(lock);
-            }
-
-            // 5. 提交事务并释放用户锁后确认库存、安排超时关单，到期时仍待支付才关单。
-            // 发布器处理发送异常，漏发的订单由定时扫描兜底。
-            inventoryService.confirm(order.getOrderNo());
-            timeoutPublisher.scheduleClose(order);
-            return orderService.withItems(order);
+            return createNewOrder(command, started.token());
         } catch (RuntimeException e) {
             // 这次没下成，把认领还回去，让用户能用同一个 requestId 重试
-            if (key != null) release(key, owner);
+            idempotencyGuard.release(started.token());
             throw e;
         }
     }
@@ -144,82 +90,153 @@ public class OrderCreateService {
      * 区别只在库存从「一件」变成「多件」：任一件扣减失败，已扣的全部退回；
      * 订单事务失败或命中幂等原单时，同样退回本次多扣的全部库存。
      */
-    public Order createCart(Long userId, Long merchantId, List<OrderService.CartLine> items,
-                            Long userCouponId, String requestId,
-                            OrderService.AmountSnapshot expected) {
-        CanonicalId canonicalRequestId = CanonicalIds.optional(requestId, "requestId");
-        String requestIdValue = canonicalRequestId == null ? null : canonicalRequestId.value();
-        String key = canonicalRequestId == null
-                ? null : idempotency.key(userId, canonicalRequestId);
-
-        if (key != null) {
-            Order cached = cachedOrder(userId, key);
-            if (cached != null) {
-                requireExpected(expected, cached);
-                return orderService.withItems(cached);
-            }
+    public Order createCart(CartCreateCommand command) {
+        Started started = start(command.userId(), command.requestId(), command.expected());
+        if (started.completed() != null) {
+            return started.completed();
         }
-
-        String owner = OrderIdempotencyCache.PENDING + ":" + UUID.randomUUID();
-        if (key != null && !claim(key, owner)) {
-            Order cached = cachedOrder(userId, key);
-            if (cached == null) throw processing();
-            requireExpected(expected, cached);
-            return orderService.withItems(cached);
-        }
-
         try {
-            // 结构和数量先归一化；此时还没落库、没扣库存，参数错误直接失败即可
-            List<OrderService.CartLine> lines = orderService.normalizeCartItems(items);
-            // 明细保留用户选择顺序，扣库存按 productId 升序：两笔并发订单锁商品行的顺序一致，不会成环
-            List<OrderService.CartLine> deductOrder = new ArrayList<>(lines);
-            deductOrder.sort(Comparator.comparing(OrderService.CartLine::productId));
-            String orderNo = orderNoGenerator.next(userId);
-
-            RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + userId);
-            requirePendingOrderLock(lock);
-            Order order;
-            try {
-                requirePendingOrdersBelow(userId);
-                // 扣库存前校验商品归属/上架与商家营业，避免扣到一半才发现不能结算
-                orderService.requireCartSellable(merchantId, lines);
-
-                List<OrderService.CartLine> deducted = new ArrayList<>(deductOrder.size());
-                try {
-                    for (OrderService.CartLine line : deductOrder) {
-                        inventoryService.deduct(line.productId(), line.quantity());
-                        deducted.add(line);
-                    }
-                } catch (RuntimeException e) {
-                    releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
-                    throw e;
-                }
-
-                Created created;
-                try {
-                    created = createCartWithFailureFallback(userId, merchantId, lines, userCouponId,
-                            requestIdValue, expected, orderNo);
-                } catch (RuntimeException e) {
-                    releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
-                    throw e;
-                }
-                if (!created.fresh()) {
-                    releaseCartStockQuietly(orderNo, deducted, "DUPLICATE_REQUEST");
-                }
-                order = created.order();
-                orderUserIndex.remember(order.getOrderNo(), order.getUserId());
-                if (key != null) markDone(order);
-            } finally {
-                unlockPendingOrderLock(lock);
-            }
-
-            inventoryService.confirm(order.getOrderNo());
-            timeoutPublisher.scheduleClose(order);
-            return orderService.withItems(order);
+            return createNewCartOrder(command, started.token());
         } catch (RuntimeException e) {
-            if (key != null) release(key, owner);
+            idempotencyGuard.release(started.token());
             throw e;
         }
+    }
+
+    /**
+     * 幂等起手：先看 Redis 是否已有结果；没有则原子认领，认领失败说明另一个请求在跑，
+     * 再读一次缓存，确实没有才按「处理中」拒绝。缓存未命中直接认领，正常新单不预查持久幂等键。
+     */
+    private Started start(Long userId, String requestId, OrderService.AmountSnapshot expected) {
+        OrderIdempotencyGuard.Token token = idempotencyGuard.begin(userId, requestId);
+        Order completed = completedOrder(userId, token, expected);
+        if (completed != null) {
+            return new Started(token, completed);
+        }
+        if (token.key() != null && !idempotencyGuard.claim(token)) {
+            Order claimed = completedOrder(userId, token, expected);
+            if (claimed == null) {
+                throw OrderIdempotencyGuard.processing();
+            }
+            return new Started(token, claimed);
+        }
+        return new Started(token, null);
+    }
+
+    private Order completedOrder(Long userId, OrderIdempotencyGuard.Token token,
+                                 OrderService.AmountSnapshot expected) {
+        Order cached = idempotencyGuard.cachedOrder(userId, token.key());
+        if (cached == null) {
+            return null;
+        }
+        requireExpected(expected, cached);
+        return orderQueryService.withItems(cached);
+    }
+
+    private Order createNewOrder(OrderCreateCommand command, OrderIdempotencyGuard.Token token) {
+        int qty = orderPricingService.normalizeQuantity(command.quantity());
+        String orderNo = orderNoGenerator.next(command.userId());
+
+        RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + command.userId());
+        requirePendingOrderLock(lock);
+        Order order;
+        try {
+            // 先扣库存（独立事务，立即提交），再落单（另一个独立事务）。
+            // 顺序不能反：先落单最坏是「钱收了没货」，先扣库存最坏是「少卖一份」，后者能对账修。
+            requirePendingOrdersBelow(command.userId());
+            order = deductAndCreate(command, token, orderNo, qty);
+            // 订单号 -> user_id 索引：支付回调、退款、关单只有单号，靠它找回分片键
+            orderUserIndex.remember(order.getOrderNo(), order.getUserId());
+            idempotencyGuard.complete(token, order);
+        } finally {
+            unlockPendingOrderLock(lock);
+        }
+
+        // 提交事务并释放用户锁后确认库存、安排超时关单，到期时仍待支付才关单。
+        // 发布器处理发送异常，漏发的订单由定时扫描兜底。
+        inventoryService.confirm(order.getOrderNo());
+        timeoutPublisher.scheduleClose(order);
+        return orderQueryService.withItems(order);
+    }
+
+    private Order deductAndCreate(OrderCreateCommand command, OrderIdempotencyGuard.Token token,
+                                  String orderNo, int qty) {
+        inventoryService.deduct(command.productId(), qty);
+        Created created;
+        try {
+            created = createWithFailureFallback(new PlaceOrderCommand(command.userId(),
+                    command.productId(), command.quantity(), command.userCouponId(),
+                    token.requestId(), command.expected(), orderNo));
+        } catch (RuntimeException e) {
+            // 落单失败：把刚扣的库存退回去，再把原始异常抛出去
+            releaseStockQuietly(orderNo, command.productId(), qty, "ORDER_CREATE_FAILED");
+            throw e;
+        }
+        if (!created.fresh()) {
+            // 这单本该由更早的请求创建，本次扣的库存是多的，退回去
+            releaseStockQuietly(orderNo, command.productId(), qty, "DUPLICATE_REQUEST");
+        }
+        return created.order();
+    }
+
+    private Order createNewCartOrder(CartCreateCommand command, OrderIdempotencyGuard.Token token) {
+        // 结构和数量先归一化；此时还没落库、没扣库存，参数错误直接失败即可
+        List<OrderService.CartLine> lines = orderPricingService.normalizeCartItems(command.items());
+        // 明细保留用户选择顺序，扣库存按 productId 升序：两笔并发订单锁商品行的顺序一致，不会成环
+        List<OrderService.CartLine> deductOrder = new ArrayList<>(lines);
+        deductOrder.sort(Comparator.comparing(OrderService.CartLine::productId));
+
+        String orderNo = orderNoGenerator.next(command.userId());
+        RLock lock = redisson.getLock(PENDING_LOCK_PREFIX + command.userId());
+        requirePendingOrderLock(lock);
+        Order order;
+        try {
+            requirePendingOrdersBelow(command.userId());
+            // 扣库存前校验商品归属/上架与商家营业，避免扣到一半才发现不能结算
+            orderPricingService.requireCartSellable(command.merchantId(), lines);
+
+            List<OrderService.CartLine> deducted = deductCartStock(orderNo, deductOrder);
+            Created created;
+            try {
+                created = createCartWithFailureFallback(new PlaceCartOrderCommand(command.userId(),
+                        command.merchantId(), lines, command.userCouponId(), token.requestId(),
+                        command.expected(), orderNo));
+            } catch (RuntimeException e) {
+                releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
+                throw e;
+            }
+            if (!created.fresh()) {
+                releaseCartStockQuietly(orderNo, deducted, "DUPLICATE_REQUEST");
+            }
+            order = created.order();
+            orderUserIndex.remember(order.getOrderNo(), order.getUserId());
+            idempotencyGuard.complete(token, order);
+        } finally {
+            unlockPendingOrderLock(lock);
+        }
+
+        inventoryService.confirm(order.getOrderNo());
+        timeoutPublisher.scheduleClose(order);
+        return orderQueryService.withItems(order);
+    }
+
+    /**
+     * 逐件扣库存，并记录「已经扣成功」的行。
+     * 任一件失败时只回补已扣的部分，再抛原始异常；调用方拿到 deducted 后用于落单失败的回补。
+     */
+    private List<OrderService.CartLine> deductCartStock(String orderNo,
+                                                        List<OrderService.CartLine> deductOrder) {
+        List<OrderService.CartLine> deducted = new ArrayList<>(deductOrder.size());
+        try {
+            for (OrderService.CartLine line : deductOrder) {
+                inventoryService.deduct(line.productId(), line.quantity());
+                deducted.add(line);
+            }
+        } catch (RuntimeException e) {
+            releaseCartStockQuietly(orderNo, deducted, "ORDER_CREATE_FAILED");
+            throw e;
+        }
+        return deducted;
     }
 
     /**
@@ -250,7 +267,7 @@ public class OrderCreateService {
     }
 
     private void requireExpected(OrderService.AmountSnapshot expected, Order order) {
-        OrderService.requireExpectedAmounts(expected, order.getOriginalAmount(),
+        OrderPricingService.requireExpectedAmounts(expected, order.getOriginalAmount(),
                 order.getDiscountAmount(), order.getPayAmount());
     }
 
@@ -261,24 +278,24 @@ public class OrderCreateService {
      * {@link OrderService} 的事务代理完成回滚或提交异常处理后才抛到这里，补查在事务外进行。
      * 补查也失败时保留原始异常，不能将查不到结果误当作订单不存在。
      */
-    private Created createWithFailureFallback(Long userId, Long productId, Integer quantity,
-                                              Long userCouponId, String requestId,
-                                              OrderService.AmountSnapshot expected, String orderNo) {
+    private Created createWithFailureFallback(PlaceOrderCommand command) {
         try {
-            return new Created(orderService.create(userId, productId, quantity, userCouponId,
-                    requestId, expected, orderNo), true);
+            return new Created(orderService.create(command), true);
         } catch (RuntimeException e) {
-            if (!StringUtils.hasText(requestId)) throw e;
+            if (!StringUtils.hasText(command.requestId())) {
+                throw e;
+            }
             Order existing;
             try {
-                existing = findOrderByRequest(userId, requestId);
+                existing = findOrderByRequest(command.userId(), command.requestId());
             } catch (RuntimeException lookupFailure) {
                 e.addSuppressed(lookupFailure);
-                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}", userId, lookupFailure);
+                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}",
+                        command.userId(), lookupFailure);
                 throw e;
             }
             if (existing != null) {
-                requireExpected(expected, existing);
+                requireExpected(command.expected(), existing);
                 log.info("[下单幂等] 建单失败后找回原单 orderNo={}", existing.getOrderNo());
                 return new Created(existing, false);
             }
@@ -290,26 +307,24 @@ public class OrderCreateService {
      * 购物车版「建单失败后按 requestId 找回原单」。
      * 命中原单说明库存已经由更早的请求扣过，调用方要把本次多扣的退回（fresh=false）。
      */
-    private Created createCartWithFailureFallback(Long userId, Long merchantId,
-                                                  List<OrderService.CartLine> lines,
-                                                  Long userCouponId, String requestId,
-                                                  OrderService.AmountSnapshot expected,
-                                                  String orderNo) {
+    private Created createCartWithFailureFallback(PlaceCartOrderCommand command) {
         try {
-            return new Created(orderService.createCart(userId, merchantId, lines, userCouponId,
-                    requestId, expected, orderNo), true);
+            return new Created(orderService.createCart(command), true);
         } catch (RuntimeException e) {
-            if (!StringUtils.hasText(requestId)) throw e;
+            if (!StringUtils.hasText(command.requestId())) {
+                throw e;
+            }
             Order existing;
             try {
-                existing = findOrderByRequest(userId, requestId);
+                existing = findOrderByRequest(command.userId(), command.requestId());
             } catch (RuntimeException lookupFailure) {
                 e.addSuppressed(lookupFailure);
-                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}", userId, lookupFailure);
+                log.warn("[下单幂等] 失败后查单也失败，保留原始异常 userId={}",
+                        command.userId(), lookupFailure);
                 throw e;
             }
             if (existing != null) {
-                requireExpected(expected, existing);
+                requireExpected(command.expected(), existing);
                 log.info("[下单幂等] 购物车建单失败后找回原单 orderNo={}", existing.getOrderNo());
                 return new Created(existing, false);
             }
@@ -349,10 +364,12 @@ public class OrderCreateService {
 
     private void requirePendingOrderLock(RLock lock) {
         try {
-            if (lock.tryLock()) return;
+            if (lock.tryLock()) {
+                return;
+            }
         } catch (RedisException e) {
             log.warn("[下单锁] Redis 不可用，暂时拒绝下单 key={}", lock.getName(), e);
-            throw unavailable();
+            throw OrderIdempotencyGuard.unavailable();
         }
         throw new BizException(ResultCode.BIZ_ERROR, "下单处理中，请稍后重试");
     }
@@ -377,70 +394,15 @@ public class OrderCreateService {
      * 不能靠这里再查一次。用户锁获取发生 Redis 异常时，本次新下单会被拒绝。
      */
     private void requirePendingOrdersBelow(Long userId) {
-        if (maxPendingOrders <= 0) return;
+        if (maxPendingOrders <= 0) {
+            return;
+        }
         Long pending = orderMapper.selectCount(new LambdaQueryWrapper<Order>()
                 .eq(Order::getUserId, userId)
                 .eq(Order::getStatus, Order.WAIT_PAY));
         if (pending != null && pending >= maxPendingOrders) {
             throw new BizException(ResultCode.BIZ_ERROR,
                     "最多同时保留 " + maxPendingOrders + " 笔待支付订单，请先支付或取消");
-        }
-    }
-
-    private boolean claim(String key, String owner) {
-        try {
-            return idempotency.claim(key, owner);
-        } catch (RuntimeException e) {
-            log.warn("[下单幂等] 认领失败，暂时拒绝下单 key={}", key, e);
-            throw unavailable();
-        }
-    }
-
-    /** 缓存未命中返回 null；PENDING 直接结束请求，避免重复请求进入查单路径。 */
-    private Order cachedOrder(Long userId, String key) {
-        String value;
-        try {
-            value = idempotency.read(key);
-        } catch (RuntimeException e) {
-            log.warn("[下单幂等] 读取失败，暂时拒绝下单 key={}", key, e);
-            throw unavailable();
-        }
-        if (value == null) return null;
-        if (idempotency.isPending(value)) throw processing();
-
-        Order done = orderMapper.selectOne(new LambdaQueryWrapper<Order>()
-                .eq(Order::getOrderNo, value)
-                .eq(Order::getUserId, userId));
-        if (done != null) return done;
-        // 订单被删除或缓存内容失效时，只删除刚才读取的状态，再进入认领与执行路径。
-        release(key, value);
-        return null;
-    }
-
-    private BizException processing() {
-        return new BizException(ResultCode.BIZ_ERROR, "订单正在处理中，请勿重复提交");
-    }
-
-    private BizException unavailable() {
-        return new BizException(ResultCode.SYSTEM_ERROR, "下单服务暂不可用，请稍后重试");
-    }
-
-    private void markDone(Order order) {
-        try {
-            idempotency.complete(order.getUserId(),
-                    CanonicalId.of(order.getRequestId()), order.getOrderNo());
-        } catch (RuntimeException e) {
-            // 数据库已提交，保留成功结果；短认领过期后，重试通过查单找回并重建缓存。
-            log.warn("[下单幂等] 订单已创建但缓存回填失败 orderNo={}", order.getOrderNo(), e);
-        }
-    }
-
-    private void release(String key, String expected) {
-        try {
-            idempotency.release(key, expected);
-        } catch (RuntimeException e) {
-            // 别让清理失败的异常盖掉真正的业务异常
-            log.warn("幂等键释放失败 key={}", key, e);
         }
     }
 }

@@ -48,6 +48,25 @@ public class ReconService {
     public record Summary(int channelCount, int localCount, int diffCount) {
     }
 
+    /** 一次比对共享的上下文：账单日、渠道，以及按单号索引的本地流水和累积的差异。 */
+    private record ReconView(
+            String channel,
+            LocalDate billDate,
+            Map<String, PaymentRecord> localByOrderNo,
+            Set<String> channelOrderNos,
+            List<ReconDiff> diffs) {
+    }
+
+    /** 一条待落库的差异；账单日与渠道统一由 {@link ReconView} 带上。 */
+    private record DiffDraft(
+            String orderNo,
+            String channelTradeNo,
+            String type,
+            BigDecimal localAmount,
+            BigDecimal channelAmount,
+            String detail) {
+    }
+
     public Summary compare(String channel, LocalDate billDate, List<BillRow> channelRows) {
         LocalDateTime from = billDate.minusDays(1).atStartOfDay();
         LocalDateTime to = billDate.plusDays(1).atTime(LocalTime.MAX);
@@ -57,57 +76,92 @@ public class ReconService {
                 .ge(PaymentRecord::getCreatedAt, from)
                 .le(PaymentRecord::getCreatedAt, to));
 
+        ReconView view = new ReconView(channel, billDate, indexByOrderNo(local),
+                new HashSet<>(), new ArrayList<>());
+        for (BillRow row : channelRows) {
+            compareChannelRow(row, view);
+        }
+        for (PaymentRecord record : local) {
+            compareLocalRecord(record, view);
+        }
+
+        int saved = persist(view.diffs());
+        log.info("[对账] date={} channel={} 渠道={} 本地={} 差异={} 新入库={}",
+                billDate, channel, channelRows.size(), local.size(), view.diffs().size(), saved);
+        return new Summary(channelRows.size(), local.size(), view.diffs().size());
+    }
+
+    private Map<String, PaymentRecord> indexByOrderNo(List<PaymentRecord> local) {
         Map<String, PaymentRecord> localByOrderNo = new HashMap<>();
         for (PaymentRecord record : local) {
             localByOrderNo.putIfAbsent(record.getOrderNo(), record);
         }
+        return localByOrderNo;
+    }
 
-        Set<String> channelOrderNos = new HashSet<>();
-        List<ReconDiff> diffs = new ArrayList<>();
-
-        // 渠道视角：账单里有、本地有没有？金额对不对？状态对不对？
-        for (BillRow row : channelRows) {
-            if (row.orderNo() == null || row.orderNo().isBlank()) {
-                continue;
-            }
-            channelOrderNos.add(row.orderNo());
-            PaymentRecord localRecord = localByOrderNo.get(row.orderNo());
-
-            if (localRecord == null) {
-                diffs.add(build(billDate, channel, row.orderNo(), row.channelTradeNo(),
-                        ReconDiff.CHANNEL_ONLY, null, row.amount(),
-                        "渠道有这笔，本地前后一天都找不到"));
-                continue;
-            }
-
-            if (!sameAmount(localRecord.getAmount(), row.amount())) {
-                diffs.add(build(billDate, channel, row.orderNo(), row.channelTradeNo(),
-                        ReconDiff.AMOUNT_MISMATCH, localRecord.getAmount(), row.amount(),
-                        "金额不一致"));
-                continue;
-            }
-
-            String status = row.status() == null ? "" : row.status().toUpperCase();
-            if ("CLOSED".equals(status) || "REVOKED".equals(status)) {
-                diffs.add(build(billDate, channel, row.orderNo(), row.channelTradeNo(),
-                        ReconDiff.STATUS_MISMATCH, localRecord.getAmount(), row.amount(),
-                        "渠道状态 " + status + "，本地记为成功"));
-            }
+    /** 渠道视角：账单里有、本地有没有？金额对不对？状态对不对？ */
+    private void compareChannelRow(BillRow row, ReconView view) {
+        if (row.orderNo() == null || row.orderNo().isBlank()) {
+            return;
         }
+        view.channelOrderNos().add(row.orderNo());
+        PaymentRecord localRecord = view.localByOrderNo().get(row.orderNo());
 
-        // 本地视角：账单日当天入账的，渠道账单里有没有？
-        for (PaymentRecord record : local) {
-            if (record.getCreatedAt() == null
-                    || !record.getCreatedAt().toLocalDate().equals(billDate)) {
-                continue;
-            }
-            if (channelOrderNos.contains(record.getOrderNo())) {
-                continue;
-            }
-            diffs.add(build(billDate, channel, record.getOrderNo(), record.getChannelTradeNo(),
-                    ReconDiff.LOCAL_ONLY, record.getAmount(), null, "本地有这笔，渠道账单里没有"));
+        if (localRecord == null) {
+            addDiff(view, new DiffDraft(row.orderNo(), row.channelTradeNo(), ReconDiff.CHANNEL_ONLY,
+                    null, row.amount(), "渠道有这笔，本地前后一天都找不到"));
+            return;
         }
+        if (!sameAmount(localRecord.getAmount(), row.amount())) {
+            addDiff(view, new DiffDraft(row.orderNo(), row.channelTradeNo(), ReconDiff.AMOUNT_MISMATCH,
+                    localRecord.getAmount(), row.amount(), "金额不一致"));
+            return;
+        }
+        checkChannelStatus(view, row, localRecord);
+    }
 
+    /** 金额对得上时再看渠道状态：CLOSED / REVOKED 说明这笔在渠道侧并不算成功。 */
+    private void checkChannelStatus(ReconView view, BillRow row, PaymentRecord localRecord) {
+        String status = row.status() == null ? "" : row.status().toUpperCase();
+        if ("CLOSED".equals(status) || "REVOKED".equals(status)) {
+            addDiff(view, new DiffDraft(row.orderNo(), row.channelTradeNo(), ReconDiff.STATUS_MISMATCH,
+                    localRecord.getAmount(), row.amount(), "渠道状态 " + status + "，本地记为成功"));
+        }
+    }
+
+    /** 本地视角：账单日当天入账的，渠道账单里有没有？ */
+    private void compareLocalRecord(PaymentRecord record, ReconView view) {
+        if (record.getCreatedAt() == null
+                || !record.getCreatedAt().toLocalDate().equals(view.billDate())) {
+            return;
+        }
+        if (view.channelOrderNos().contains(record.getOrderNo())) {
+            return;
+        }
+        addDiff(view, new DiffDraft(record.getOrderNo(), record.getChannelTradeNo(), ReconDiff.LOCAL_ONLY,
+                record.getAmount(), null, "本地有这笔，渠道账单里没有"));
+    }
+
+    private void addDiff(ReconView view, DiffDraft draft) {
+        view.diffs().add(toDiff(view, draft));
+    }
+
+    private ReconDiff toDiff(ReconView view, DiffDraft draft) {
+        ReconDiff diff = new ReconDiff();
+        diff.setBillDate(view.billDate());
+        diff.setChannel(view.channel());
+        diff.setOrderNo(draft.orderNo());
+        diff.setChannelTradeNo(draft.channelTradeNo());
+        diff.setType(draft.type());
+        diff.setLocalAmount(draft.localAmount());
+        diff.setChannelAmount(draft.channelAmount());
+        diff.setDetail(draft.detail());
+        diff.setStatus(ReconDiff.WAIT);
+        return diff;
+    }
+
+    /** 落库差异；同一天重跑撞唯一键说明这条差异已经记过了，跳过即可。 */
+    private int persist(List<ReconDiff> diffs) {
         int saved = 0;
         for (ReconDiff diff : diffs) {
             try {
@@ -117,10 +171,7 @@ public class ReconService {
                 // 同一天重跑：这条差异已经记过了
             }
         }
-
-        log.info("[对账] date={} channel={} 渠道={} 本地={} 差异={} 新入库={}",
-                billDate, channel, channelRows.size(), local.size(), diffs.size(), saved);
-        return new Summary(channelRows.size(), local.size(), diffs.size());
+        return saved;
     }
 
     private boolean sameAmount(BigDecimal local, BigDecimal channel) {
@@ -164,18 +215,4 @@ public class ReconService {
         return diffMapper.selectById(id);
     }
 
-    private ReconDiff build(LocalDate billDate, String channel, String orderNo, String channelTradeNo,
-                            String type, BigDecimal localAmount, BigDecimal channelAmount, String detail) {
-        ReconDiff diff = new ReconDiff();
-        diff.setBillDate(billDate);
-        diff.setChannel(channel);
-        diff.setOrderNo(orderNo);
-        diff.setChannelTradeNo(channelTradeNo);
-        diff.setType(type);
-        diff.setLocalAmount(localAmount);
-        diff.setChannelAmount(channelAmount);
-        diff.setDetail(detail);
-        diff.setStatus(ReconDiff.WAIT);
-        return diff;
-    }
 }

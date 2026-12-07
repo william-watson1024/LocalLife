@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
-import java.util.Objects;
 
 /**
  * 管理端独立账号：登录、当前账号资料/改密，以及超级管理员侧的账号管理。
@@ -35,7 +34,8 @@ import java.util.Objects;
  * </ul>
  * <p>
  * 账号管理保护：不能改自己的角色/状态；不能把最后一个「启用中的超级管理员」降级或禁用。
- * 最后一条用 {@code SELECT ... FOR UPDATE} 锁住当前所有启用 SUPER，避免两个超级管理员
+ * 这两条规则由同包的 {@link AdminAccountUpdatePolicy} 执行；最后一条用
+ * {@code SELECT ... FOR UPDATE} 锁住当前所有启用 SUPER，避免两个超级管理员
  * 并发互降后平台一个超管都不剩。密码只落 BCrypt hash，任何返回记录都不带 passwordHash。
  */
 @Slf4j
@@ -53,6 +53,7 @@ public class AdminAccountService {
     private final AdminUserMapper adminUserMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final AdminAccountUpdatePolicy updatePolicy;
 
     /** 登录成功返回：token + 前端要展示的身份字段，不包含 passwordHash。 */
     public record LoginResult(String token, Long adminId, String username,
@@ -197,16 +198,7 @@ public class AdminAccountService {
 
         boolean roleChanged = newRole != currentRole;
         boolean statusChanged = newStatus != currentStatus;
-        boolean self = Objects.equals(operatorId, adminId);
-
-        if (self && (roleChanged || statusChanged)) {
-            throw new BizException(ResultCode.FORBIDDEN, "不能修改自己的角色或状态");
-        }
-        if (isEnabledSuper(target)
-                && (newRole != AdminUser.ROLE_SUPER || newStatus != AdminUser.STATUS_ENABLED)
-                && !hasAnotherEnabledSuper(adminId)) {
-            throw new BizException(ResultCode.FORBIDDEN, "不能禁用或降级最后一个超级管理员");
-        }
+        updatePolicy.checkAllowed(target, operatorId, adminId, newRole, newStatus);
 
         AdminUser patch = new AdminUser();
         patch.setId(adminId);
@@ -250,26 +242,8 @@ public class AdminAccountService {
         return admin;
     }
 
-    /**
-     * 最后一个启用 SUPER 的保护：先锁住所有启用中的 SUPER 行再判断。
-     * 调用方必须处于事务中（{@link #update} 已标注 @Transactional）。
-     */
-    private boolean hasAnotherEnabledSuper(Long excludeId) {
-        return adminUserMapper.selectList(new LambdaQueryWrapper<AdminUser>()
-                        .select(AdminUser::getId)
-                        .eq(AdminUser::getRole, AdminUser.ROLE_SUPER)
-                        .eq(AdminUser::getStatus, AdminUser.STATUS_ENABLED)
-                        .last("FOR UPDATE"))
-                .stream()
-                .anyMatch(row -> !Objects.equals(row.getId(), excludeId));
-    }
-
     private static boolean isEnabled(AdminUser admin) {
         return admin.getStatus() != null && admin.getStatus() == AdminUser.STATUS_ENABLED;
-    }
-
-    private static boolean isEnabledSuper(AdminUser admin) {
-        return admin.getRole() != null && admin.getRole() == AdminUser.ROLE_SUPER && isEnabled(admin);
     }
 
     private static AdminProfile toProfile(AdminUser admin) {

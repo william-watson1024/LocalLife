@@ -116,8 +116,8 @@ public class MerchantAuthController {
         String ip = clientIpResolver.resolve(request);
         authRateLimiter.assertRegisterIpAllowed(ip);
         MerchantAuthService.LoginResult result = merchantAuthService.register(
-                req.phone(), req.code(), req.password(),
-                req.storeName(), req.category(), req.address());
+                new MerchantAuthService.RegisterCommand(req.phone(), req.code(), req.password(),
+                        req.storeName(), req.category(), req.address()));
         authRateLimiter.onRegisterSuccess(ip);
         return R.ok(result);
     }
