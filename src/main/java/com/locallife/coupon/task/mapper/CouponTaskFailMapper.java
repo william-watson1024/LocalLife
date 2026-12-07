@@ -20,6 +20,9 @@ public interface CouponTaskFailMapper extends BaseMapper<CouponTaskFail> {
             "AND user_id IS NOT NULL")
     int countOpenUsers(@Param("taskId") Long taskId);
 
+    @Select("SELECT COUNT(*) FROM coupon_task_fail WHERE task_id = #{taskId} AND status = 1")
+    int countResolved(@Param("taskId") Long taskId);
+
     @Select("SELECT * FROM coupon_task_fail WHERE task_id = #{taskId} AND status = 0 " +
             "AND user_id IS NOT NULL ORDER BY id LIMIT #{limit}")
     List<CouponTaskFail> findOpenUsers(@Param("taskId") Long taskId, @Param("limit") int limit);

@@ -9,7 +9,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -34,7 +33,9 @@ public class CouponTaskBatchSettlementService {
     @Transactional
     public boolean abandon(CouponTask task, CouponTaskBatch batch, Long templateId) {
         int reserved = batch.getReservedCount() == null ? 0 : batch.getReservedCount();
-        List<Long> userIds = parse(progress.batchMembers(task.getId(), batch.getBatchNo()));
+        List<Long> userIds = CouponTaskStageUser.parseAll(
+                        progress.batchMembers(task.getId(), batch.getBatchNo()))
+                .stream().map(CouponTaskStageUser::userId).toList();
 
         int success;
         int released;
@@ -72,19 +73,5 @@ public class CouponTaskBatchSettlementService {
         log.info("[定向发券V2] 中断结算 taskId={} batch={} reserved={} success={} released={}",
                 task.getId(), batch.getBatchNo(), reserved, success, released);
         return true;
-    }
-
-    private List<Long> parse(Set<String> members) {
-        List<Long> result = new ArrayList<>(members.size());
-        for (String member : members) {
-            int idx = member.indexOf(':');
-            if (idx <= 0) continue;
-            try {
-                result.add(Long.parseLong(member.substring(idx + 1)));
-            } catch (NumberFormatException ignored) {
-                // 脏 member 跳过
-            }
-        }
-        return result;
     }
 }

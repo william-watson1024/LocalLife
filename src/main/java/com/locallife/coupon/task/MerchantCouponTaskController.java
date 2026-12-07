@@ -20,7 +20,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
-import java.util.List;
 
 /** 商家定向发券：上传 Excel、创建任务、看进度、取消。 */
 @RestController
@@ -29,6 +28,9 @@ import java.util.List;
 public class MerchantCouponTaskController {
 
     private final CouponTaskService taskService;
+    private final CouponTaskCreateService createService;
+    private final CouponTaskCancelService cancelService;
+    private final CouponTaskFailQueryService failQueryService;
     private final CouponTaskFollowUpService followUpService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -38,7 +40,7 @@ public class MerchantCouponTaskController {
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime scheduledAt,
             @RequestPart("file") MultipartFile file) {
-        return R.ok(taskService.create(new CouponTaskService.CreateCommand(
+        return R.ok(createService.create(new CouponTaskCreateService.CreateCommand(
                 MerchantContext.merchantId(), MerchantContext.staffId(),
                 templateId, title, scheduledAt, file)));
     }
@@ -57,7 +59,7 @@ public class MerchantCouponTaskController {
 
     @PostMapping("/{id}/cancel")
     public R<CouponTask> cancel(@PathVariable Long id) {
-        return R.ok(taskService.cancel(MerchantContext.merchantId(), id));
+        return R.ok(cancelService.cancel(MerchantContext.merchantId(), id));
     }
 
     @PostMapping("/{id}/continue")
@@ -76,7 +78,7 @@ public class MerchantCouponTaskController {
     public R<PageResult<CouponTaskFail>> failures(@PathVariable Long id,
                                                   @RequestParam(required = false) Integer status,
                                                   PageQuery page) {
-        return R.ok(taskService.failures(MerchantContext.merchantId(), id, status, page));
+        return R.ok(failQueryService.failures(MerchantContext.merchantId(), id, status, page));
     }
 
     @GetMapping("/{id}/failures/cursor")
@@ -85,15 +87,16 @@ public class MerchantCouponTaskController {
             @RequestParam(required = false) Integer status,
             @RequestParam(required = false) String cursor,
             PageQuery page) {
-        return R.ok(taskService.failuresCursor(MerchantContext.merchantId(), id, status, cursor, page));
+        return R.ok(failQueryService.failuresCursor(MerchantContext.merchantId(), id, status,
+                cursor, page));
     }
 
     @GetMapping("/{id}/failures/export")
     public void exportFailures(@PathVariable Long id,
                                @RequestParam(required = false) Integer status,
                                HttpServletResponse response) throws IOException {
-        CouponTask task = taskService.detail(MerchantContext.merchantId(), id);
-        List<CouponTaskFail> fails = taskService.allFailures(MerchantContext.merchantId(), id, status);
-        CouponTaskFailExcelWriter.write(response, task.getTaskNo(), fails);
+        CouponTaskFailQueryService.ExportRows export =
+                failQueryService.export(MerchantContext.merchantId(), id, status);
+        CouponTaskFailExcelWriter.write(response, export.taskNo(), export.rows());
     }
 }

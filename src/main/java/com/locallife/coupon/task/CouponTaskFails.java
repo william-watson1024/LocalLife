@@ -5,8 +5,8 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 /**
  * 失败明细行的统一构造：字段集合、初始状态 {@code OPEN}、尝试次数 1 都在这里定。
  * <p>
- * 会写失败明细的路径有两处（批量写券回退单条、读取阶段扣库存），
- * 两处只差 userId/rowNo 的来源，行本身的字段必须完全一致。
+ * 会写失败明细的路径有三处（批量写券回退单条、读取阶段扣库存、分发阶段资格判定），
+ * 它们只差原因与 userId/rowNo 的来源，行本身的字段必须完全一致。
  */
 final class CouponTaskFails {
 

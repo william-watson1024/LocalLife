@@ -11,6 +11,8 @@ import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.seckill.CouponSeckillService;
 import com.locallife.coupon.seckill.SeckillClaimStatus;
 import com.locallife.coupon.seckill.SeckillStartResult;
+import com.locallife.coupon.service.CouponCatalogQueryService;
+import com.locallife.coupon.service.CouponDetail;
 import com.locallife.coupon.service.CouponDetailService;
 import com.locallife.coupon.service.CouponService;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +26,7 @@ import java.util.List;
 public class CouponController {
 
     private final CouponService couponService;
+    private final CouponCatalogQueryService catalogQueryService;
     private final CouponDetailService detailService;
     private final CouponSeckillService seckillService;
 
@@ -31,11 +34,11 @@ public class CouponController {
 
     @GetMapping("/templates")
     public R<PageResult<CouponTemplate>> templates(PageQuery page) {
-        return R.ok(couponService.listTemplates(page));
+        return R.ok(catalogQueryService.listTemplates(page));
     }
 
     @GetMapping("/templates/{templateId}")
-    public R<CouponDetailService.Detail> detail(@PathVariable String templateId) {
+    public R<CouponDetail> detail(@PathVariable String templateId) {
         long id;
         try {
             id = Long.parseLong(templateId);
@@ -71,6 +74,6 @@ public class CouponController {
     @GetMapping("/mine")
     public R<PageResult<UserCoupon>> mine(@RequestParam(required = false) List<Integer> status,
                                           PageQuery page) {
-        return R.ok(couponService.myCoupons(UserContext.userId(), status, page));
+        return R.ok(catalogQueryService.myCoupons(UserContext.userId(), status, page));
     }
 }
