@@ -3,33 +3,21 @@ package com.locallife.admin.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.locallife.admin.support.AdminReviewRowAssembler;
+import com.locallife.admin.support.MerchantRatingRefresher;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.common.support.PageResults;
 import com.locallife.common.support.SearchKeyword;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
-import com.locallife.merchant.support.MerchantNameLookup;
-import com.locallife.product.entity.Product;
-import com.locallife.product.mapper.ProductMapper;
 import com.locallife.review.entity.Review;
 import com.locallife.review.mapper.ReviewMapper;
-import com.locallife.user.support.UserLookup;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 平台后台的评价管理：全量查询（含隐藏）+ 隐藏/恢复。
@@ -37,15 +25,14 @@ import java.util.stream.Collectors;
  * <b>不删除数据</b>：隐藏只把 {@code review.status} 改成 1，恢复改成 0；用户侧评价列表、
  * 汇总与商家评分只统计 {@code status = 0}。
  * <p>
- * <b>评分重算口径</b>：每次隐藏/恢复后按该商家<b>可见</b>评价重算 {@code merchant.rating}，
- * 保留 1 位小数 HALF_UP；没有可见评价时显式写 0.0（管理员显式操作，不能留下隐藏评价的旧分）。
- * 商家不存在只记 warn，不回滚评价状态。
+ * 查询行由 {@link AdminReviewRowAssembler} 批量回填商家名/商品名/昵称；隐藏/恢复后的评分重算
+ * 由 {@link MerchantRatingRefresher} 负责：按该商家<b>可见</b>评价重算 {@code merchant.rating}，
+ * 保留 1 位小数 HALF_UP；没有可见评价时显式写 0.0。商家不存在只记 warn，不回滚评价状态。
  * <p>
  * <b>keyword 限制</b>：本期只模糊匹配 {@code review.content}，不匹配用户昵称。
  * 昵称在 {@code user} 表，要支持它得先按昵称查 userId 再 OR 进评价查询（或加子查询）；
  * 任务允许先简化为 content，故这里明确记录，前端占位文案不要写成「搜昵称」。
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AdminReviewService {
@@ -54,10 +41,8 @@ public class AdminReviewService {
             Review.MIN_RATING, 2, 3, 4, Review.MAX_RATING);
 
     private final ReviewMapper reviewMapper;
-    private final MerchantMapper merchantMapper;
-    private final ProductMapper productMapper;
-    private final MerchantNameLookup merchantNameLookup;
-    private final UserLookup userLookup;
+    private final AdminReviewRowAssembler rowAssembler;
+    private final MerchantRatingRefresher ratingRefresher;
 
     /** 评价行：含隐藏状态；商家名/商品名/用户昵称批量回填，目标被删时为 null。 */
     public record AdminReviewRow(
@@ -93,15 +78,7 @@ public class AdminReviewService {
                         .like(kw != null, Review::getContent, kw)
                         .orderByDesc(Review::getCreatedAt)
                         .orderByDesc(Review::getId));
-
-        List<Review> reviews = result.getRecords();
-        Map<Long, String> merchantNames =
-                merchantNameLookup.lookup(reviews, Review::getMerchantId);
-        Map<Long, String> productTitles = productTitles(reviews);
-        Map<Long, String> nicknames = userLookup.nicknames(reviews, Review::getUserId);
-
-        return PageResults.map(result,
-                row -> toRow(row, merchantNames, productTitles, nicknames));
+        return rowAssembler.assemble(result);
     }
 
     /**
@@ -126,64 +103,8 @@ public class AdminReviewService {
         if (updated == null) {
             throw new BizException(ResultCode.NOT_FOUND, "评价不存在");
         }
-        refreshMerchantRating(updated.getMerchantId());
-        return toRow(updated, merchantNameLookup.lookup(List.of(updated), Review::getMerchantId),
-                productTitles(List.of(updated)), userLookup.nicknames(List.of(updated), Review::getUserId));
-    }
-
-    /**
-     * 按可见评价重算商家评分：AVG 为 null 时写 0.0（不是跳过），并保留 1 位小数 HALF_UP。
-     * 商家不存在（或已被删）只 warn：评价状态已生效，不该为历史商家回滚。
-     */
-    private void refreshMerchantRating(Long merchantId) {
-        if (merchantId == null) {
-            return;
-        }
-        Merchant merchant = merchantMapper.selectById(merchantId);
-        if (merchant == null) {
-            log.warn("[管理端评价] 商家不存在，评分未回写 merchantId={}", merchantId);
-            return;
-        }
-        BigDecimal average = reviewMapper.selectAverageRating(merchantId);
-        BigDecimal rating = average == null
-                ? BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP)
-                : average.setScale(1, RoundingMode.HALF_UP);
-        if (merchant.getRating() != null && rating.compareTo(merchant.getRating()) == 0) {
-            // 分数没变：MySQL 的 affected rows 会是 0，提前返回避免误判「商家不存在」
-            return;
-        }
-        Merchant patch = new Merchant();
-        patch.setRating(rating);
-        merchantMapper.update(patch, new LambdaUpdateWrapper<Merchant>().eq(Merchant::getId, merchantId));
-    }
-
-    private static AdminReviewRow toRow(Review review, Map<Long, String> merchantNames,
-                                        Map<Long, String> productTitles,
-                                        Map<Long, String> nicknames) {
-        return new AdminReviewRow(
-                review.getId(),
-                review.getUserId(),
-                nicknames.get(review.getUserId()),
-                review.getMerchantId(),
-                merchantNames.get(review.getMerchantId()),
-                review.getProductId(),
-                productTitles.get(review.getProductId()),
-                review.getRating(),
-                review.getContent(),
-                review.getStatus(),
-                review.getCreatedAt());
-    }
-
-    private Map<Long, String> productTitles(List<Review> rows) {
-        Set<Long> ids = rows.stream()
-                .map(Review::getProductId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        if (ids.isEmpty()) {
-            return Map.of();
-        }
-        return productMapper.selectByIds(ids).stream()
-                .collect(Collectors.toMap(Product::getId, Product::getTitle, (a, b) -> a));
+        ratingRefresher.refresh(updated.getMerchantId());
+        return rowAssembler.assemble(updated);
     }
 
     private static void requireRating(Integer rating) {

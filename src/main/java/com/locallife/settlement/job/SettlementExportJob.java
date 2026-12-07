@@ -1,6 +1,6 @@
 package com.locallife.settlement.job;
 
-import com.locallife.settlement.service.SettlementExportTaskService;
+import com.locallife.settlement.service.SettlementExportWorker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -26,13 +26,13 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "settlement.export-task.enabled", havingValue = "true", matchIfMissing = true)
 public class SettlementExportJob {
 
-    private final SettlementExportTaskService exportTaskService;
+    private final SettlementExportWorker exportWorker;
 
     @Scheduled(fixedDelayString = "${settlement.export-task.interval-ms:5000}",
             initialDelayString = "${settlement.export-task.initial-delay-ms:10000}")
     public void scheduled() {
         try {
-            exportTaskService.runOnce();
+            exportWorker.runOnce();
         } catch (RuntimeException e) {
             log.error("[结算导出] 本轮异常", e);
         }
@@ -42,7 +42,7 @@ public class SettlementExportJob {
     @EventListener(ApplicationReadyEvent.class)
     public void resetStaleOnStartup() {
         try {
-            exportTaskService.resetStaleTasks();
+            exportWorker.resetStaleTasks();
         } catch (RuntimeException e) {
             log.error("[结算导出] 启动重置超时任务失败", e);
         }

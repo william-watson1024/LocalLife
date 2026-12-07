@@ -1,7 +1,7 @@
 package com.locallife.settlement.export;
 
 import com.locallife.settlement.entity.MerchantSettlement;
-import com.locallife.settlement.service.MerchantSettlementService;
+import com.locallife.settlement.service.AdminSettlementQueryService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -32,7 +32,7 @@ public final class SettlementExportSheet {
     private SettlementExportSheet() {}
 
     /** 一行数据；空值展示成空串或 0，与页面表格口径一致。 */
-    public static List<Object> row(MerchantSettlementService.AdminSettlementRow row) {
+    public static List<Object> row(AdminSettlementQueryService.AdminSettlementRow row) {
         return List.of(
                 textOrEmpty(row.merchantId()),
                 textOrEmpty(row.merchantName()),

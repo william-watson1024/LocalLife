@@ -1,5 +1,6 @@
 package com.locallife.admin.controller;
 
+import com.locallife.admin.service.AdminAfterSaleQueryService;
 import com.locallife.admin.service.AdminAfterSaleService;
 import com.locallife.common.security.AdminContext;
 import com.locallife.common.api.PageQuery;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminAfterSaleController {
 
     private final AdminGuard adminGuard;
+    private final AdminAfterSaleQueryService adminAfterSaleQueryService;
     private final AdminAfterSaleService adminAfterSaleService;
 
     /**
@@ -52,14 +54,14 @@ public class AdminAfterSaleController {
             @RequestParam(required = false) String keyword,
             PageQuery page) {
         adminGuard.require();
-        return R.ok(adminAfterSaleService.list(status, keyword, page));
+        return R.ok(adminAfterSaleQueryService.list(status, keyword, page));
     }
 
     /** 工单详情；不存在 404「工单不存在」。 */
     @GetMapping("/{ticketNo}")
     public R<AdminAfterSaleService.AdminTicketRow> detail(@PathVariable String ticketNo) {
         adminGuard.require();
-        return R.ok(adminAfterSaleService.detail(ticketNo));
+        return R.ok(adminAfterSaleQueryService.detail(ticketNo));
     }
 
     /**

@@ -1,31 +1,23 @@
 package com.locallife.admin.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.locallife.admin.support.AdminOrderDetailAssembler;
+import com.locallife.admin.support.AdminOrderRowAssembler;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.common.support.PageResults;
 import com.locallife.common.support.SearchKeyword;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
-import com.locallife.merchant.support.MerchantNameLookup;
 import com.locallife.order.entity.OrderItem;
 import com.locallife.order.readmodel.AdminOrderIndex;
 import com.locallife.order.readmodel.AdminOrderIndexMapper;
-import com.locallife.order.support.OrderItemJson;
 import com.locallife.order.support.OrderQueryStatuses;
-import com.locallife.user.entity.User;
-import com.locallife.user.mapper.UserMapper;
-import com.locallife.user.support.UserLookup;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
 
 /**
  * 平台运营的订单查询（只读）。
@@ -39,7 +31,10 @@ import java.util.Map;
  * 迁移之前就存在的待支付、已取消、已超时订单没有索引行，查不到；新建订单从下一笔下单开始由事件写入。
  * 这些订单的权威状态仍在 {@code orders} 分片表，不在本接口范围内。
  * <p>
- * 本服务不做任何写操作：订单干预/退款仍走原有用户退款与人工退款接口。
+ * 本服务只负责查询编排（筛选条件、排序、分页）与参数校验；列表行、详情的展示投影分别在
+ * {@link AdminOrderRowAssembler} / {@link AdminOrderDetailAssembler}，不在这里逐行回表。
+ * 不做任何写操作：订单干预/退款仍走原有用户退款与人工退款接口。
+ * <p>
  * 索引由下单/关单/支付/核销/退款事件提交后同步写入，极端情况下可能短暂落后于权威账本。
  */
 @Service
@@ -47,14 +42,11 @@ import java.util.Map;
 public class AdminOrderService {
 
     private final AdminOrderIndexMapper adminOrderIndexMapper;
-    private final MerchantMapper merchantMapper;
-    private final UserMapper userMapper;
-    private final OrderItemJson orderItemJson;
-    private final MerchantNameLookup merchantNameLookup;
-    private final UserLookup userLookup;
+    private final AdminOrderRowAssembler rowAssembler;
+    private final AdminOrderDetailAssembler detailAssembler;
 
     /**
-     * 列表行。商家名、用户昵称、脱敏手机号由 Service 批量回填；
+     * 列表行。商家名、用户昵称、脱敏手机号由装配器批量回填；
      * 用户不存在（或索引行没有 user_id）时三者中用户相关字段为 null。
      */
     public record AdminOrderRow(
@@ -138,11 +130,7 @@ public class AdminOrderService {
                 .orderByDesc(AdminOrderIndex::getCreatedAt)
                 .orderByDesc(AdminOrderIndex::getOrderNo);
 
-        IPage<AdminOrderIndex> result = adminOrderIndexMapper.selectPage(page.toPage(), wrapper);
-        Map<Long, String> merchantNames = merchantNameLookup.lookup(
-                result.getRecords(), AdminOrderIndex::getMerchantId);
-        Map<Long, User> users = userLookup.byIds(result.getRecords(), AdminOrderIndex::getUserId);
-        return PageResults.map(result, row -> toRow(row, merchantNames, users));
+        return rowAssembler.assemble(adminOrderIndexMapper.selectPage(page.toPage(), wrapper));
     }
 
     /**
@@ -154,71 +142,6 @@ public class AdminOrderService {
         if (row == null) {
             throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
         }
-        Merchant merchant = row.getMerchantId() == null
-                ? null : merchantMapper.selectById(row.getMerchantId());
-        User user = row.getUserId() == null ? null : userMapper.selectById(row.getUserId());
-
-        return new AdminOrderDetail(
-                row.getOrderNo(),
-                row.getMerchantId(),
-                merchant == null ? null : merchant.getName(),
-                row.getUserId(),
-                user == null ? null : user.getNickname(),
-                user == null ? null : maskPhone(user.getPhone()),
-                row.getProductTitle(),
-                row.getQuantity(),
-                // 索引不存原价/优惠：返回 null 让前端显示「—」，不拿实付冒充原价
-                null,
-                null,
-                row.getPayAmount(),
-                row.getOrderStatus(),
-                row.getRefundStatus(),
-                row.getRefundReason(),
-                row.getPaidAt(),
-                row.getVerifiedAt(),
-                row.getRefundedAt(),
-                resolveItems(row));
-    }
-
-    /**
-     * 明细：优先 items_json；核销补偿/历史行没有明细时回退成一行摘要。
-     * 索引没有原价，摘要金额取实付金额，至少让详情能展示「买了什么、几件」。
-     */
-    private List<OrderItem> resolveItems(AdminOrderIndex row) {
-        List<OrderItem> items = orderItemJson.read(row.getItemsJson());
-        if (!items.isEmpty()) {
-            return items;
-        }
-        BigDecimal total = row.getPayAmount() == null ? BigDecimal.ZERO : row.getPayAmount();
-        return OrderItemJson.legacy(null, row.getProductTitle(), row.getQuantity(), total);
-    }
-
-    private AdminOrderRow toRow(AdminOrderIndex row, Map<Long, String> merchantNames,
-                                Map<Long, User> users) {
-        User user = row.getUserId() == null ? null : users.get(row.getUserId());
-        return new AdminOrderRow(
-                row.getOrderNo(),
-                row.getMerchantId(),
-                merchantNames.get(row.getMerchantId()),
-                row.getUserId(),
-                user == null ? null : user.getNickname(),
-                user == null ? null : maskPhone(user.getPhone()),
-                row.getProductTitle(),
-                row.getQuantity(),
-                row.getPayAmount(),
-                row.getOrderStatus(),
-                row.getRefundStatus(),
-                row.getRefundReason(),
-                row.getPaidAt(),
-                row.getVerifiedAt(),
-                row.getRefundedAt());
-    }
-
-    /** 手机号脱敏：138****8000；空值/异常长度返回 ***（与 UserService 保持一致）。 */
-    private String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) {
-            return "***";
-        }
-        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
+        return detailAssembler.assemble(row);
     }
 }

@@ -4,7 +4,7 @@ import com.locallife.auth.MerchantContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
-import com.locallife.settlement.service.MerchantSettlementService;
+import com.locallife.settlement.service.MerchantSettlementQueryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -25,19 +25,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class MerchantSettlementController {
 
-    private final MerchantSettlementService settlementService;
+    private final MerchantSettlementQueryService settlementQueryService;
 
     /** 本店账单分页：status 0待打款/1已打款，为空表示全部；按结算日倒序。 */
     @GetMapping
-    public R<PageResult<MerchantSettlementService.SettlementRow>> list(
+    public R<PageResult<MerchantSettlementQueryService.SettlementRow>> list(
             @RequestParam(required = false) Integer status,
             PageQuery page) {
-        return R.ok(settlementService.merchantList(MerchantContext.merchantId(), status, page));
+        return R.ok(settlementQueryService.merchantList(MerchantContext.merchantId(), status, page));
     }
 
     /** 待打款 / 已打款合计 + 本月已核销，用于页面顶部三张统计卡。 */
     @GetMapping("/summary")
-    public R<MerchantSettlementService.Summary> summary() {
-        return R.ok(settlementService.summary(MerchantContext.merchantId()));
+    public R<MerchantSettlementQueryService.Summary> summary() {
+        return R.ok(settlementQueryService.summary(MerchantContext.merchantId()));
     }
 }

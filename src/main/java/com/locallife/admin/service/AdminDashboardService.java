@@ -1,36 +1,31 @@
 package com.locallife.admin.service;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.admin.mapper.AdminDashboardMapper;
-import com.locallife.admin.model.AdminDailyStat;
 import com.locallife.admin.model.AdminDashboardStats;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.support.MerchantNameLookup;
-import com.locallife.order.readmodel.MerchantOrder;
-import com.locallife.order.readmodel.MerchantOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /**
  * 管理端首页看板（只读）。
  * <p>
  * 数据源固定为默认库的两份读模型和几张单表，<b>不扫按 user_id 分片的 {@code orders}</b>：
  * <ul>
- *   <li>{@code merchant_order}：GMV、支付/退款单与金额、待人工退款、最近订单；</li>
+ *   <li>{@code merchant_order}：GMV、支付/退款单与金额、待人工退款；</li>
  *   <li>{@code merchant_verification}：核销笔数与金额；</li>
  *   <li>{@code merchant} / {@code user}：平台商家、用户累计数；</li>
- *   <li>{@code merchant_settlement} / {@code coupon_task_fail} / {@code recon_diff}：待办数；</li>
+ *   <li>{@code merchant_settlement} / {@code coupon_task_fail} / {@code recon_diff}：待办数。</li>
  * </ul>
+ * 本服务只做窗口校验与累计/今日两块聚合的组装；趋势在 {@link AdminDashboardTrendService}，
+ * 最近订单在 {@link AdminRecentOrderService}，各自一条查询路径。
+ * <p>
  * {@code totals} 是平台累计口径（不随 {@code days} 变化）；{@code today} 是自然日口径；
  * {@code days} 只决定 {@code trend} 的窗口。读模型由业务事务提交后同步写入，
  * 极端情况下（写失败、进程中断）本页数据可能比权威账本稍晚，由补偿任务追平。
@@ -42,11 +37,10 @@ public class AdminDashboardService {
     /** 趋势窗口只开放 7/30 天，避免任意大范围拖慢聚合 */
     private static final Set<Integer> ALLOWED_DAYS = Set.of(7, 30);
     private static final int DEFAULT_DAYS = 7;
-    private static final int RECENT_ORDER_LIMIT = 5;
 
     private final AdminDashboardMapper dashboardMapper;
-    private final MerchantOrderMapper merchantOrderMapper;
-    private final MerchantNameLookup merchantNameLookup;
+    private final AdminDashboardTrendService trendService;
+    private final AdminRecentOrderService recentOrderService;
 
     /** 首页四块数据：累计、今日、趋势、最近订单。 */
     public record Dashboard(
@@ -143,71 +137,8 @@ public class AdminDashboardService {
                 countOrZero(verification.getTodayVerifiedOrders()),
                 amountOrZero(order.getTodayRefundAmount()));
 
-        return new Dashboard(totals, todayStats, trend(window, today), recentOrders());
-    }
-
-    /**
-     * 趋势：最近 {@code days} 天（含今天）按日期连续输出，没有数据的日期补 0。
-     * <p>
-     * 支付/核销/退款各一条 GROUP BY 查询，范围统一为 {@code [今天-days+1, 明天)}；
-     * 不在 Java 里按天回查，避免 N+1。同一天只有支付没有核销时，核销字段补 0。
-     */
-    private List<TrendPoint> trend(int days, LocalDate today) {
-        LocalDate start = today.minusDays(days - 1L);
-        LocalDateTime from = start.atStartOfDay();
-        LocalDateTime to = today.plusDays(1).atStartOfDay();
-
-        Map<LocalDate, AdminDailyStat> paid =
-                byDate(dashboardMapper.selectPaidTrend(from, to));
-        Map<LocalDate, AdminDailyStat> verified =
-                byDate(dashboardMapper.selectVerificationTrend(from, to));
-        Map<LocalDate, AdminDailyStat> refund =
-                byDate(dashboardMapper.selectRefundTrend(from, to));
-
-        List<TrendPoint> points = new ArrayList<>(days);
-        for (LocalDate date = start; !date.isAfter(today); date = date.plusDays(1)) {
-            AdminDailyStat p = paid.get(date);
-            AdminDailyStat v = verified.get(date);
-            AdminDailyStat r = refund.get(date);
-            points.add(new TrendPoint(
-                    date,
-                    p == null ? BigDecimal.ZERO : amountOrZero(p.getGmv()),
-                    p == null ? 0L : countOrZero(p.getPaidOrders()),
-                    v == null ? 0L : countOrZero(v.getVerifiedOrders()),
-                    v == null ? BigDecimal.ZERO : amountOrZero(v.getVerifiedAmount()),
-                    r == null ? BigDecimal.ZERO : amountOrZero(r.getRefundAmount())));
-        }
-        return points;
-    }
-
-    /**
-     * 最近 5 笔订单：按 paid_at DESC、order_no DESC，paid_at 为空的历史补偿行排在最后。
-     * LIMIT 是静态常量，不拼接外部输入。
-     */
-    private List<RecentOrder> recentOrders() {
-        List<MerchantOrder> rows = merchantOrderMapper.selectList(
-                new LambdaQueryWrapper<MerchantOrder>()
-                        .orderByDesc(MerchantOrder::getPaidAt)
-                        .orderByDesc(MerchantOrder::getOrderNo)
-                        .last("LIMIT " + RECENT_ORDER_LIMIT));
-        Map<Long, String> names = merchantNameLookup.lookup(rows, MerchantOrder::getMerchantId);
-        return rows.stream()
-                .map(row -> new RecentOrder(
-                        row.getOrderNo(),
-                        names.get(row.getMerchantId()),
-                        row.getProductTitle(),
-                        row.getPayAmount(),
-                        row.getOrderStatus(),
-                        row.getRefundStatus(),
-                        row.getPaidAt(),
-                        row.getVerifiedAt()))
-                .toList();
-    }
-
-    private Map<LocalDate, AdminDailyStat> byDate(List<AdminDailyStat> rows) {
-        return rows.stream()
-                .filter(row -> row.getStatDate() != null)
-                .collect(Collectors.toMap(AdminDailyStat::getStatDate, row -> row, (a, b) -> a));
+        return new Dashboard(totals, todayStats, trendService.trend(window, today),
+                recentOrderService.recent());
     }
 
     private static AdminDashboardStats orEmpty(AdminDashboardStats stats) {
