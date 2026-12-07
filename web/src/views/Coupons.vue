@@ -77,14 +77,15 @@ function pad(n) {
   return String(n).padStart(2, '0')
 }
 
+// 倒计时统一读到分钟：不足 1 分钟也写 00:01，不会出现「00:00」这种像已结束的读数
 function formatLeft(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000))
-  const days = Math.floor(total / 86400)
-  const hours = Math.floor((total % 86400) / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const seconds = total % 60
-  if (days > 0) return `${days} 天 ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
-  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const total = seconds > 0 ? Math.max(1, Math.floor(seconds / 60)) : 0
+  const days = Math.floor(total / 1440)
+  const hours = Math.floor((total % 1440) / 60)
+  const minutes = total % 60
+  if (days > 0) return `${days} 天 ${pad(hours)}:${pad(minutes)}`
+  return `${pad(hours)}:${pad(minutes)}`
 }
 
 function countdownText(t) {
@@ -141,10 +142,24 @@ function expireText(c) {
   return String(c.expireAt).replace('T', ' ').slice(0, 16)
 }
 
-// 剩余张数单独一行，数字多也不把券名挤变形
-function remainText(t) {
+// 票面券名：可领取/秒杀区的 title 自带「· 满 50 减 15」，和左边黑块里的
+// 「¥15 / 满 50 可用」逐字重复，390 下还会把券名挤成两行。
+// 纯展示层清洗——只去掉尾部那一截，清完为空就退回原值，不改接口、不改数据。
+const TITLE_TAIL = /[\s·・|]*满\s*\d+(?:\.\d+)?\s*减\s*\d+(?:\.\d+)?\s*$/
+function faceTitle(t) {
+  const raw = String(t.title || '').trim()
+  const cut = raw.replace(TITLE_TAIL, '').trim()
+  return cut || raw
+}
+
+// 票面规则压成一行：适用门店（+ 有效期）+ 只在反常时才出现的限领/剩余
+function ruleLine(t, withValidDays) {
+  const parts = [scopeShort(t)]
+  if (withValidDays) parts.push(`有效期 ${t.validDays} 天`)
+  if (limitOf(t) > 1) parts.push(`每人限领 ${limitOf(t)} 张`)
   const left = Math.max(0, remain(t))
-  return left > 0 ? `剩余 ${left} 张` : '已领完'
+  if (left <= 100) parts.push(left > 0 ? `剩余 ${left} 张` : '已领完')
+  return parts.join(' · ')
 }
 
 onMounted(async () => {
@@ -164,9 +179,7 @@ onUnmounted(() => {
 <template>
   <div class="page c-page">
     <header class="c-head">
-      <p class="eyebrow">本周可领</p>
       <h1 class="c-h1">领一张，<span class="accent-text">省一笔</span>。</h1>
-      <p class="c-sub">领取后在结算页自动抵扣；每种券的领取上限和有效期都不同，票面上写着。</p>
     </header>
 
     <PageState :loading="initialLoading" :empty="!templates.length && !mine.length" empty-text="暂时没有可领取的券">
@@ -187,11 +200,10 @@ onUnmounted(() => {
             <div class="ticket-right">
               <div class="c-ticket-main">
                 <h3 class="ticket-title">
-                  {{ t.title }}
+                  {{ faceTitle(t) }}
                   <span class="c-flash">秒杀</span>
                 </h3>
-                <p class="ticket-meta">{{ scopeShort(t) }}</p>
-                <p class="ticket-meta">每人限领 {{ limitOf(t) }} 张 · {{ remainText(t) }}</p>
+                <p class="ticket-meta">{{ ruleLine(t, false) }}</p>
                 <p class="c-countdown">{{ countdownText(t) }}</p>
               </div>
               <RouterLink class="btn-ghost btn-sm c-claim" :to="{ name: 'coupon-detail', params: { id: t.id } }">
@@ -218,9 +230,8 @@ onUnmounted(() => {
             <span class="ticket-notch b"></span>
             <div class="ticket-right">
               <div class="c-ticket-main">
-                <h3 class="ticket-title">{{ t.title }}</h3>
-                <p class="ticket-meta">{{ scopeShort(t) }} · 有效期 {{ t.validDays }} 天</p>
-                <p class="ticket-meta">每人限领 {{ limitOf(t) }} 张 · {{ remainText(t) }}</p>
+                <h3 class="ticket-title">{{ faceTitle(t) }}</h3>
+                <p class="ticket-meta">{{ ruleLine(t, true) }}</p>
               </div>
               <button type="button" class="btn-primary btn-sm c-claim"
                       :disabled="buttonDisabled(t)" @click="receive(t)">
@@ -283,12 +294,11 @@ onUnmounted(() => {
 /* ---------- 标题区 ---------- */
 .c-head { max-width: 720px; }
 .c-h1 {
-  margin: 16px 0 0;
+  margin: 0;
   font-size: clamp(32px, 4.4vw, 46px);
   line-height: 1.14;
   letter-spacing: 0;
 }
-.c-sub { margin: 16px 0 0; color: var(--ink-mute); font-size: 15px; line-height: 1.8; }
 
 /* ---------- 分区标题：顶部 2px 黑线，像报纸分栏 ---------- */
 .c-sec { margin-top: 40px; }
@@ -405,7 +415,6 @@ onUnmounted(() => {
 
 @media (max-width: 560px) {
   .c-head { max-width: none; }
-  .c-sub { font-size: 14px; }
   .c-h1 { font-size: clamp(28px, 8vw, 34px); }
   .c-sec { margin-top: 32px; }
   .c-sec-head { flex-wrap: wrap; row-gap: 10px; }

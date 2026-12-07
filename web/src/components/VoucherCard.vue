@@ -16,7 +16,7 @@ const codeText = computed(() => {
   return raw.length === 8 ? raw.slice(0, 4) + ' ' + raw.slice(4) : raw
 })
 
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 
 async function copyCode() {
   if (!props.voucher.voucherCode) return
@@ -45,7 +45,7 @@ async function copyCode() {
     </div>
     <div v-else class="voucher-code-empty">
       <p>这张订单没有券码</p>
-      <span>券码功能上线前的订单不补发，凭订单号到店核销</span>
+      <span>凭订单号到店核销</span>
     </div>
 
     <div class="voucher-tear" aria-hidden="true"></div>
@@ -67,7 +67,7 @@ async function copyCode() {
       </p>
     </div>
 
-    <p class="voucher-usage">
+    <p v-if="voucher.usageNote" class="voucher-usage">
       <span class="voucher-usage-tag">使用说明</span>{{ voucher.usageNote }}
     </p>
 

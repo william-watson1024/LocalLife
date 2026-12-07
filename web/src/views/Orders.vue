@@ -457,6 +457,12 @@ function detailItemRows(o) {
 }
 
 const money = (v) => (v == null ? '—' : Number(v).toFixed(2))
+// 优惠为 0 时不要写成「−¥0.00」，读起来像算错了
+const discountText = (v) => {
+  if (v == null) return '—'
+  const n = Number(v)
+  return (n > 0 ? '−¥' : '¥') + n.toFixed(2)
+}
 
 onMounted(() => load(true))
 </script>
@@ -466,9 +472,8 @@ onMounted(() => load(true))
     <header class="page-head">
       <div class="page-title-row">
         <h1>我的<span class="accent-text">订单</span></h1>
-        <span class="eyebrow">共 {{ loading ? '—' : total }} 笔</span>
+        <button type="button" class="btn-ghost btn-sm head-refresh" @click="load(true)">刷新</button>
       </div>
-      <p class="page-sub">每一笔都留痕，每一步都可查。待支付订单请留意支付截止时间。</p>
     </header>
 
     <div class="order-filter">
@@ -483,10 +488,14 @@ onMounted(() => load(true))
           @click="pick(t.value)"
         >{{ t.label }}</button>
       </div>
-      <button type="button" class="btn-ghost btn-sm" @click="load(true)">刷新</button>
+      <span class="order-count">共 {{ loading ? '—' : total }} 笔</span>
     </div>
 
-    <PageState :loading="loading" :empty="!list.length" empty-text="还没有订单">
+    <PageState
+      :loading="loading"
+      :empty="!list.length"
+      :empty-text="status ? '这个状态下没有订单' : '还没有订单'"
+    >
       <div class="order-list">
         <article
           v-for="o in list"
@@ -574,7 +583,7 @@ onMounted(() => load(true))
           </div>
           <div class="dg-row">
             <dt>优惠</dt>
-            <dd class="is-num">−¥{{ money(detail.discountAmount) }}</dd>
+            <dd class="is-num">{{ discountText(detail.discountAmount) }}</dd>
           </div>
           <div class="dg-row is-strong">
             <dt>应付</dt>
@@ -603,10 +612,6 @@ onMounted(() => load(true))
           <div class="dg-row">
             <dt>下单时间</dt>
             <dd>{{ fmt(detail.createdAt) }}</dd>
-          </div>
-          <div class="dg-row">
-            <dt>支付截止</dt>
-            <dd>{{ fmt(detail.payDeadline) }}</dd>
           </div>
         </dl>
 
@@ -653,13 +658,6 @@ onMounted(() => load(true))
                   · {{ afterSale.userReason.text }}
                 </span>
               </p>
-              <p class="after-sale-reason">
-                <span class="after-sale-label">退款状态</span>
-                {{ REFUND_STATUS[afterSale.refund.status] || afterSale.refund.status }}
-              </p>
-              <p v-if="afterSale.refund.status === 5" class="after-sale-note">
-                已转人工处理，具体到账结果以平台线下核对为准
-              </p>
               <ol class="after-sale-timeline">
                 <li v-for="item in afterSale.timeline" :key="item.key">
                   <span class="after-sale-dot" />
@@ -678,7 +676,6 @@ onMounted(() => load(true))
         <section class="drawer-block ticket-block">
           <div class="drawer-block-head">
             <h3>售后工单</h3>
-            <span class="block-hint">平台处理进度与回复</span>
           </div>
 
           <p v-if="ticketsLoading" class="block-state">工单加载中…</p>
@@ -707,7 +704,7 @@ onMounted(() => load(true))
             </p>
           </div>
           <div v-else class="ticket-empty">
-            <p class="block-state">还没有提交过售后工单，有问题可以在这里反馈。</p>
+            <p class="block-state">还没有提交过工单</p>
             <button type="button" class="btn-ghost btn-sm" @click="openTicketDialog">
               提交售后工单
             </button>
@@ -770,9 +767,7 @@ onMounted(() => load(true))
                     placeholder="请描述遇到的问题，1-500 字" />
         </el-form-item>
       </el-form>
-      <p class="dialog-hint">
-        提交后平台会尽快处理，处理结果会展示在订单详情的「售后工单」区；工单不会改变退款申请状态。
-      </p>
+      <p class="dialog-hint">工单不会改变退款申请状态。</p>
       <template #footer>
         <el-button :disabled="ticketSubmitting" @click="ticketDialog = false">取消</el-button>
         <el-button type="primary" :loading="ticketSubmitting" @click="submitTicket">
@@ -838,13 +833,7 @@ onMounted(() => load(true))
   line-height: 1.12;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 640px;
-  color: var(--ink-mute);
-  font-size: 15px;
-  line-height: 1.8;
-}
+.head-refresh { margin-left: auto; }
 
 /* ---------- 状态筛选 ---------- */
 .order-filter {
@@ -853,6 +842,14 @@ onMounted(() => load(true))
   gap: 16px;
   margin-bottom: 20px;
   flex-wrap: wrap;
+}
+.order-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--ink-mute);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .order-tabs {
   display: flex;
@@ -892,12 +889,16 @@ onMounted(() => load(true))
   font-variant-numeric: tabular-nums;
 }
 .oc-no {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
   letter-spacing: .02em;
   color: var(--ink-soft);
-  word-break: break-all;
 }
 .oc-deadline {
   color: var(--ink);
@@ -1030,7 +1031,6 @@ onMounted(() => load(true))
   font-size: 18px;
   letter-spacing: .02em;
 }
-.block-hint,
 .block-state {
   margin: 0;
   color: var(--ink-mute);
@@ -1278,9 +1278,10 @@ onMounted(() => load(true))
     justify-content: space-between;
   }
   .order-tabs { flex-basis: 100%; }
-  .order-filter > .btn-ghost { margin-left: auto; }
+  .order-count { margin-left: auto; }
   .order-tab { padding: 6px 12px; font-size: 13px; }
   .order-card { padding: 16px; }
+  .oc-no { display: none; }
   .order-card-actions { width: 100%; justify-content: flex-end; }
   .oc-price { width: 100%; }
   :deep(.el-drawer__body) { padding: 16px; }

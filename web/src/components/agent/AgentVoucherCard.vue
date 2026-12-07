@@ -63,7 +63,6 @@ onBeforeUnmount(() => {
 <template>
   <section class="agent-voucher-card" aria-live="polite">
     <VoucherCard v-if="voucher" :voucher="voucher" />
-    <p v-if="voucher?.paidAt" class="agent-voucher-meta">购买时间：{{ formatTime(voucher.paidAt) }}</p>
     <p v-if="voucher?.verifiedAt" class="agent-voucher-meta">已使用，核销时间：{{ formatTime(voucher.verifiedAt) }}</p>
     <p v-if="loading" class="agent-voucher-meta">正在查询最新券码…</p>
     <p v-else-if="error" class="agent-voucher-error" role="alert">{{ error }}</p>

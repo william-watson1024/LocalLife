@@ -35,12 +35,14 @@ const remaining = computed(() => {
   const field = state.value === 'NOT_STARTED' ? 'startAt' : 'endAt'
   if (!detail.value[field]) return ''
   const seconds = Math.max(0, Math.ceil((Date.parse(detail.value[field]) - now.value) / 1000))
-  const days = Math.floor(seconds / 86400)
-  const rest = seconds % 86400
-  const clock = [Math.floor(rest / 3600), Math.floor(rest / 60) % 60, rest % 60]
+  // 统一读到分钟：不足 1 分钟也写 00:01，不出现像已结束的「00:00」
+  const total = seconds > 0 ? Math.max(1, Math.floor(seconds / 60)) : 0
+  const days = Math.floor(total / 1440)
+  const rest = total % 1440
+  const hhmm = [Math.floor(rest / 60), rest % 60]
     .map(part => String(part).padStart(2, '0')).join(':')
-  // 活动普遍按天算，超过一天就先写天数，别显示成 582:46:47
-  return days > 0 ? `${days} 天 ${clock}` : clock
+  // 活动普遍按天算，超过一天就先写天数，别显示成 582:46
+  return days > 0 ? `${days} 天 ${hhmm}` : hhmm
 })
 
 const action = computed(() => {
@@ -218,25 +220,17 @@ onUnmounted(() => {
         <h1 class="d-h1">
           {{ error === 'missing' ? '这张券，已经不在了。' : '暂时打不开这张券。' }}
         </h1>
-        <p class="d-sub">
-          {{ error === 'missing'
-            ? '可能是活动结束、券被商家下架，或者链接里的编号不对。'
-            : '网络或服务没有响应，稍等一会儿再试。' }}
-        </p>
 
         <div class="d-actions">
           <RouterLink v-if="error === 'missing'" class="btn-primary" to="/coupons">看看还能领的券</RouterLink>
           <button v-else type="button" class="btn-primary" @click="load">重新加载</button>
           <RouterLink class="btn-ghost" to="/products">去逛套餐</RouterLink>
         </div>
-
-        <p class="d-note">券的库存随时在变，看到合适的先领进「我的券」。</p>
       </section>
 
       <section v-else-if="detail" class="panel d-panel">
         <p class="eyebrow">{{ state === 'OFF_SHELF' ? '已下架' : state === 'ENDED' ? '已结束' : state === 'NOT_STARTED' ? '未开始' : '限时秒杀' }}</p>
         <h1 class="d-h1">{{ state === 'OFF_SHELF' ? '活动已下架。' : detail.title }}</h1>
-        <p v-if="state !== 'OFF_SHELF'" class="d-sub">{{ detail.merchantName || '平台通用' }} · 领取后在结算页自动抵扣</p>
 
         <template v-if="state !== 'OFF_SHELF'">
           <!-- 金额黑块：荧光绿数字是这一页唯一的重点 -->
@@ -380,7 +374,6 @@ onUnmounted(() => {
   font-size: 13px;
   color: var(--ink-soft);
 }
-.d-note { margin: 24px 0 0; font-size: 13px; color: var(--ink-mute); }
 
 @media (max-width: 560px) {
   .d-facts { grid-template-columns: 96px minmax(0, 1fr); }

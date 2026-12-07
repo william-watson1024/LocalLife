@@ -46,6 +46,15 @@ const closedText = computed(() =>
   order.value?.status === 30 ? '已取消' : order.value?.status === 40 ? '已超时' : '订单异常'
 )
 
+// 收据上的时间只到分钟：和订单列表、订单抽屉保持一致
+const fmtMin = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '')
+
+// 付过的钱叫「实付」，没付的才叫「应付」
+const amountLabel = computed(() => {
+  const s = order.value?.status
+  return s === 20 || s === 60 || s === 70 || s === 80 ? '实付金额' : '应付金额'
+})
+
 // 多菜品订单的 items 由订单详情带回；旧单没有 items 时继续显示 productTitle/quantity
 const payItems = computed(() => (Array.isArray(order.value?.items) ? order.value.items : []))
 const payQuantity = computed(() => {
@@ -148,24 +157,21 @@ onBeforeUnmount(() => clearInterval(timer))
   <div class="page pay-page">
     <div class="pay-head">
       <button type="button" class="btn-text pay-back" @click="router.back()">← 返回</button>
-      <span class="pay-head-tag">收银台</span>
     </div>
 
     <PageState :loading="loading" :empty="!order" empty-text="订单不存在">
       <section class="pay-receipt">
         <header class="pay-receipt-head">
-          <p class="eyebrow">
-            {{ order.status === 10 ? (expired ? '已超时' : '待支付') : '支付回执' }}
-          </p>
+          <p v-if="order.status === 10" class="eyebrow">{{ expired ? '已超时' : '待支付' }}</p>
           <h1 class="pay-title">{{ payTitle }}</h1>
           <p class="pay-sub">
             <span class="pay-no">{{ order.orderNo }}</span>
-            <span>数量 {{ payQuantity }}</span>
+            <span v-if="payQuantity > 1">数量 {{ payQuantity }}</span>
           </p>
         </header>
 
         <div class="pay-amount-row">
-          <span class="pay-amount-label">应付金额</span>
+          <span class="pay-amount-label">{{ amountLabel }}</span>
           <div class="pay-amount"><small>¥</small>{{ Number(order.payAmount).toFixed(2) }}</div>
         </div>
 
@@ -185,8 +191,6 @@ onBeforeUnmount(() => clearInterval(timer))
           <div class="pay-cancel-row">
             <button type="button" class="btn-text" @click="cancel">取消订单</button>
           </div>
-
-          <p class="pay-note">mock 渠道：后端会签一条回调报文，走的是真实的回调处理链路。</p>
         </template>
 
         <!-- 已超时 -->
@@ -203,9 +207,9 @@ onBeforeUnmount(() => clearInterval(timer))
           </div>
           <p class="pay-note">
             <template v-if="order.status === 60">
-              {{ String(order.verifiedAt).replace('T', ' ').slice(0, 19) }} 在门店完成核销
+              {{ fmtMin(order.verifiedAt) }} 在门店完成核销
             </template>
-            <template v-else>{{ String(order.paidAt).replace('T', ' ').slice(0, 19) }} 完成支付</template>
+            <template v-else>{{ fmtMin(order.paidAt) }} 完成支付</template>
           </p>
 
           <VoucherCard v-if="voucher" :voucher="voucher" />
@@ -220,7 +224,7 @@ onBeforeUnmount(() => clearInterval(timer))
           <div class="pay-badge is-muted">{{ order.status === 70 ? '退款中' : '已退款' }}</div>
           <p class="pay-note">
             <template v-if="order.status === 80">
-              {{ order.refundedAt ? String(order.refundedAt).replace('T', ' ').slice(0, 19) + ' 退款完成' : '退款已完成' }}
+              {{ order.refundedAt ? fmtMin(order.refundedAt) + ' 退款完成' : '退款已完成' }}
             </template>
             <template v-else>退款将自动处理，请稍后查看订单。</template>
           </p>
@@ -247,11 +251,6 @@ onBeforeUnmount(() => clearInterval(timer))
   margin: 0 auto;
 }
 .pay-back { padding-left: 0; }
-.pay-head-tag {
-  font-size: 12px;
-  letter-spacing: .14em;
-  color: var(--ink-mute);
-}
 
 .pay-receipt {
   --pay-pad: 32px;
@@ -265,12 +264,13 @@ onBeforeUnmount(() => clearInterval(timer))
 }
 .pay-receipt-head { min-width: 0; }
 .pay-title {
-  margin: 16px 0 0;
+  margin: 0;
   font-size: 26px;
   line-height: 1.35;
   letter-spacing: .01em;
   word-break: break-word;
 }
+.pay-receipt-head .eyebrow + .pay-title { margin-top: 16px; }
 .pay-sub {
   display: flex;
   flex-wrap: wrap;

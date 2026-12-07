@@ -389,7 +389,6 @@ onBeforeUnmount(() => {
           </span>
           <div class="agent-brand-text">
             <h2>本地生活助手</h2>
-            <p>找店 · 比价 · 下单</p>
           </div>
         </div>
 
@@ -439,10 +438,9 @@ onBeforeUnmount(() => {
 
       <div ref="scroller" class="agent-body" @scroll.passive="onScroll">
         <div v-if="!messages.length" class="agent-empty">
-          <p class="eyebrow">AI 助手</p>
           <h3>今晚想吃点什么？</h3>
           <p class="agent-empty-sub">
-            可以帮你找店、挑套餐、估算价格、查订单，也能直接出示买过的到店券码。下单前一定会先让你确认。
+            点一条开始，下单前一定会先让你确认。
           </p>
           <div class="agent-quick">
             <button v-for="q in QUICK_QUESTIONS" :key="q" type="button" class="agent-quick-btn" @click="ask(q)">
@@ -542,13 +540,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: .02em;
   line-height: 1.2;
-}
-.agent-brand p {
-  margin: 2px 0 0;
-  color: var(--ink-mute);
-  font-size: 12px;
-  line-height: 1.4;
-  letter-spacing: 0;
 }
 
 .agent-head-actions { display: flex; align-items: center; gap: 8px; }

@@ -72,9 +72,7 @@ onMounted(() => load(true))
 <template>
   <div class="page p-page">
     <header class="p-head">
-      <p class="eyebrow">今日在售</p>
       <h1 class="p-h1">今天，<span class="accent-text">吃点什么</span>。</h1>
-      <p class="p-sub">明码标价，库存实时；下单即锁定，结算时优惠券自动抵扣。</p>
     </header>
 
     <!-- 筛选条：2px 黑边分格，最后一格放结果数，和海报里的表格线同一套语言 -->
@@ -147,12 +145,11 @@ onMounted(() => load(true))
 /* ---------- 标题区 ---------- */
 .p-head { max-width: 720px; }
 .p-h1 {
-  margin: 16px 0 0;
+  margin: 0;
   font-size: clamp(32px, 4.4vw, 46px);
   line-height: 1.14;
   letter-spacing: 0;
 }
-.p-sub { margin: 16px 0 0; color: var(--ink-mute); font-size: 15px; line-height: 1.8; }
 
 /* ---------- 筛选条 ---------- */
 .p-filter {
@@ -347,7 +344,6 @@ onMounted(() => load(true))
 
 @media (max-width: 480px) {
   .p-head { max-width: none; }
-  .p-sub { font-size: 14px; }
   .p-body { padding: 18px 16px 16px; }
   .p-title { font-size: 20px; padding-right: 52px; }
   .p-price { font-size: 24px; }

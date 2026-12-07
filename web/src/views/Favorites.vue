@@ -71,7 +71,6 @@ onMounted(() => load(true))
     <header class="fav-page-head">
       <p class="eyebrow">收藏夹</p>
       <h1 class="fav-page-title">我的<span class="accent-text">收藏</span></h1>
-      <p class="fav-page-sub">心动的店与套餐，都在这里。</p>
     </header>
 
     <div class="fav-filters">
@@ -100,7 +99,6 @@ onMounted(() => load(true))
           @click="openTarget(row)"
         >
           <div class="fav-card-head">
-            <span class="fav-type">{{ row.targetType === 'MERCHANT' ? '商家' : '套餐' }}</span>
             <button class="btn-text danger fav-remove" @click.stop="remove(row)">取消收藏</button>
           </div>
 
@@ -113,7 +111,6 @@ onMounted(() => load(true))
                 {{ row.category || '未分类' }}
                 <template v-if="row.address"> · {{ row.address }}</template>
               </template>
-              <template v-else>该商家可能已被删除，可取消这条收藏</template>
             </p>
             <div class="fav-foot">
               <span class="fav-rating">
@@ -133,7 +130,6 @@ onMounted(() => load(true))
               <template v-if="!productGone(row)">
                 {{ row.merchantName || '商家已不存在' }}
               </template>
-              <template v-else>该套餐可能已被删除，可取消这条收藏</template>
             </p>
             <div class="fav-foot">
               <span class="fav-price"><small>¥</small>{{ row.price ?? '—' }}</span>
@@ -161,7 +157,6 @@ onMounted(() => load(true))
   font-size: clamp(32px, 4vw, 44px);
   line-height: 1.15;
 }
-.fav-page-sub { margin: 12px 0 0; font-size: 15px; line-height: 1.8; color: var(--ink-mute); }
 
 .fav-filters {
   display: flex;
@@ -209,16 +204,8 @@ onMounted(() => load(true))
 .fav-card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
-}
-.fav-type {
-  padding: 2px 8px;
-  background: var(--ink);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: .06em;
 }
 .fav-remove { padding: 4px 0; font-size: 14px; }
 .fav-name {
@@ -288,9 +275,6 @@ onMounted(() => load(true))
 .fav-state.is-off::before { background: var(--ink-4); border-color: var(--line-2); }
 .fav-more { text-align: center; margin-top: 32px; }
 
-@media (max-width: 900px) {
-  .fav-count { margin-left: 0; width: 100%; }
-}
 @media (max-width: 430px) {
   .fav-page-head { padding-bottom: 24px; }
   .fav-grid { grid-template-columns: 1fr; }

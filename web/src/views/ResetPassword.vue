@@ -107,36 +107,22 @@ async function submit() {
 </script>
 
 <template>
-  <div class="login-screen">
-    <section class="login-visual">
-      <div class="login-copy">
-        <p class="eyebrow">账号找回 · 安全验证</p>
-        <h1 class="login-quote">
-          找回<br />
-          <span class="accent-text">登录密码</span>
-        </h1>
-        <div class="rule"></div>
-        <p class="login-note">
-          通过注册手机号验证身份，设置新密码后即可重新登录。<br />
-          验证码 5 分钟内有效，请勿转发给他人。
-        </p>
+  <!-- 与 /login 共用 .auth-* 骨架：左黑板海报 + 右白表单，卡片头是单标题 -->
+  <div class="auth">
+    <section class="auth-poster">
+      <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
 
-        <ul class="login-points">
-          <li><span class="dot"></span>滑块验证，防止恶意刷短信</li>
-          <li><span class="dot"></span>短信验证码一次性使用</li>
-          <li><span class="dot"></span>重置后旧密码立即失效</li>
-        </ul>
+      <div class="auth-poster-main">
+        <h1 class="auth-title">
+          找回<br />
+          <em>登录密码</em>
+        </h1>
       </div>
-      <p class="login-foot">本地生活 · 城市食单　第 37 期</p>
     </section>
 
-    <section class="login-form">
-      <div class="login-card">
-        <div class="login-tabs">
-          <div class="login-tab on">找回密码</div>
-        </div>
-
-        <p class="rp-sub">验证注册手机号后，设置一个新密码。</p>
+    <section class="auth-panel">
+      <div class="auth-card">
+        <h2>找回密码</h2>
 
         <el-form label-position="top" @submit.prevent="submit">
           <el-form-item label="手机号">
@@ -144,9 +130,9 @@ async function submit() {
           </el-form-item>
 
           <el-form-item label="短信验证码">
-            <div class="rp-code-row">
+            <div class="code-row">
               <el-input v-model="form.code" placeholder="6 位数字" maxlength="6" size="large" style="flex:1" />
-              <button type="button" class="btn-ghost rp-code-btn"
+              <button type="button" class="btn-ghost code-btn"
                       :disabled="countdown > 0 || sending" @click="requestCode">
                 {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
               </button>
@@ -165,13 +151,13 @@ async function submit() {
           </el-form-item>
         </el-form>
 
-        <button type="button" class="btn-primary rp-submit"
+        <button type="button" class="btn-primary auth-submit"
                 :disabled="submitting" @click="submit">
           {{ submitting ? '提交中…' : '重置密码' }}
         </button>
 
-        <div class="rp-links">
-          <router-link to="/login" class="rp-link">返回登录</router-link>
+        <div class="auth-aux">
+          <router-link to="/login">返回登录</router-link>
         </div>
       </div>
     </section>
@@ -238,31 +224,15 @@ async function submit() {
 </style>
 
 <style scoped>
-.rp-sub {
-  margin: -8px 0 24px;
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--ink-mute);
-}
-.rp-code-row { display: flex; gap: 8px; width: 100%; }
-.rp-code-btn { white-space: nowrap; }
-.rp-submit {
+.auth-submit {
   width: 100%;
   min-height: 48px;
   margin-top: 4px;
   font-size: 16px;
   letter-spacing: .18em;
 }
-.rp-links { display: flex; justify-content: center; margin-top: 20px; }
-.rp-link {
-  padding-bottom: 1px;
-  border-bottom: 2px solid transparent;
-  font-size: 14px;
-  color: var(--ink-soft);
-  text-decoration: none;
-  transition: color .16s ease, border-color .16s ease;
-}
-.rp-link:hover { color: var(--ink); border-bottom-color: var(--lime); }
+.code-row { display: flex; gap: 8px; width: 100%; }
+.code-btn { white-space: nowrap; }
 
 :deep(.el-form-item) { margin-bottom: 18px; }
 :deep(.el-form-item__label) {
@@ -273,53 +243,4 @@ async function submit() {
   color: var(--ink-soft);
 }
 :deep(.el-input__wrapper) { min-height: 46px; padding: 0 12px; }
-
-/* 与 Login.vue 同一套卡片：方角、2px 黑描边 */
-.login-card {
-  width: 100%;
-  max-width: 400px;
-  padding: 36px 32px 32px;
-  border: 2px solid var(--ink);
-  background: var(--ink-1);
-}
-.login-tabs { margin-bottom: 24px; }
-/* 本页只有一个静态页签，不暗示可点 */
-.login-tab { cursor: default; }
-/* 黑底上的强调：白色文字保持可读，荧光绿只做下划粗线 */
-.login-quote .accent-text {
-  padding-bottom: 2px;
-  border-bottom: 10px solid var(--lime);
-  background: none;
-}
-/* 与 Login.vue 同一行页脚，锚住黑区下半部 */
-.login-foot {
-  position: absolute;
-  left: clamp(40px, 7vw, 110px);
-  bottom: 40px;
-  margin: 0;
-  font-size: 12px;
-  letter-spacing: .08em;
-  color: rgba(255, 255, 255, .5);
-}
-
-@media (max-width: 900px) {
-  .login-screen { grid-template-columns: 1fr; grid-template-rows: auto 1fr; align-content: start; }
-  .login-visual {
-    display: flex;
-    min-height: 0;
-    padding: 32px 24px 28px;
-    justify-content: flex-start;
-  }
-  .login-quote { margin-top: 16px; font-size: 40px; }
-  .rule { width: 48px; height: 2px; margin: 20px 0 0; }
-  .login-note, .login-points { display: none; }
-  .login-foot { display: none; }
-  .login-form { min-height: auto; padding: 32px 16px 48px; border-left: 0; }
-  .login-card { max-width: 420px; padding: 28px 24px 24px; }
-}
-@media (max-width: 430px) {
-  .login-visual { padding: 28px 20px 24px; }
-  .login-quote { font-size: 34px; }
-  .login-card { padding: 24px 18px 20px; }
-}
 </style>

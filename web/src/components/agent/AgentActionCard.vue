@@ -66,6 +66,10 @@ const statusClass = computed(() => {
   if (status.value === 'FAILED') return 'is-danger'
   return 'is-pending'
 })
+// 待确认时左边的 kicker 已经说了状态，右上角只在状态真的变了之后才补一个 chip
+const showStatusChip = computed(() =>
+  status.value !== 'PENDING' || unavailable.value || expiredLocal.value
+)
 
 const confirmLabel = computed(() => {
   if (submitting.value) return '提交中…'
@@ -226,7 +230,7 @@ onBeforeUnmount(() => {
         <p class="agent-action-kicker">待确认下单</p>
         <h4>{{ productTitle }}</h4>
       </div>
-      <span class="agent-action-status" :class="statusClass">{{ statusText }}</span>
+      <span v-if="showStatusChip" class="agent-action-status" :class="statusClass">{{ statusText }}</span>
     </header>
 
     <p class="agent-action-meta">{{ merchantName }} · 数量 ×{{ quantity }}</p>
@@ -237,7 +241,6 @@ onBeforeUnmount(() => {
       <div class="is-total"><span>应付</span><b>¥{{ money(summary.payAmount) }}</b></div>
     </div>
 
-    <p v-if="!executed && !cancelled" class="agent-action-note">订单尚未创建，确认后才会下单。</p>
     <p v-if="expiryText && !executed && !cancelled" class="agent-action-expiry" :class="{ 'is-expired': expiredLocal }">
       {{ expiryText }}
     </p>
@@ -370,12 +373,6 @@ onBeforeUnmount(() => {
   letter-spacing: -.02em;
 }
 
-.agent-action-note {
-  margin: 8px 0 0;
-  color: var(--ink-soft);
-  font-size: 12px;
-  line-height: 1.7;
-}
 .agent-action-expiry {
   margin: 4px 0 0;
   color: var(--ink-mute);

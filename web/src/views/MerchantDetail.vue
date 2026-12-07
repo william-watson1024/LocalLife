@@ -32,13 +32,21 @@ const {
 } = usePagedList((page, size) => reviewApi.merchant(merchantId, { page, size }), 5)
 
 // 新店没有真实评价/人均，后端会给 0；这里显示「暂无」而不是 0 分、¥0
-const ratingText = (value) => (Number(value) > 0 ? value : '暂无评分')
 const priceText = (value) => (Number(value) > 0 ? `¥${value}` : '暂无')
+// 评分要有评价支撑才算数：只有明确查到 0 条评价时才降级成「暂无评分」，
+// summary 还没回来（null）或拉取失败时照常显示，避免先闪一下「暂无评分」
+const ratingDisplay = computed(() => {
+  if (!(Number(merchant.value?.rating) > 0)) return '暂无评分'
+  if (summary.value && !(Number(summary.value.count) > 0)) return '暂无评分'
+  return merchant.value.rating
+})
 const merchantTags = computed(() => {
   const tags = String(merchant.value?.tags || '')
     .split(/[,，、]/)
     .map((t) => t.trim())
     .filter(Boolean)
+    // 「地铁」和地址行里的「距地铁 Nm」重复，不再单独贴一张
+    .filter((t) => !/地铁/.test(t))
   // 标签里已经写了「包间」时不再重复显示独立的「有包间」贴纸
   return merchant.value?.hasPrivateRoom === 1
     ? tags.filter((t) => !/包间|包厢/.test(t))
@@ -143,12 +151,13 @@ onMounted(async () => {
 
           <div class="d-head">
             <div class="d-copy">
-              <span class="eyebrow">{{ merchant.category || '本地商家' }}</span>
               <h1 class="d-name">{{ merchant.name }}</h1>
-              <p class="d-addr">{{ merchant.address }}</p>
+              <p class="d-addr">
+                {{ merchant.address }}<template v-if="merchant.metroDistanceM"> · 距地铁 {{ merchant.metroDistanceM }}m</template>
+              </p>
               <p class="d-contact">
                 <span v-if="merchant.phone">电话 {{ merchant.phone }}</span>
-                <span v-if="merchant.businessHours">营业 {{ merchant.businessHours }}</span>
+                <span v-if="merchant.businessHours">营业时间 {{ merchant.businessHours }}</span>
               </p>
             </div>
             <FavoriteButton
@@ -162,24 +171,16 @@ onMounted(async () => {
 
           <div class="hero-stats d-stats">
             <div>
-              <div class="stat-num stat-lime" :class="{ 'stat-none': !(Number(merchant.rating) > 0) }">
-                {{ ratingText(merchant.rating) }}
+              <div class="stat-num stat-lime" :class="{ 'stat-none': ratingDisplay === '暂无评分' }">
+                {{ ratingDisplay }}
               </div>
               <div class="stat-label">评分</div>
-            </div>
-            <div>
-              <div class="stat-num">{{ summary ? summary.count : '—' }}</div>
-              <div class="stat-label">评价</div>
             </div>
             <div>
               <div class="stat-num stat-lime" :class="{ 'stat-none': !(Number(merchant.avgPrice) > 0) }">
                 {{ priceText(merchant.avgPrice) }}
               </div>
               <div class="stat-label">人均</div>
-            </div>
-            <div v-if="merchant.metroDistanceM">
-              <div class="stat-num">{{ merchant.metroDistanceM }}m</div>
-              <div class="stat-label">距地铁</div>
             </div>
           </div>
 
@@ -203,9 +204,8 @@ onMounted(async () => {
               <article v-for="p in products" :key="p.id" class="p-card">
                 <div class="p-top">
                   <h3 class="p-title">{{ p.title }}</h3>
-                  <span class="chip" :class="{ 'chip-plain': p.stock <= 0 }">
-                    {{ p.stock > 0 ? '余 ' + p.stock : '售罄' }}
-                  </span>
+                  <span v-if="p.stock <= 0" class="chip chip-plain">售罄</span>
+                  <span v-else-if="p.stock <= 20" class="chip">仅剩 {{ p.stock }} 份</span>
                 </div>
                 <p class="p-desc">{{ p.description }}</p>
                 <div class="p-foot">
@@ -217,10 +217,10 @@ onMounted(async () => {
                 </div>
                 <div v-if="p.stock > 0" class="p-actions">
                   <button class="btn-ghost" :disabled="!!adding[p.id]" @click="addToCart(p)">
-                    {{ adding[p.id] ? '加入中…' : '加入购物车' }}
+                    {{ adding[p.id] ? '加购中…' : '加购' }}
                   </button>
                   <button class="btn-primary" :disabled="!!adding[p.id]" @click="buy(p)">
-                    立即购买
+                    购买
                   </button>
                 </div>
                 <button v-else class="btn-primary p-soldout" disabled>已售罄</button>
@@ -308,7 +308,7 @@ onMounted(async () => {
 }
 .d-copy { min-width: 0; }
 .d-name {
-  margin: 20px 0 0;
+  margin: 0;
   font-family: var(--font-display);
   font-size: clamp(32px, 4.4vw, 60px);
   font-weight: 700;
@@ -363,7 +363,11 @@ onMounted(async () => {
   text-shadow: none;
 }
 
-.d-stats { margin-top: 36px; }
+/* 只留评分和人均两项：共享 .hero-stats 是 4 栏，这里收到 2 栏，否则右边会空出两格 */
+.d-stats {
+  margin-top: 36px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 /* 绿只留给「评分」「人均」两个重点，评价数和距离退回白字，靠白色分隔线成组 */
 .d-stats .stat-num {
   background: transparent;

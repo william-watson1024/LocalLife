@@ -84,7 +84,7 @@ function startCountdown(sec) {
 /* ---------------- 登录 / 注册 ---------------- */
 
 // 演示账号：本地验收数据里的普通用户（seed 只内置 admin，管理员已不能从 C 端进入）。
-// 只做「一键填入」，不自动提交，账号密码仍可手工改。
+// 只做「一键填入」，不自动提交，账号密码仍可手工改；界面不展示明文。
 const demoAccount = { phone: '13900000001', password: 'admin' }
 
 function fillDemo() {
@@ -155,48 +155,39 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="login-screen">
-    <section class="login-visual">
-      <div class="login-copy">
-        <p class="eyebrow">本地生活 · 会员入口</p>
-        <h1 class="login-quote">
-          城市里的<br />
-          <span class="accent-text">好去处</span>
-        </h1>
-        <div class="rule"></div>
-        <p class="login-note">
-          甄选本地餐饮、咖啡与聚会之所。<br />
-          领券、下单、核销，一条链路走完。
-        </p>
+  <!-- 三端统一登录骨架（.auth-*，见 styles/components.css）：左黑板海报 + 右白表单。
+       黑区只留品牌与标题，不写说明段 / 卖点 / 页脚。 -->
+  <div class="auth">
+    <section class="auth-poster">
+      <div class="auth-brand"><i aria-hidden="true"></i>本地生活</div>
 
-        <ul class="login-points">
-          <li><span class="dot"></span>明码标价，库存实时</li>
-          <li><span class="dot"></span>优惠直抵，结算自动核销</li>
-          <li><span class="dot"></span>每一笔订单全程留痕</li>
-        </ul>
+      <div class="auth-poster-main">
+        <h1 class="auth-title">
+          城市里的<br />
+          <em>好去处</em>
+        </h1>
       </div>
-      <p class="login-foot">本地生活 · 城市食单　第 37 期</p>
     </section>
 
-    <section class="login-form">
-      <div class="login-card">
-        <div class="login-tabs">
-          <button type="button" class="login-tab" :class="{ on: mode === 'login' }"
+    <section class="auth-panel">
+      <div class="auth-card">
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab" :class="{ on: mode === 'login' }"
                   @click="mode = 'login'">登录</button>
-          <button type="button" class="login-tab" :class="{ on: mode === 'register' }"
+          <button type="button" class="auth-tab" :class="{ on: mode === 'register' }"
                   @click="mode = 'register'">注册</button>
         </div>
 
         <el-form label-position="top" @submit.prevent="submit">
           <el-form-item label="手机号">
-            <el-input v-model="form.phone" :placeholder="mode === 'login' ? '手机号 / 调试账号' : '11 位手机号'"
+            <el-input v-model="form.phone" :placeholder="mode === 'login' ? '手机号' : '11 位手机号'"
                       maxlength="11" size="large" />
           </el-form-item>
 
           <el-form-item v-if="mode === 'register'" label="短信验证码">
-            <div class="login-code-row">
+            <div class="code-row">
               <el-input v-model="smsCode" placeholder="6 位数字" maxlength="6" size="large" style="flex:1" />
-              <button type="button" class="btn-ghost login-code-btn"
+              <button type="button" class="btn-ghost code-btn"
                       :disabled="countdown > 0 || sending" @click="requestCode">
                 {{ countdown > 0 ? countdown + 's' : sending ? '…' : '获取验证码' }}
               </button>
@@ -213,23 +204,22 @@ onMounted(() => {
           </el-form-item>
         </el-form>
 
-        <div v-if="mode === 'login'" class="login-demo">
-          <button type="button" class="btn-ghost login-demo-btn" @click="fillDemo">填入演示账号</button>
-          <span class="login-demo-hint">{{ demoAccount.phone }} / {{ demoAccount.password }}</span>
-        </div>
-
-        <button type="button" class="btn-primary login-submit" :disabled="loading" @click="submit">
+        <button type="button" class="btn-primary auth-submit" :disabled="loading" @click="submit">
           {{ loading ? '处理中…' : (mode === 'login' ? '登录' : '注册') }}
         </button>
 
-        <div v-if="mode === 'login'" class="login-aux">
-          <div class="login-aux-group">
-            <!-- 商户端是独立登录态：入口直接给到商户工作台，未登录时显示商户登录 -->
-            <router-link to="/merchant/verify" class="login-aux-link">商家登录</router-link>
-            <router-link to="/admin/login" class="login-aux-link">管理员登录</router-link>
+        <template v-if="mode === 'login'">
+          <div class="auth-demo">
+            <button type="button" class="btn-ghost btn-sm" @click="fillDemo">填入演示账号</button>
           </div>
-          <router-link to="/reset-password" class="login-aux-link">忘记密码？</router-link>
-        </div>
+
+          <div class="auth-aux">
+            <!-- 商户端是独立登录态：入口直接给到商户工作台，未登录时显示商户登录 -->
+            <router-link to="/merchant/verify">商家登录</router-link>
+            <router-link to="/admin/login">管理员登录</router-link>
+            <router-link to="/reset-password">忘记密码？</router-link>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -295,82 +285,29 @@ onMounted(() => {
 </style>
 
 <style scoped>
-/* 右侧白底表单：方角黑描边卡片，与左侧黑块构成海报式对开 */
-.login-card {
-  width: 100%;
-  max-width: 400px;
-  padding: 36px 32px 32px;
-  border: 2px solid var(--ink);
-  background: var(--ink-1);
-}
-.login-tabs { margin-bottom: 24px; }
-.login-tab {
+/* 卡片头的 tab 用 <button> 实现：共享 .auth-tab 只管字体与下划线，这里抹掉浏览器默认按钮外观。
+   上边距与 .auth-card h2 的 14px 对齐，四个登录页的卡片头落在同一高度。 */
+.auth-tabs { margin-top: 14px; }
+.auth-tab {
   padding: 0 0 7px;
   border: 0;
   border-bottom: 3px solid transparent;
-  background: none;
-  font-family: var(--font-sans);
-  font-size: 16px;
-}
-.login-tab.on { border-bottom-color: var(--lime); }
-/* 黑底上的强调：白色文字保持可读，荧光绿只做下划粗线 */
-.login-quote .accent-text {
-  padding-bottom: 2px;
-  border-bottom: 10px solid var(--lime);
+  border-radius: 0;
   background: none;
 }
-/* 黑区页脚：给版面下半部一个锚点 */
-.login-foot {
-  position: absolute;
-  left: clamp(40px, 7vw, 110px);
-  bottom: 40px;
-  margin: 0;
-  font-size: 12px;
-  letter-spacing: .08em;
-  color: rgba(255, 255, 255, .5);
-}
-.login-code-row { display: flex; gap: 8px; width: 100%; }
-.login-code-btn { white-space: nowrap; }
-.login-demo {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin: 0 0 16px;
-}
-.login-demo-btn { padding: 8px 12px; font-size: 13px; }
-.login-demo-hint {
-  font-size: 14px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
-}
-.login-submit {
+/* 上面重置了 border，激活态的荧光绿下划线要重新指定（scoped 规则和 .auth-tab.on 同权重） */
+.auth-tab.on { border-bottom-color: var(--lime); }
+/* 演示按钮和卡片左边缘对齐，不与上方主按钮抢宽度 */
+.auth-demo .btn-text { padding: 2px 0; }
+.auth-submit {
   width: 100%;
   min-height: 48px;
   margin-top: 4px;
   font-size: 16px;
   letter-spacing: .18em;
 }
-.login-aux {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 16px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-.login-aux-group { display: flex; gap: 16px; }
-.login-aux-link {
-  padding-bottom: 1px;
-  border-bottom: 2px solid transparent;
-  font-size: 14px;
-  color: var(--ink-soft);
-  text-decoration: none;
-  transition: color .16s ease, border-color .16s ease;
-}
-.login-aux-link:hover { color: var(--ink); border-bottom-color: var(--lime); }
+.code-row { display: flex; gap: 8px; width: 100%; }
+.code-btn { white-space: nowrap; }
 
 :deep(.el-form-item) { margin-bottom: 18px; }
 :deep(.el-form-item__label) {
@@ -381,27 +318,4 @@ onMounted(() => {
   color: var(--ink-soft);
 }
 :deep(.el-input__wrapper) { min-height: 46px; padding: 0 12px; }
-
-@media (max-width: 900px) {
-  /* 单列：黑色刊头 + 表单区占满剩余视口，卡片垂直居中 */
-  .login-screen { grid-template-columns: 1fr; grid-template-rows: auto 1fr; align-content: start; }
-  /* 窄屏保留一张黑色刊头，别把海报语言整个丢掉 */
-  .login-visual {
-    display: flex;
-    min-height: 0;
-    padding: 32px 24px 28px;
-    justify-content: flex-start;
-  }
-  .login-quote { margin-top: 16px; font-size: 40px; }
-  .rule { width: 48px; height: 2px; margin: 20px 0 0; }
-  .login-note, .login-points { display: none; }
-  .login-foot { display: none; }
-  .login-form { min-height: auto; padding: 32px 16px 48px; border-left: 0; }
-  .login-card { max-width: 420px; padding: 28px 24px 24px; }
-}
-@media (max-width: 430px) {
-  .login-visual { padding: 28px 20px 24px; }
-  .login-quote { font-size: 34px; }
-  .login-card { padding: 24px 18px 20px; }
-}
 </style>

@@ -100,7 +100,6 @@ onMounted(load)
     <header class="pf-head">
       <p class="eyebrow">会员中心</p>
       <h1 class="pf-title">我的<span class="accent-text">账户</span></h1>
-      <p class="pf-head-sub">资料、密码与登录状态，都在这里管理。</p>
     </header>
 
     <PageState :loading="loading" :empty="!profile" empty-text="资料加载失败，请刷新重试">
@@ -112,24 +111,25 @@ onMounted(load)
             <h2 class="pf-name">{{ profile.nickname || '未设置昵称' }}</h2>
             <span v-if="profile.isAdmin" class="chip">管理员</span>
           </div>
-          <p class="pf-meta">手机号 <span class="pf-num">{{ profile.phone }}</span></p>
-          <p class="pf-meta">注册于 <span class="pf-num">{{ fmt(profile.createdAt) }}</span></p>
+          <p class="pf-meta">
+            手机号 <span class="pf-num">{{ profile.phone }}</span>
+            <span class="pf-meta-sep" aria-hidden="true">·</span>
+            <span class="pf-meta-sub">注册于 <span class="pf-num">{{ fmt(profile.createdAt) }}</span></span>
+          </p>
         </div>
 
         <button class="btn-ghost pf-logout" @click="logout">退出登录</button>
       </section>
 
-      <div class="pf-grid">
-        <section class="panel pf-panel">
-          <div class="pf-panel-head">
-            <h3 class="pf-panel-title">昵称</h3>
-            <p class="pf-panel-sub">1-8 个字符，会显示在顶部导航里。</p>
-          </div>
+      <!-- 账号设置：昵称与密码同属一个面板，两栏并排；窄屏上下分段 -->
+      <section class="panel pf-settings">
+        <div class="pf-col">
+          <h3 class="pf-panel-title">昵称</h3>
 
           <el-form label-position="top" @submit.prevent="saveNickname">
-            <el-form-item label="昵称">
+            <el-form-item>
               <el-input v-model="nickname" maxlength="8" show-word-limit size="large"
-                        placeholder="请输入昵称" />
+                        placeholder="请输入昵称" aria-label="昵称" />
             </el-form-item>
             <div class="pf-actions">
               <button class="btn-primary pf-btn" type="submit" :disabled="savingNickname">
@@ -137,13 +137,10 @@ onMounted(load)
               </button>
             </div>
           </el-form>
-        </section>
+        </div>
 
-        <section class="panel pf-panel">
-          <div class="pf-panel-head">
-            <h3 class="pf-panel-title">修改密码</h3>
-            <p class="pf-panel-sub">修改后其他设备上的登录不会立即失效，下次登录请使用新密码。</p>
-          </div>
+        <div class="pf-col">
+          <h3 class="pf-panel-title">修改密码</h3>
 
           <el-form label-position="top" @submit.prevent="changePassword">
             <el-form-item label="原密码">
@@ -165,8 +162,8 @@ onMounted(load)
               </button>
             </div>
           </el-form>
-        </section>
-      </div>
+        </div>
+      </section>
     </PageState>
   </div>
 </template>
@@ -178,7 +175,6 @@ onMounted(load)
   font-size: clamp(32px, 4vw, 44px);
   line-height: 1.15;
 }
-.pf-head-sub { margin: 12px 0 0; font-size: 15px; line-height: 1.8; color: var(--ink-mute); }
 
 /* 资料卡：方角黑描边，左侧邮箱风的首字方块改成荧光绿贴纸 */
 .pf-hero {
@@ -214,16 +210,20 @@ onMounted(load)
   overflow-wrap: anywhere;
 }
 .pf-meta { margin: 8px 0 0; font-size: 14px; letter-spacing: .02em; color: var(--ink-mute); }
+.pf-meta-sep { margin: 0 6px; color: var(--ink-4); }
 .pf-num { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .pf-logout { flex: 0 0 auto; }
 
-/* 两栏各自内容高度差很大：不要互相拉满，否则「昵称」卡底部会留一大片空白。
-   grid 的 align-items + 子项 align-self 双保险，任何重排都不会把左卡拉高。 */
-.pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
-.pf-panel { padding: 24px; align-self: start; height: auto; }
-.pf-panel-head { margin-bottom: 20px; }
+/* 账号设置：一个面板两栏（昵称 / 修改密码），中间 1px 分隔线。
+   两栏同高，标题卡与密码卡不再各自成块、左侧也不会因为高度差留出白洞。 */
+.pf-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.pf-col { padding: 24px 28px 28px; }
+.pf-col + .pf-col { border-left: 1px solid var(--line); }
 .pf-panel-title {
-  margin: 0;
+  margin: 0 0 20px;
   font-size: 20px;
   line-height: 1.4;
 }
@@ -237,7 +237,6 @@ onMounted(load)
   background: var(--lime);
   vertical-align: 2px;
 }
-.pf-panel-sub { margin: 8px 0 0; font-size: 14px; line-height: 1.75; color: var(--ink-mute); }
 .pf-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 .pf-btn { min-width: 128px; }
 
@@ -252,8 +251,9 @@ onMounted(load)
 :deep(.el-input__wrapper) { min-height: 46px; padding: 0 12px; }
 
 @media (max-width: 860px) {
-  .pf-grid { grid-template-columns: 1fr; }
-  .pf-panel { padding: 20px 16px; }
+  .pf-settings { grid-template-columns: 1fr; }
+  .pf-col { padding: 20px 16px; }
+  .pf-col + .pf-col { border-left: 0; border-top: 1px solid var(--line); }
   .pf-hero { padding: 20px 16px; }
   .pf-logout { width: 100%; justify-content: center; }
   .pf-btn { width: 100%; }
@@ -261,5 +261,8 @@ onMounted(load)
 @media (max-width: 430px) {
   .pf-monogram { flex-basis: 56px; width: 56px; height: 56px; font-size: 24px; }
   .pf-name { font-size: 21px; }
+  /* 窄屏把「注册于」单独一行，分隔点不留在行尾 */
+  .pf-meta-sep { display: none; }
+  .pf-meta-sub { display: block; margin-top: 2px; }
 }
 </style>

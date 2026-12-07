@@ -183,14 +183,14 @@ function goOrderPage() {
           <span class="status-pill" :class="'status-' + o.status">{{ orderStatusText(o.status) }}</span>
         </span>
         <span class="agent-item-meta">
-          {{ o.merchantName || o.orderNo }} · 数量 {{ o.quantity }}
+          {{ o.merchantName || '订单' }} · 数量 {{ o.quantity }}
         </span>
         <span class="agent-item-row is-foot">
           <span class="agent-item-dim">{{ o.paidAt ? '购买' : '创建' }} {{ formatTime(o.paidAt || o.createdAt) }}</span>
           <b class="agent-price">¥{{ money(o.payAmount) }}</b>
         </span>
       </button>
-      <p v-if="payload.hasMore" class="agent-card-note">还有更多匹配订单，可以让助手继续查下一页。</p>
+      <p v-if="payload.hasMore" class="agent-card-note">还有更多，可以继续翻页。</p>
     </template>
 
     <AgentVoucherCard v-else-if="type === 'voucher' && solo?.orderNo" :order-no="solo.orderNo" />
@@ -202,7 +202,6 @@ function goOrderPage() {
       </div>
       <p v-if="voucher.verifiedAt" class="agent-card-note">核销时间：{{ formatTime(voucher.verifiedAt) }}</p>
       <button type="button" class="agent-link-btn" @click="goOrderPage">去订单页查看 →</button>
-      <p class="agent-card-note is-dim">可以告诉助手「出示这张券」，直接在对话中查看券码。</p>
     </div>
   </section>
 </template>
@@ -407,7 +406,6 @@ function goOrderPage() {
   font-size: 12px;
   line-height: 1.7;
 }
-.agent-card-note.is-dim { color: var(--ink-mute); }
 .agent-quote .agent-card-note { padding: 0; }
 
 .agent-voucher { padding: 12px; }

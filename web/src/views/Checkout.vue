@@ -135,14 +135,13 @@ onMounted(load)
     <header class="page-head">
       <button type="button" class="btn-text ck-back" @click="router.back()">← 返回</button>
       <h1>确认<span class="accent-text">订单</span></h1>
-      <p class="page-sub">核对套餐、数量与优惠券；提交后 15 分钟内完成支付。</p>
     </header>
 
     <PageState :loading="loading" :empty="!product" empty-text="套餐不存在或已下架">
       <div class="ck-grid">
         <div class="ck-main">
           <section class="panel ck-product">
-            <p class="eyebrow">套餐</p>
+            <p class="eyebrow">到店自取</p>
             <h2 class="ck-product-title">{{ product.title }}</h2>
             <p class="ck-product-desc">{{ product.description }}</p>
 
@@ -158,12 +157,8 @@ onMounted(load)
           </section>
 
           <section class="panel ck-block">
-            <div class="ck-block-head">
+            <div class="ck-block-head is-tight">
               <h3>购买数量</h3>
-              <span class="ck-hint">当前 {{ quantity }} 份，小计 ¥{{ originalAmount.toFixed(2) }}</span>
-            </div>
-            <div class="ck-row">
-              <span class="ck-label">份数</span>
               <div class="ck-stepper">
                 <button type="button" aria-label="减少数量" :disabled="quantity <= 1" @click="quantity--">−</button>
                 <span>{{ quantity }}</span>
@@ -201,10 +196,6 @@ onMounted(load)
                 </span>
                 <span class="ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
               </button>
-
-              <p v-if="!couponViews.length" class="ck-empty">
-                还没有优惠券，去「优惠券」页领一张再来。
-              </p>
             </div>
           </section>
         </div>
@@ -216,7 +207,10 @@ onMounted(load)
             <div class="ck-line"><span>原价</span><span>¥{{ originalAmount.toFixed(2) }}</span></div>
             <div class="ck-line">
               <span>优惠</span>
-              <span :class="{ 'is-discount': discountAmount }">−¥{{ discountAmount.toFixed(2) }}</span>
+              <span :class="{ 'is-discount': discountAmount }">
+                <template v-if="discountAmount > 0">−¥{{ discountAmount.toFixed(2) }}</template>
+                <template v-else>¥0.00</template>
+              </span>
             </div>
 
             <div class="ck-total">
@@ -255,14 +249,6 @@ onMounted(load)
   line-height: 1.12;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 8px 0 0;
-  max-width: 640px;
-  color: var(--ink-mute);
-  font-size: 15px;
-  line-height: 1.8;
-}
-
 /* ---------- 布局 ---------- */
 .ck-grid {
   display: grid;
@@ -292,8 +278,6 @@ onMounted(load)
   gap: 16px;
   flex-wrap: wrap;
   margin-top: 20px;
-  padding-top: 20px;
-  border-top: 2px solid var(--ink);
 }
 .ck-price-group {
   display: flex;
@@ -320,20 +304,14 @@ onMounted(load)
   font-size: 18px;
   letter-spacing: .02em;
 }
+.ck-block-head.is-tight {
+  align-items: center;
+  margin-bottom: 0;
+}
 .ck-hint {
   font-size: 13px;
   color: var(--ink-mute);
   font-variant-numeric: tabular-nums;
-}
-.ck-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.ck-label {
-  font-size: 14px;
-  color: var(--ink-soft);
 }
 
 .ck-stepper {
@@ -457,11 +435,6 @@ onMounted(load)
   color: var(--ink-mute);
   text-align: right;
   line-height: 1.5;
-}
-.ck-empty {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--ink-mute);
 }
 
 /* ---------- 金额 ---------- */

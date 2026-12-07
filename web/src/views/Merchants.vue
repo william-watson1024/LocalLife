@@ -106,48 +106,27 @@ onMounted(() => {
     <!-- 通栏黑块：和顶部黑板无缝接成一块，内容仍收在 1180 -->
     <section class="hero">
       <div class="hero-inner">
-        <span class="eyebrow">本周甄选 · {{ total || '—' }} 家</span>
         <h1 class="hero-title">
           城中甄选，<br />
           <span class="hero-outline">一席一店皆有名堂</span>
         </h1>
-        <p class="hero-sub">
-          从火锅到江浙菜，从手冲咖啡到炭火烧烤。每一家都经过品控，每一单都可追溯。
-        </p>
 
-        <div class="hero-search">
-          <el-input v-model="keyword" size="large" placeholder="搜店名、品类、街区" clearable
-                    @keyup.enter="search" @clear="search" />
-          <button class="btn-primary" @click="search">搜索</button>
-        </div>
-
-        <!-- 商家入口：商户端是独立登录态，首页给一个直达工作台（未登录时先显示商户登录）。 -->
-        <div class="hero-entries">
+        <!-- 搜索与商家入口同排：把「商家端登录」提到搜索框右侧，黑块少一排，
+             首屏才放得下一行商家卡；窄屏自动换行回到上下两排。 -->
+        <div class="hero-bar">
+          <div class="hero-search">
+            <el-input v-model="keyword" size="large" placeholder="搜店名、品类、街区" clearable
+                      @keyup.enter="search" @clear="search" />
+            <button class="btn-primary" @click="search">搜索</button>
+          </div>
           <button type="button" class="btn-ghost hero-ghost" @click="router.push('/merchant/verify')">
             商家端登录
           </button>
-          <span class="hero-entry-hint">已入驻商家从这里进入工作台</span>
         </div>
       </div>
     </section>
 
     <div class="page home-main">
-      <!-- 数据带：黑块下方的白底横带，数字用荧光绿标出，底边压一道黑线 -->
-      <div class="stats-strip">
-        <div>
-          <div class="stat-num">{{ total }}</div>
-          <div class="stat-label">在营商家</div>
-        </div>
-        <div>
-          <div class="stat-num">24h</div>
-          <div class="stat-label">营业时长</div>
-        </div>
-        <div>
-          <div class="stat-num">4.6</div>
-          <div class="stat-label">平均评分</div>
-        </div>
-      </div>
-
       <div v-if="announcement" class="notice-bar panel">
         <span class="notice-tag">公告</span>
         <button type="button" class="notice-title" @click="announcementVisible = true">
@@ -207,18 +186,16 @@ onMounted(() => {
             </div>
             <div class="m-body">
               <h3 class="m-name">{{ m.name }}</h3>
-              <p class="m-meta">
-                {{ m.category }}
-                <template v-if="m.metroDistanceM"> · 距地铁 {{ m.metroDistanceM }}m</template>
-              </p>
               <div class="m-bottom">
-                <span v-if="Number(m.avgPrice) > 0" class="m-price">
-                  <small class="m-price-label">人均</small><small>¥</small>{{ m.avgPrice }}
-                </span>
-                <span v-else class="m-price is-none">暂无人均</span>
-                <div class="m-tags">
-                  <span v-if="m.hasPrivateRoom === 1" class="chip">包间</span>
-                  <span v-if="m.spicyLevel" class="chip chip-plain">辣度 {{ m.spicyLevel }}/3</span>
+                <div class="m-figures">
+                  <span v-if="Number(m.avgPrice) > 0" class="m-price">
+                    <small class="m-price-label">人均</small><small>¥</small>{{ m.avgPrice }}
+                  </span>
+                  <span v-else class="m-price is-none">暂无人均</span>
+                  <span v-if="m.metroDistanceM" class="m-dist">距地铁 {{ m.metroDistanceM }}m</span>
+                </div>
+                <div v-if="m.spicyLevel" class="m-tags">
+                  <span class="chip chip-plain">辣度 {{ m.spicyLevel }}/3</span>
                 </div>
               </div>
             </div>
@@ -261,17 +238,26 @@ onMounted(() => {
     -webkit-text-stroke: 2px var(--lime);
   }
 }
-.hero-entries {
+/* 黑块收紧：共享 .hero 的 58/62 对首页来说太松，首屏会挤掉整行商家卡。
+   只在本页作用域内改，窄屏仍用共享样式里的 40/44。 */
+@media (min-width: 641px) {
+  .hero { padding: 48px 0 40px; }
+}
+.hero-title {
+  margin-top: 6px;
+}
+/* 搜索框与商家端登录同排，右侧留给入口，窄屏自动换行 */
+.hero-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 16px;
-  margin-top: 28px;
+  gap: 16px 24px;
+  margin-top: 24px;
 }
-.hero-entry-hint {
-  color: rgba(255, 255, 255, .56);
-  font-size: 13px;
-  letter-spacing: .04em;
+.hero-bar .hero-search {
+  flex: 0 1 620px;
+  margin-top: 0;
 }
 /* 黑底上的描边按钮：白描边，hover 才上荧光绿 */
 .hero-ghost {
@@ -285,29 +271,8 @@ onMounted(() => {
   color: var(--ink);
 }
 
-/* ---------- 数据带 ---------- */
-.home-main { padding-top: 0; }
-.stats-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  padding: 32px 0 24px;
-  border-bottom: 2px solid var(--ink);
-  margin-bottom: 28px;
-}
-.stats-strip .stat-num {
-  font-size: 40px;
-  padding: 0 8px;
-}
-.stats-strip .stat-label {
-  margin-top: 8px;
-  color: var(--ink-mute);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .08em;
-}
-
 /* ---------- 平台公告条 ---------- */
+.home-main { padding-top: 28px; }
 .notice-bar {
   display: flex;
   align-items: center;
@@ -452,13 +417,14 @@ onMounted(() => {
 }
 
 /* ---------- 店铺列表 ---------- */
+/* 页内第一个区块距黑块 36px：列表头自己不再带上边距，否则和 page 的 padding 叠成 76px */
 .list-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  margin: 40px 0 20px;
-  padding-bottom: 16px;
+  margin: 0 0 14px;
+  padding-bottom: 12px;
   border-bottom: 2px solid var(--ink);
 }
 .list-title {
@@ -476,7 +442,7 @@ onMounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 18px;
 }
 .toolbar .chip {
   border-width: 2px;
@@ -543,7 +509,6 @@ onMounted(() => {
   flex: 1;
   flex-direction: column;
 }
-.m-meta { font-size: 14px; }
 .m-bottom {
   display: flex;
   align-items: flex-end;
@@ -551,7 +516,20 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 12px;
   margin-top: auto;
-  padding-top: 16px;
+  padding-top: 14px;
+}
+/* 价格和距离并成一行：品类已经写在封面上，人均和距离是卡面上仅有的两项信息 */
+.m-figures {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.m-dist {
+  font-size: 13px;
+  color: var(--ink-mute);
+  letter-spacing: .02em;
+  font-variant-numeric: tabular-nums;
 }
 .m-price {
   font-family: var(--font-sans);
@@ -601,28 +579,28 @@ onMounted(() => {
 }
 
 @media (max-width: 900px) {
-  .stats-strip {
-    gap: 8px;
-    padding: 24px 0 20px;
-  }
-  .stats-strip .stat-num { font-size: 28px; }
   .list-title { font-size: 26px; }
   .promo-copy { padding: 24px; }
 }
 
 @media (max-width: 640px) {
-  .stats-strip {
-    gap: 4px;
-    margin-bottom: 24px;
+  /* 筛选 chips 收成一行横向滚动：原来 9 个分类排三行占掉 158px，首屏放不下一整张商家卡。
+     右侧渐隐提示「还能往右滑」，末尾留 40px 空白，滑到底时最后一个 chip 正好滑出渐隐区。
+     只改呈现，分类来源、点击逻辑、当前选中态都没动。 */
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: 10px;
+    overflow-x: auto;
+    padding-right: 40px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
   }
-  .stats-strip .stat-num {
-    font-size: 23px;
-    padding: 0 5px;
-  }
-  .stats-strip .stat-label {
-    font-size: 12px;
-    letter-spacing: .02em;
-  }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .toolbar .chip { flex: 0 0 auto; }
+  .hero { padding-bottom: 24px; }
+  .list-head { margin-bottom: 8px; }
   .promo-banner.has-media { grid-template-columns: minmax(0, 1fr); }
   .promo-media {
     border-left: 0;
@@ -633,7 +611,6 @@ onMounted(() => {
     max-height: 180px;
   }
   .promo-dots { margin-left: 0; }
-  .list-head { margin-top: 32px; }
   .list-title { font-size: 24px; }
   .m-cover { height: 140px; }
   .m-glyph { font-size: 28px; }

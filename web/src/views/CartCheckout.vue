@@ -261,7 +261,6 @@ onMounted(load)
     <header class="page-head">
       <button type="button" class="btn-text cc-back" @click="router.push('/cart')">← 购物车</button>
       <h1>确认<span class="accent-text">订单</span></h1>
-      <p class="page-sub">核对菜品、优惠券与金额；提交后会创建订单并跳转支付。</p>
     </header>
 
     <div v-if="loadFailed && !loading" class="cc-error panel">
@@ -278,14 +277,16 @@ onMounted(load)
         <div class="cc-grid">
           <div class="cc-main">
             <section class="panel cc-merchant-panel">
-              <p class="eyebrow">到店自取</p>
+              <div class="cc-tag-row">
+                <p class="eyebrow">到店自取</p>
+                <span class="cc-count">共 {{ totalItems }} 件</span>
+              </div>
               <div class="cc-merchant">
                 <h2>{{ group.merchantName || '商家' }}</h2>
                 <span class="chip" :class="{ 'chip-plain': !isOpen }">
                   {{ Number(group.openStatus) === 1 ? '营业中' : (Number(group.openStatus) === 2 ? '已停业' : '待开业') }}
                 </span>
               </div>
-              <p class="cc-merchant-note">共 {{ totalItems }} 件，菜品与数量以购物车为准。</p>
 
               <ul class="cc-items">
                 <li v-for="item in group.items" :key="item.cartItemId || item.productId" class="cc-item">
@@ -329,9 +330,6 @@ onMounted(load)
                   <span class="cc-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
                 </button>
 
-                <p v-if="!couponsLoading && !couponViews.length" class="cc-empty">
-                  还没有优惠券，去「优惠券」页领一张再来。
-                </p>
                 <p v-if="couponReason" class="cc-coupon-reason">{{ couponReason }}</p>
               </div>
             </section>
@@ -344,12 +342,9 @@ onMounted(load)
               <div class="cc-line"><span>原价</span><span>¥{{ money(originalAmount) }}</span></div>
               <div class="cc-line">
                 <span>优惠</span>
-                <span :class="{ 'is-discount': discountAmount }">−¥{{ money(discountAmount) }}</span>
-              </div>
-              <div class="cc-line">
-                <span>库存</span>
-                <span :class="{ 'is-danger': quote && !inStock }">
-                  {{ isOpen ? (quote ? (inStock ? '充足' : '部分不足') : '核算中') : '暂不可下单' }}
+                <span :class="{ 'is-discount': discountAmount }">
+                  <template v-if="discountAmount > 0">−¥{{ money(discountAmount) }}</template>
+                  <template v-else>¥0.00</template>
                 </span>
               </div>
 
@@ -380,7 +375,7 @@ onMounted(load)
                 }}
               </button>
 
-              <p class="cc-note">下单后 15 分钟内未支付会自动关闭；支付成功后购物车中的该商家菜品会被清空。</p>
+              <p class="cc-note">下单后 15 分钟内未支付会自动关闭。</p>
             </div>
           </aside>
         </div>
@@ -410,13 +405,6 @@ onMounted(load)
   font-size: clamp(32px, 4vw, 44px);
   line-height: 1.12;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 8px 0 0;
-  max-width: 640px;
-  color: var(--ink-mute);
-  font-size: 15px;
-  line-height: 1.8;
 }
 
 .cc-error {
@@ -449,6 +437,18 @@ onMounted(load)
 
 /* ---------- 商家与菜品 ---------- */
 .cc-merchant-panel { padding: 24px; }
+.cc-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cc-count {
+  margin-left: auto;
+  color: var(--ink-mute);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
 .cc-merchant {
   display: flex;
   align-items: center;
@@ -461,12 +461,6 @@ onMounted(load)
   font-size: 28px;
   line-height: 1.3;
   letter-spacing: .01em;
-}
-.cc-merchant-note {
-  margin: 8px 0 0;
-  color: var(--ink-mute);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
 }
 
 .cc-items {
@@ -637,11 +631,6 @@ onMounted(load)
   text-align: right;
   line-height: 1.5;
 }
-.cc-empty {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--ink-mute);
-}
 .cc-coupon-reason {
   margin: 4px 0 0;
   color: var(--danger);
@@ -676,7 +665,6 @@ onMounted(load)
   font-variant-numeric: tabular-nums;
 }
 .cc-line .is-discount { color: var(--ok); }
-.cc-line .is-danger { color: var(--danger); }
 .cc-total {
   display: flex;
   align-items: baseline;

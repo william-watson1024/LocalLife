@@ -181,14 +181,9 @@ onMounted(load)
       <div class="page-title-row">
         <h1>我的<span class="accent-text">购物车</span></h1>
         <span class="eyebrow">共 {{ totalQuantity }} 件</span>
+        <button type="button" class="btn-ghost btn-sm head-refresh" :disabled="loading" @click="load">刷新</button>
       </div>
-      <p class="page-sub">按商家分组，同一家一起结算；小计与总件数以服务端为准。</p>
     </header>
-
-    <div class="cart-toolbar">
-      <p class="cart-toolbar-note">商家休息时仍可保留菜品，营业后再结算。</p>
-      <button type="button" class="btn-ghost btn-sm" :disabled="loading" @click="load">刷新</button>
-    </div>
 
     <div v-if="failed && !loading" class="cart-error panel">
       <p>购物车加载失败，请检查网络后重试</p>
@@ -204,7 +199,6 @@ onMounted(load)
               <span class="chip" :class="{ 'chip-plain': !isOpen(g) }">{{ openText(g) }}</span>
             </div>
             <div class="cart-group-actions">
-              <span class="cart-group-count">{{ groupQuantity(g) }} 件</span>
               <button type="button" class="btn-text danger"
                       :disabled="groupBusy(g)"
                       @click="clearGroup(g)">
@@ -220,9 +214,9 @@ onMounted(load)
               <div class="cart-item-main">
                 <div class="cart-item-title-row">
                   <h3 class="cart-item-title">{{ item.productTitle }}</h3>
+                  <span class="cart-item-price">¥{{ money(item.price) }} × {{ item.quantity }}</span>
                   <span v-if="stockWarning(item)" class="cart-stock-warn">{{ stockWarning(item) }}</span>
                 </div>
-                <p class="cart-item-price">单价 ¥{{ money(item.price) }}</p>
               </div>
 
               <div class="cart-stepper">
@@ -263,10 +257,7 @@ onMounted(load)
     </div>
 
     <div v-if="!loading && !failed && groups.length" class="cart-summary">
-      <div class="cart-summary-info">
-        <span class="cart-summary-count">共 {{ totalQuantity }} 件</span>
-        <span class="cart-summary-total">合计 <b>¥{{ money(totalAmount) }}</b></span>
-      </div>
+      <p class="cart-summary-total">合计 <b>¥{{ money(totalAmount) }}</b></p>
       <router-link class="btn-ghost btn-sm" to="/merchants">继续逛逛</router-link>
     </div>
   </div>
@@ -291,26 +282,7 @@ onMounted(load)
   line-height: 1.12;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 640px;
-  color: var(--ink-mute);
-  font-size: 15px;
-  line-height: 1.8;
-}
-
-.cart-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-.cart-toolbar-note {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ink-mute);
-}
+.head-refresh { margin-left: auto; }
 
 .cart-error {
   padding: 32px;
@@ -357,11 +329,6 @@ onMounted(load)
   gap: 12px;
   margin-left: auto;
 }
-.cart-group-count {
-  font-size: 13px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
-}
 .cart-group-hint {
   margin: 0;
   padding: 12px 24px;
@@ -398,10 +365,10 @@ onMounted(load)
   line-height: 1.4;
 }
 .cart-item-price {
-  margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--ink-mute);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .cart-stock-warn {
   display: inline-flex;
@@ -501,21 +468,11 @@ onMounted(load)
   border: 2px solid var(--ink);
   color: #fff;
 }
-.cart-summary-info {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.cart-summary-count {
-  font-size: 13px;
-  color: rgba(255, 255, 255, .66);
-  font-variant-numeric: tabular-nums;
-}
 .cart-summary-total {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin: 0;
   font-size: 14px;
   color: rgba(255, 255, 255, .74);
 }
@@ -537,7 +494,9 @@ onMounted(load)
 }
 
 @media (max-width: 720px) {
-  .cart-group-head { padding: 16px; }
+  .cart-group-head { padding: 16px; gap: 8px 12px; }
+  .cart-group-actions { gap: 8px; }
+  .cart-group-actions .btn-text { padding: 4px 0 4px 4px; }
   .cart-items { padding: 0 16px; }
   .cart-item {
     flex-wrap: wrap;
@@ -555,7 +514,5 @@ onMounted(load)
   .cart-group-title h2 { font-size: 20px; }
   .cart-summary { align-items: flex-start; padding: 16px; }
   .cart-summary .btn-ghost { margin-left: auto; }
-  .cart-toolbar { justify-content: flex-end; }
-  .cart-toolbar-note { display: none; }
 }
 </style>

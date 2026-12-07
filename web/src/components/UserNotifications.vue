@@ -147,9 +147,8 @@ onBeforeUnmount(() => {
           </div>
           <p class="un-item-title">{{ n.title }}</p>
           <p class="un-item-content">{{ n.content }}</p>
-          <div class="un-item-foot">
-            <span v-if="n.refId" class="un-ref">{{ n.refId }}</span>
-            <button v-if="!n.readAt" class="btn-text un-read" @click="markRead(n)">标为已读</button>
+          <div v-if="!n.readAt" class="un-item-foot">
+            <button class="btn-text un-read" @click="markRead(n)">标为已读</button>
           </div>
         </li>
       </ul>
@@ -295,17 +294,9 @@ onBeforeUnmount(() => {
 .un-item-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   margin-top: 8px;
-}
-.un-ref {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
 }
 .un-read { padding: 2px 0; font-size: 14px; }
 .un-more { text-align: center; margin-top: 24px; }
