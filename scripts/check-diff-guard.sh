@@ -9,7 +9,8 @@
 #   1. 禁区文件硬拦截（exit 1）：相对主分支的改动（含未提交、未跟踪）只要涉及
 #      下面任一路径，直接报错：
 #        pom.xml / build.gradle* / checkstyle.xml / pmd-ruleset.xml /
-#        .github/ / src/main/resources/db/migration/ / scripts/check-diff-guard.sh
+#        .github/ / src/main/resources/db/migration/ / scripts/check-diff-guard.sh /
+#        src/test/java/**/ArchitectureGuardTest.java
 #   2. 业务代码变更量软预算（exit 2）：只统计 src/main/java，
 #      改动文件数 > 10 个或增删总行数 > 400 行时打印超限警告；SKIP_BUDGET=1 跳过。
 #
@@ -99,6 +100,8 @@ while IFS= read -r path; do
             blocked_items+=("$path|数据库迁移脚本") ;;
         scripts/check-diff-guard.sh)
             blocked_items+=("$path|守卫脚本自身") ;;
+        *ArchitectureGuardTest.java)
+            blocked_items+=("$path|架构门禁规则") ;;
     esac
 done <<< "$changed_text"
 
@@ -109,7 +112,7 @@ if [ "${#blocked_items[@]}" -gt 0 ]; then
         echo "    - ${item%%|*}    （${item#*|}）"
     done
     echo ""
-    echo "这些文件是构建、规则、CI、数据库迁移和守卫自身的闸门，不允许跟随业务任务改动。"
+    echo "这些文件是构建、规则、CI、数据库迁移、架构门禁和守卫自身的闸门，不允许跟随业务任务改动。"
     echo "确需变更时先停下来交给人确认，由人手工处理后再继续。"
     exit 1
 fi
