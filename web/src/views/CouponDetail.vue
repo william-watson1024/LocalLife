@@ -34,15 +34,13 @@ const remaining = computed(() => {
   if (state.value !== 'NOT_STARTED' && state.value !== 'OPEN') return ''
   const field = state.value === 'NOT_STARTED' ? 'startAt' : 'endAt'
   if (!detail.value[field]) return ''
-  const seconds = Math.max(0, Math.ceil((Date.parse(detail.value[field]) - now.value) / 1000))
-  // 统一读到分钟：不足 1 分钟也写 00:01，不出现像已结束的「00:00」
-  const total = seconds > 0 ? Math.max(1, Math.floor(seconds / 60)) : 0
-  const days = Math.floor(total / 1440)
-  const rest = total % 1440
-  const hhmm = [Math.floor(rest / 60), rest % 60]
+  const total = Math.max(0, Math.ceil((Date.parse(detail.value[field]) - now.value) / 1000))
+  const days = Math.floor(total / 86400)
+  const rest = total % 86400
+  // 秒杀按秒读：超过一天才前缀天数，避免出现 582:46:09
+  const hhmmss = [Math.floor(rest / 3600), Math.floor((rest % 3600) / 60), rest % 60]
     .map(part => String(part).padStart(2, '0')).join(':')
-  // 活动普遍按天算，超过一天就先写天数，别显示成 582:46
-  return days > 0 ? `${days} 天 ${hhmm}` : hhmm
+  return days > 0 ? `${days} 天 ${hhmmss}` : hhmmss
 })
 
 const action = computed(() => {

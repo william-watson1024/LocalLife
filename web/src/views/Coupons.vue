@@ -77,15 +77,15 @@ function pad(n) {
   return String(n).padStart(2, '0')
 }
 
-// 倒计时统一读到分钟：不足 1 分钟也写 00:01，不会出现「00:00」这种像已结束的读数
+// 秒杀倒计时读到秒：HH:MM:SS，超过一天才前缀天数
 function formatLeft(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  const total = seconds > 0 ? Math.max(1, Math.floor(seconds / 60)) : 0
-  const days = Math.floor(total / 1440)
-  const hours = Math.floor((total % 1440) / 60)
-  const minutes = total % 60
-  if (days > 0) return `${days} 天 ${pad(hours)}:${pad(minutes)}`
-  return `${pad(hours)}:${pad(minutes)}`
+  const total = Math.max(0, Math.floor(ms / 1000))
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  const clock = `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+  return days > 0 ? `${days} 天 ${clock}` : clock
 }
 
 function countdownText(t) {
