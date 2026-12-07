@@ -160,7 +160,7 @@ onMounted(() => {
 
     <template v-else>
       <section class="ms-head">
-        <p class="eyebrow">Team</p>
+        <p class="eyebrow">门店团队</p>
         <h1 class="ms-title">店员管理</h1>
         <p class="ms-sub">
           店长拥有本店全部权限；店员只能核销、查看经营数据/菜品/券、上下架菜品（售罄）和修改自己的密码。
@@ -169,12 +169,12 @@ onMounted(() => {
 
         <div class="ms-actions">
           <span class="ms-count">共 {{ rows.length }} 个账号</span>
-          <button class="btn-gold ms-create" @click="openCreate">新增店员</button>
+          <button class="btn-primary ms-create" @click="openCreate">新增店员</button>
         </div>
       </section>
 
       <PageState :loading="loading" :empty="!rows.length" empty-text="还没有店员，新增一个开始">
-        <div class="ms-table-wrap">
+        <div class="panel ms-table-wrap">
           <table class="ms-table">
             <thead>
               <tr>
@@ -183,7 +183,7 @@ onMounted(() => {
                 <th>角色</th>
                 <th>状态</th>
                 <th>创建时间</th>
-                <th style="text-align:right">操作</th>
+                <th class="act">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -194,17 +194,17 @@ onMounted(() => {
                 </td>
                 <td class="ms-phone">{{ row.phone }}</td>
                 <td>
-                  <span class="status-pill" :class="row.role === 1 ? 'status-10' : 'status-70'">
+                  <span class="status-pill" :class="row.role === 1 ? 'status-20' : 'status-70'">
                     {{ row.role === 1 ? '店长' : '店员' }}
                   </span>
                 </td>
                 <td>
-                  <span class="status-pill" :class="row.status === 0 ? 'status-20' : 'status-80'">
+                  <span class="status-pill" :class="row.status === 0 ? 'status-10' : 'status-80'">
                     {{ row.status === 0 ? '正常' : '已禁用' }}
                   </span>
                 </td>
                 <td class="ms-time">{{ fmt(row.createdAt) }}</td>
-                <td style="text-align:right">
+                <td class="act">
                   <div class="ms-ops">
                     <template v-if="row.id !== currentId">
                       <button class="btn-ghost btn-sm" @click="toggleRole(row)">
@@ -223,7 +223,7 @@ onMounted(() => {
         </div>
       </PageState>
 
-      <el-dialog v-model="createVisible" title="新增店员" width="min(460px, 92vw)" :close-on-click-modal="false">
+      <el-dialog v-model="createVisible" title="新增店员" width="min(460px, 92vw)" class="ms-dialog" :close-on-click-modal="false">
         <el-form class="ms-form" label-position="top" @submit.prevent="submitCreate">
           <el-form-item label="姓名">
             <el-input v-model="createForm.name" maxlength="32" show-word-limit
@@ -249,13 +249,13 @@ onMounted(() => {
 
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="createVisible = false">取消</button>
-          <button class="btn-gold" :disabled="creating" @click="submitCreate">
+          <button class="btn-primary" :disabled="creating" @click="submitCreate">
             {{ creating ? '创建中…' : '创建' }}
           </button>
         </template>
       </el-dialog>
 
-      <el-dialog v-model="resetVisible" title="重置密码" width="min(420px, 92vw)" :close-on-click-modal="false">
+      <el-dialog v-model="resetVisible" title="重置密码" width="min(420px, 92vw)" class="ms-dialog" :close-on-click-modal="false">
         <p class="ms-reset-target">为「{{ resetTarget?.name }}」设置新密码</p>
         <el-form class="ms-form" label-position="top" @submit.prevent="submitReset">
           <el-form-item label="新密码">
@@ -271,7 +271,7 @@ onMounted(() => {
 
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="resetVisible = false">取消</button>
-          <button class="btn-gold" :disabled="resetting" @click="submitReset">
+          <button class="btn-primary" :disabled="resetting" @click="submitReset">
             {{ resetting ? '提交中…' : '确认重置' }}
           </button>
         </template>
@@ -281,71 +281,86 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.ms-head { padding: 10px 0 26px; }
+.ms-head { padding-top: 8px; }
 .ms-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
-.ms-sub { margin: 12px 0 0; max-width: 680px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
+.ms-sub { margin: 12px 0 0; max-width: 680px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 .ms-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 26px;
+  margin: 28px 0 24px;
   flex-wrap: wrap;
 }
-.ms-count { font-size: 12px; letter-spacing: .08em; color: var(--text-3); }
-.ms-create { padding: 10px 22px; }
+.ms-count { font-size: 13px; color: var(--text-3); }
+.ms-create { padding: 11px 22px; }
 
 .ms-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
-.ms-table { width: 100%; min-width: 760px; border-collapse: collapse; }
+.ms-table { width: 100%; min-width: 780px; border-collapse: collapse; }
 .ms-table th {
-  padding: 13px 16px;
+  padding: 12px 16px;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .16em;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink);
   white-space: nowrap;
 }
+.ms-table th:last-child { border-right: 0; }
 .ms-table td {
   padding: 16px;
   vertical-align: middle;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 14px;
 }
-.ms-table tr:last-child td { border-bottom: none; }
-.ms-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
+.ms-table td:last-child { border-right: 0; }
+.ms-table tbody tr:last-child td { border-bottom: 0; }
+.ms-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.ms-table th.act { text-align: right; }
+.ms-table .act { text-align: right; }
 
-.ms-name { font-size: 14px; }
+.ms-name { font-size: 15px; font-weight: 600; }
+/* 「我」做成荧光绿小贴纸，方角，不再用胶囊 */
 .ms-self {
+  display: inline-block;
   margin-left: 8px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 10.5px;
-  color: var(--text-3);
+  padding: 1px 7px;
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--lime);
 }
 .ms-phone { font-variant-numeric: tabular-nums; color: var(--text-2); }
-.ms-time { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.ms-time { font-size: 13px; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ms-ops { display: inline-flex; gap: 8px; justify-content: flex-end; }
 .ms-ops .btn-sm { white-space: nowrap; }
 
 .ms-form { margin-top: 4px; }
-.ms-tip { margin: 0; font-size: 11.5px; line-height: 1.8; color: var(--text-3); }
-.ms-reset-target { margin: 0 0 16px; font-size: 13px; line-height: 1.7; color: var(--text-2); }
+.ms-tip { margin: 0; font-size: 13px; line-height: 1.8; color: var(--text-3); }
+.ms-reset-target { margin: 0 0 16px; font-size: 14px; line-height: 1.7; color: var(--text-2); }
 
 @media (max-width: 620px) {
   .ms-actions { align-items: stretch; }
   .ms-create { width: 100%; }
 }
+</style>
+
+<style>
+/* el-dialog 被 teleport 到 body，scoped 样式够不到；用专属类名去掉 Element 的柔光投影 */
+.ms-dialog { box-shadow: none !important; }
 </style>

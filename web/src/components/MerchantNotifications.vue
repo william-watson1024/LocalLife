@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
     type="button"
     class="mn-bell"
     :class="{ 'is-active': unreadCount > 0 }"
-    aria-label="消息通知"
+    :aria-label="unreadCount > 0 ? `消息通知，${unreadCount} 条未读` : '消息通知'"
     @click="openDrawer"
   >
     <el-icon :size="16"><Bell /></el-icon>
@@ -116,12 +116,16 @@ onBeforeUnmount(() => {
   >
     <div class="mn-toolbar">
       <div class="mn-tabs">
-        <span class="chip" :class="{ 'chip-plain': tab !== 'unread' }" @click="pickTab('unread')">
+        <button type="button" class="chip" :class="{ 'chip-plain': tab !== 'unread' }"
+                :aria-pressed="tab === 'unread'" @click="pickTab('unread')">
           未读<span v-if="unreadCount" class="mn-tab-count">{{ unreadCount }}</span>
-        </span>
-        <span class="chip" :class="{ 'chip-plain': tab !== 'all' }" @click="pickTab('all')">全部</span>
+        </button>
+        <button type="button" class="chip" :class="{ 'chip-plain': tab !== 'all' }"
+                :aria-pressed="tab === 'all'" @click="pickTab('all')">全部</button>
       </div>
-      <button class="btn-text" :disabled="unreadCount === 0" @click="markAll">全部已读</button>
+      <button type="button" class="btn-text" :disabled="unreadCount === 0" @click="markAll">
+        全部已读
+      </button>
     </div>
 
     <PageState
@@ -138,14 +142,16 @@ onBeforeUnmount(() => {
           <p class="mn-item-title">{{ n.title }}</p>
           <p class="mn-item-content">{{ n.content }}</p>
           <div class="mn-item-foot">
-            <span v-if="n.refId" class="mn-ref">{{ n.refId }}</span>
-            <button v-if="!n.readAt" class="btn-text mn-read" @click="markRead(n)">标为已读</button>
+            <span v-if="n.refId" class="mn-ref" :title="n.refId">{{ n.refId }}</span>
+            <button v-if="!n.readAt" type="button" class="btn-text mn-read" @click="markRead(n)">
+              标为已读
+            </button>
           </div>
         </li>
       </ul>
 
       <div v-if="hasMore" class="mn-more">
-        <button class="btn-ghost btn-sm" :disabled="loadingMore" @click="load(false)">
+        <button type="button" class="btn-ghost btn-sm" :disabled="loadingMore" @click="load(false)">
           {{ loadingMore ? '加载中…' : `加载更多（共 ${total} 条）` }}
         </button>
       </div>
@@ -154,128 +160,155 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* ---------- 黑板上的铃铛 ---------- */
 .mn-bell {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .35);
+  border-radius: 0;
   background: transparent;
-  color: var(--text-2);
+  color: #fff;
   cursor: pointer;
-  transition: color .18s ease, border-color .18s ease, background .18s ease;
+  transition: color .16s ease, border-color .16s ease, background .16s ease;
 }
-.mn-bell:hover { color: var(--gold-4); border-color: var(--line-2); background: rgba(201, 162, 39, .08); }
-.mn-bell.is-active { color: var(--gold-3); }
+.mn-bell:hover { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+.mn-bell.is-active { border-color: rgba(255, 255, 255, .7); }
 .mn-badge {
   position: absolute;
-  top: -3px;
-  right: -6px;
-  min-width: 16px;
-  height: 16px;
+  top: -7px;
+  right: -7px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
-  border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
-  font-size: 9.5px;
-  font-weight: 600;
+  background: var(--lime);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 16px;
   text-align: center;
   letter-spacing: 0;
 }
 
+/* ---------- 抽屉 ---------- */
 .mn-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--ink);
 }
 .mn-tabs { display: flex; align-items: center; gap: 8px; }
-.mn-tabs .chip { cursor: pointer; user-select: none; }
+.mn-tabs .chip {
+  cursor: pointer;
+  font-family: var(--font-sans);
+  line-height: 1.4;
+  user-select: none;
+}
 .mn-tab-count {
-  margin-left: 5px;
+  margin-left: 4px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(217, 182, 78, .16);
-  font-size: 10.5px;
-  line-height: 15px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
 }
 .mn-toolbar .btn-text[disabled] { opacity: .35; cursor: not-allowed; }
 
 .mn-list { list-style: none; margin: 0; padding: 0; }
 .mn-item {
   position: relative;
-  padding: 16px 4px 15px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
+  padding: 16px 4px 16px 20px;
+  border-bottom: 1px solid var(--line);
 }
 .mn-item.is-unread::before {
   content: "";
   position: absolute;
   left: 0;
-  top: 20px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--gold-3);
-  box-shadow: 0 0 8px rgba(217, 182, 78, .7);
+  top: 21px;
+  width: 8px;
+  height: 8px;
+  background: var(--lime);
+  border: 1px solid var(--ink);
 }
 .mn-item-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
 }
 .mn-type {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  font-size: 10px;
-  letter-spacing: .08em;
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .06);
+  border: 1.5px solid var(--ink);
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: .04em;
+  color: var(--ink);
   white-space: nowrap;
 }
-.mn-type.type-refund { color: var(--text-2); border-color: rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .03); }
-.mn-type.type-coupon { color: var(--ok); border-color: rgba(127, 174, 106, .3); background: rgba(127, 174, 106, .08); }
-.mn-type.type-warn { color: var(--danger); border-color: rgba(217, 83, 79, .3); background: rgba(217, 83, 79, .08); }
-.mn-time { font-size: 10.5px; letter-spacing: .03em; color: var(--text-3); white-space: nowrap; }
+.mn-type.type-refund { border-color: var(--line-2); color: var(--ink-mute); }
+.mn-type.type-coupon { border-color: var(--ok); color: var(--ok); }
+.mn-type.type-warn { border-color: var(--danger); color: var(--danger); }
+.mn-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+  color: var(--ink-mute);
+  white-space: nowrap;
+}
 .mn-item-title {
-  margin: 10px 0 0;
-  font-family: var(--font-serif);
+  margin: 12px 0 0;
   font-size: 15px;
-  letter-spacing: .03em;
-  color: var(--text-1);
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
 }
 .mn-item-content {
-  margin: 7px 0 0;
-  font-size: 12px;
+  margin: 8px 0 0;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-2);
-  word-break: break-all;
+  color: var(--ink-soft);
+  word-break: break-word;
 }
 .mn-item-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   margin-top: 8px;
 }
 .mn-ref {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 10.5px;
-  color: var(--text-3);
+  font-size: 12px;
+  color: var(--ink-mute);
 }
-.mn-read { padding: 2px 6px; font-size: 11.5px; }
-.mn-more { text-align: center; margin-top: 22px; }
+.mn-read { flex: 0 0 auto; padding: 4px 8px; font-size: 14px; white-space: nowrap; }
+.mn-more { text-align: center; margin-top: 24px; }
+
+/* PageState 是共享组件，这里只兜底它旧的金色发光菱形（建议 lead 在 PageState 统一改成空心墨黑菱形） */
+:deep(.empty-mark) {
+  border: 1.5px solid var(--ink);
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
+}
 </style>

@@ -161,7 +161,7 @@ onMounted(() => {
 
     <template v-else>
       <section class="pf-head">
-        <p class="eyebrow">Store Profile</p>
+        <p class="eyebrow">门店信息</p>
         <h1 class="pf-title">门店资料</h1>
         <p class="pf-sub">
           这里维护的信息会展示在 C 端商家列表和详情页。待开业和停业店铺仍可登录，
@@ -179,7 +179,7 @@ onMounted(() => {
             </div>
           </div>
 
-          <button v-if="openStatus === 0" class="btn-gold pf-status-btn" :disabled="toggling"
+          <button v-if="openStatus === 0" class="btn-primary pf-status-btn" :disabled="toggling"
                   @click="setOpenStatus(1)">
             {{ toggling ? '处理中…' : '开 业' }}
           </button>
@@ -187,7 +187,7 @@ onMounted(() => {
                   @click="setOpenStatus(2)">
             {{ toggling ? '处理中…' : '停 业' }}
           </button>
-          <button v-else class="btn-gold pf-status-btn" :disabled="toggling"
+          <button v-else class="btn-primary pf-status-btn" :disabled="toggling"
                   @click="setOpenStatus(1)">
             {{ toggling ? '处理中…' : '重新开业' }}
           </button>
@@ -266,7 +266,7 @@ onMounted(() => {
             <p class="pf-tip">评分由用户评价产生，不能在商户端修改；平台账号状态由平台管理。</p>
 
             <div class="pf-actions">
-              <button class="btn-gold pf-save" type="submit" :disabled="saving">
+              <button class="btn-primary pf-save" type="submit" :disabled="saving">
                 {{ saving ? '保存中…' : '保存资料' }}
               </button>
             </div>
@@ -278,14 +278,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.pf-head { padding: 10px 0 26px; }
+.pf-head { padding-top: 8px; }
 .pf-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
-.pf-sub { margin: 12px 0 0; max-width: 680px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
+.pf-sub { margin: 12px 0 28px; max-width: 680px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 
 .pf-status {
   display: flex;
@@ -298,52 +298,52 @@ onMounted(() => {
 }
 .pf-status-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .pf-status-name {
-  font-family: var(--font-serif);
-  font-size: 18px;
-  letter-spacing: .03em;
-  line-height: 1.4;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.pf-status-hint { margin-top: 5px; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
-.pf-status-btn { padding: 10px 26px; }
+.pf-status-hint { margin-top: 8px; font-size: 13px; line-height: 1.7; color: var(--text-3); }
+.pf-status-btn { padding: 11px 26px; }
 
+/* 待开业提示：黑描边 + 荧光绿「!」方块，不用金色渐变 */
 .pf-notice {
   display: flex;
   align-items: flex-start;
   gap: 14px;
-  padding: 18px 22px;
+  padding: 16px 20px;
   margin-bottom: 16px;
-  border: 1px solid rgba(217, 182, 78, .42);
-  border-radius: var(--r-md);
-  background: linear-gradient(120deg, rgba(201, 162, 39, .14), rgba(201, 162, 39, .03));
+  border: 2px solid var(--ink);
+  background: var(--ink-3);
 }
 .pf-notice-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
-  border-radius: 50%;
-  font-size: 14px;
-  font-weight: 600;
-  color: #241c05;
-  background: linear-gradient(135deg, var(--gold-2), var(--gold-4));
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  border: 1.5px solid var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--ink);
+  background: var(--lime);
 }
-.pf-notice strong { font-size: 13.5px; color: var(--gold-4); letter-spacing: .06em; }
-.pf-notice p { margin: 5px 0 0; font-size: 12.5px; line-height: 1.8; color: var(--text-2); }
+.pf-notice strong { font-size: 14px; letter-spacing: .04em; color: var(--ink); }
+.pf-notice p { margin: 4px 0 0; font-size: 13px; line-height: 1.75; color: var(--text-2); }
 
 .pf-panel { padding: 26px 26px 22px; }
 .pf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
 .pf-span-2 { grid-column: 1 / -1; }
-.pf-tip { margin: 2px 0 0; font-size: 11.5px; line-height: 1.8; color: var(--text-3); }
+.pf-tip { margin: 2px 0 0; font-size: 13px; line-height: 1.8; color: var(--text-3); }
 .pf-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 22px;
+  margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid rgba(255, 255, 255, .06);
+  border-top: 2px solid var(--ink);
 }
 .pf-save { padding: 11px 30px; }
 

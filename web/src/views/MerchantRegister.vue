@@ -148,7 +148,7 @@ onMounted(() => {
 <template>
   <MerchantShell>
     <section class="mr-panel panel">
-      <p class="eyebrow">Merchant</p>
+      <p class="eyebrow">本地生活商户</p>
       <h1 class="mr-title">商家入驻</h1>
       <p class="mr-sub">无需 C 端账号，填完店铺信息即可登录商户工作台；完善资料并点击开业后，C 端才会展示。</p>
 
@@ -194,7 +194,7 @@ onMounted(() => {
         </el-form-item>
       </el-form>
 
-      <button type="button" class="btn-gold mr-submit" :disabled="submitting" @click="submit">
+      <button type="button" class="btn-primary mr-submit" :disabled="submitting" @click="submit">
         {{ submitting ? '开店中…' : '立即开店' }}
       </button>
 
@@ -204,7 +204,7 @@ onMounted(() => {
     </section>
 
     <el-dialog v-model="captchaVisible" width="min(420px, 92vw)" align-center :show-close="false"
-               class="captcha-dialog" :close-on-click-modal="false">
+               class="captcha-dialog mr-captcha" :close-on-click-modal="false">
       <div class="cap-head">
         <div class="cap-title">安全验证</div>
         <div class="cap-sub">完成拼图后发送验证码</div>
@@ -217,53 +217,66 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.mr-panel { margin-top: 4vh; padding: 30px clamp(20px, 5vw, 34px) 28px; }
+.mr-panel { margin-top: 4vh; padding: 32px clamp(20px, 5vw, 36px) 28px; }
 .mr-title {
-  margin: 14px 0 0;
-  font-size: clamp(25px, 5vw, 34px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 5vw, 40px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
-.mr-sub { margin: 12px 0 26px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
-.mr-form { margin-top: 6px; }
+.mr-sub { margin: 12px 0 28px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
+.mr-form { margin-top: 4px; }
 .mr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
 .mr-code { display: flex; gap: 10px; width: 100%; align-items: center; }
 .mr-code .el-input { flex: 1; min-width: 0; }
 .mr-code .btn-ghost { white-space: nowrap; }
-.mr-submit { width: 100%; margin-top: 8px; padding: 13px 22px; }
+.mr-submit { width: 100%; margin-top: 8px; padding: 13px 22px; font-size: 16px; }
 .mr-switch {
-  margin: 18px 0 0;
-  font-size: 12px;
-  letter-spacing: .04em;
+  margin: 20px 0 0;
+  font-size: 13px;
   color: var(--text-3);
   text-align: center;
 }
-.mr-switch a { margin-left: 2px; color: var(--gold-3); text-decoration: none; }
-.mr-switch a:hover { color: var(--gold-4); }
+.mr-switch a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 2px solid var(--lime);
+  padding-bottom: 1px;
+}
+.mr-switch a:hover { color: var(--text-2); border-bottom-color: var(--ink); }
 
 @media (max-width: 560px) {
   .mr-grid { grid-template-columns: 1fr; }
-  .mr-panel { padding: 24px 18px 24px; }
+  .mr-panel { margin-top: 2vh; padding: 24px 18px 24px; }
 }
 </style>
 
 <style>
-/* el-dialog 被 teleport 到 body，scoped 样式进不去，只能写全局；
-   与 Login.vue 的滑块弹窗保持同一套外观 */
-.captcha-dialog {
-  background: linear-gradient(180deg, #16161a, #0c0c0f) !important;
-  border: 1px solid rgba(196, 158, 58, .25);
-  border-radius: 18px;
-  box-shadow: 0 40px 100px rgba(0, 0, 0, .8);
+/* el-dialog 被 teleport 到 body，scoped 样式进不去，只能写全局。
+   用 .mr-captcha 额外限定，避免和 Login.vue 里同名的滑块弹窗互相覆盖。 */
+.captcha-dialog.mr-captcha {
+  background: #fff !important;
+  border: 2px solid var(--ink) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
-.captcha-dialog .el-dialog__header { display: none; }
-.captcha-dialog .el-dialog__body { padding: 26px 26px 18px; }
-.cap-head { text-align: center; margin-bottom: 18px; }
-.cap-title { font-family: var(--font-serif); font-size: 20px; letter-spacing: .08em; }
-.cap-sub { margin-top: 6px; font-size: 12px; color: var(--text-3); letter-spacing: .12em; }
-.cap-foot {
-  text-align: center; margin-top: 14px; font-size: 12px;
-  color: var(--text-3); letter-spacing: .12em; cursor: pointer;
+.captcha-dialog.mr-captcha .el-dialog__header { display: none; }
+.captcha-dialog.mr-captcha .el-dialog__body { padding: 26px 26px 18px; }
+.mr-captcha .cap-head { text-align: center; margin-bottom: 16px; }
+.mr-captcha .cap-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
-.cap-foot:hover { color: var(--gold-3); }
+.mr-captcha .cap-sub { margin-top: 8px; font-size: 13px; color: var(--text-3); }
+.mr-captcha .cap-foot {
+  text-align: center;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.mr-captcha .cap-foot:hover { color: var(--ink); text-decoration: underline 2px var(--lime); }
 </style>

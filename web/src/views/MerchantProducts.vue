@@ -157,32 +157,32 @@ onMounted(() => {
 
     <template v-else>
       <section class="mp-head">
-        <p class="eyebrow">Menu</p>
+        <p class="eyebrow">在售菜单</p>
         <h1 class="mp-title">本店菜品</h1>
         <p class="mp-sub">查看和管理本店的全部菜品（含已下架）。下架后顾客端立即不可见，已产生的订单不受影响。</p>
 
         <div class="mp-actions">
           <div class="mp-tabs">
-            <span class="chip" :class="{ 'chip-plain': tab !== 'all' }" @click="pickTab('all')">全部</span>
-            <span class="chip" :class="{ 'chip-plain': tab !== '1' }" @click="pickTab('1')">在售</span>
-            <span class="chip" :class="{ 'chip-plain': tab !== '0' }" @click="pickTab('0')">已下架</span>
+            <button type="button" class="chip" :class="{ 'chip-plain': tab !== 'all' }" @click="pickTab('all')">全部</button>
+            <button type="button" class="chip" :class="{ 'chip-plain': tab !== '1' }" @click="pickTab('1')">在售</button>
+            <button type="button" class="chip" :class="{ 'chip-plain': tab !== '0' }" @click="pickTab('0')">已下架</button>
           </div>
-          <button v-if="isOwner" class="btn-gold mp-create" @click="openCreate">新增菜品</button>
+          <button v-if="isOwner" class="btn-primary mp-create" @click="openCreate">新增菜品</button>
         </div>
       </section>
 
       <PageState :loading="loading" :empty="!list.length"
                  :empty-text="isOwner ? '还没有菜品，新增一道开始' : '还没有菜品'">
-        <div class="mp-table-wrap">
+        <div class="panel mp-table-wrap">
           <table class="mp-table">
             <thead>
               <tr>
                 <th>菜名</th>
-                <th>售价 / 原价</th>
-                <th>库存</th>
-                <th>已售</th>
+                <th class="num">售价 / 原价</th>
+                <th class="num">库存</th>
+                <th class="num">已售</th>
                 <th>状态</th>
-                <th style="text-align:right">操作</th>
+                <th class="act">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -191,21 +191,21 @@ onMounted(() => {
                   <div class="mp-name">{{ row.title }}</div>
                   <div v-if="row.description" class="mp-desc">{{ row.description }}</div>
                 </td>
-                <td>
+                <td class="num">
                   <div class="mp-price">¥{{ money(row.salePrice) }}</div>
                   <div class="mp-dim mp-original">原价 ¥{{ money(row.originalPrice) }}</div>
                 </td>
-                <td>
-                  <span :class="{ 'mp-low': Number(row.stock) <= 0 }">{{ row.stock }}</span>
+                <td class="num">
+                  <span class="mp-stock" :class="{ 'mp-low': Number(row.stock) <= 0 }">{{ row.stock }}</span>
                   <div v-if="Number(row.stock) <= 0" class="mp-dim">已售罄</div>
                 </td>
-                <td>{{ row.soldCount || 0 }}</td>
+                <td class="num mp-sold">{{ row.soldCount || 0 }}</td>
                 <td>
-                  <span class="status-pill" :class="row.status === 1 ? 'status-20' : 'status-60'">
+                  <span class="status-pill" :class="row.status === 1 ? 'status-20' : 'status-80'">
                     {{ row.status === 1 ? '在售' : '已下架' }}
                   </span>
                 </td>
-                <td style="text-align:right">
+                <td class="act">
                   <div class="mp-ops">
                     <button class="btn-ghost btn-sm" @click="toggleStatus(row)">
                       {{ row.status === 1 ? '下架' : '上架' }}
@@ -225,7 +225,7 @@ onMounted(() => {
         </div>
       </PageState>
 
-      <el-dialog v-model="dialog" :title="dialogTitle" width="min(560px, 92vw)" :close-on-click-modal="false">
+      <el-dialog v-model="dialog" :title="dialogTitle" width="min(560px, 92vw)" class="mp-dialog" :close-on-click-modal="false">
         <el-form class="mp-form" label-position="top" @submit.prevent="submit">
           <el-form-item label="菜名">
             <el-input v-model="form.title" maxlength="64" show-word-limit
@@ -266,7 +266,7 @@ onMounted(() => {
 
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="dialog = false">取消</button>
-          <button class="btn-gold" :disabled="submitting" @click="submit">
+          <button class="btn-primary" :disabled="submitting" @click="submit">
             {{ submitting ? '保存中…' : '保存' }}
           </button>
         </template>
@@ -276,74 +276,94 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.mp-head { padding: 10px 0 26px; }
+.mp-head { padding-top: 8px; }
 .mp-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
-.mp-sub { margin: 12px 0 0; max-width: 640px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
+.mp-sub { margin: 12px 0 0; max-width: 640px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
 .mp-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: 26px;
+  margin: 28px 0 24px;
   flex-wrap: wrap;
 }
-.mp-tabs { display: flex; gap: 10px; }
-.mp-create { padding: 10px 22px; }
+.mp-tabs { display: flex; gap: 8px; }
+.mp-create { padding: 11px 22px; }
 
 .mp-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
 .mp-table { width: 100%; min-width: 820px; border-collapse: collapse; }
 .mp-table th {
-  padding: 13px 16px;
+  padding: 12px 16px;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .16em;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink);
   white-space: nowrap;
 }
+.mp-table th:last-child { border-right: 0; }
 .mp-table td {
   padding: 16px;
   vertical-align: middle;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 14px;
 }
-.mp-table tr:last-child td { border-bottom: none; }
-.mp-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
+.mp-table td:last-child { border-right: 0; }
+.mp-table tbody tr:last-child td { border-bottom: 0; }
+.mp-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.mp-table th.num,
+.mp-table th.act { text-align: right; }
+.mp-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mp-table .act { text-align: right; }
 
-.mp-name { margin-bottom: 7px; font-size: 14px; line-height: 1.5; }
+.mp-name {
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+}
 .mp-desc {
   max-width: 300px;
-  margin-top: -2px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
-.mp-price { font-family: var(--font-serif); font-size: 19px; color: var(--gold-4); }
-.mp-dim { margin-top: 5px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
+.mp-price { font-size: 17px; font-weight: 800; letter-spacing: -.01em; color: var(--ink); }
+.mp-dim { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--text-3); }
 .mp-original { text-decoration: line-through; }
+.mp-stock { font-size: 15px; font-weight: 700; }
 .mp-low { color: var(--danger); }
+.mp-sold { color: var(--text-2); }
 .mp-ops { display: inline-flex; gap: 8px; justify-content: flex-end; }
 .mp-more { text-align: center; margin-top: 24px; }
 
 .mp-form { margin-top: 4px; }
 .mp-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-.mp-tip { margin: 0; font-size: 11.5px; line-height: 1.8; color: var(--text-3); }
+.mp-tip { margin: 0; font-size: 13px; line-height: 1.8; color: var(--text-3); }
 
 @media (max-width: 620px) {
   .mp-form-grid { grid-template-columns: 1fr; }
   .mp-actions { align-items: stretch; }
   .mp-create { width: 100%; }
 }
+</style>
+
+<style>
+/* el-dialog 被 teleport 到 body，scoped 样式够不到；用专属类名去掉 Element 的柔光投影 */
+.mp-dialog { box-shadow: none !important; }
 </style>

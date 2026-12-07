@@ -36,8 +36,14 @@ const size = ref(20)
 const loading = ref(true)
 let loadSeq = 0
 
-const money = (v) => Number(v || 0).toFixed(2)
+// 金额统一带千分位，KPI 和表格保持同一套数字写法
+const money = (v) => Number(v || 0).toLocaleString('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+})
 const count = (v) => Number(v || 0)
+// 0 值不铺荧光绿：绿色只留给真正需要强调的非零数字
+const isZero = (v) => !Number(v)
 const dayText = (v) => (v ? String(v).slice(0, 10) : '—')
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
@@ -124,7 +130,7 @@ onMounted(() => {
 
     <template v-else>
       <section class="ms-head">
-        <p class="eyebrow">Settlement</p>
+        <p class="eyebrow">结算口径</p>
         <h1 class="ms-title">结算账单</h1>
         <p class="ms-sub">
           按核销日归集本店已核销订单的实付金额，扣除平台佣金后即为应结金额。
@@ -136,30 +142,36 @@ onMounted(() => {
       </section>
 
       <section class="ms-stats" :class="{ 'is-loading': summaryLoading }">
-        <article class="ms-stat panel">
+        <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">待打款</span>
             <span class="ms-stat-window">应结金额</span>
           </div>
-          <p class="ms-stat-amount">¥{{ money(summary.pendingAmount) }}</p>
+          <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.pendingAmount) }">
+            <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.pendingAmount) }}</span>
+          </p>
           <p class="ms-stat-meta"><b>{{ count(summary.pendingCount) }}</b> 笔账单</p>
         </article>
 
-        <article class="ms-stat panel">
+        <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">已打款</span>
             <span class="ms-stat-window">累计</span>
           </div>
-          <p class="ms-stat-amount">¥{{ money(summary.paidAmount) }}</p>
+          <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.paidAmount) }">
+            <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.paidAmount) }}</span>
+          </p>
           <p class="ms-stat-meta"><b>{{ count(summary.paidCount) }}</b> 笔账单</p>
         </article>
 
-        <article class="ms-stat panel">
+        <article class="ms-stat">
           <div class="ms-stat-head">
             <span class="ms-stat-label">本月核销</span>
             <span class="ms-stat-window">核销口径</span>
           </div>
-          <p class="ms-stat-amount">¥{{ money(summary.monthVerifiedAmount) }}</p>
+          <p class="ms-stat-amount" :class="{ 'is-zero': isZero(summary.monthVerifiedAmount) }">
+            <span class="ms-currency">¥</span><span class="ms-num">{{ money(summary.monthVerifiedAmount) }}</span>
+          </p>
           <p class="ms-stat-meta"><b>{{ count(summary.monthVerifiedCount) }}</b> 笔已核销</p>
         </article>
       </section>
@@ -170,7 +182,7 @@ onMounted(() => {
                      :label="s.label" :value="s.value" />
         </el-select>
         <div class="ms-toolbar-actions">
-          <button class="btn-gold" @click="search">查询</button>
+          <button class="btn-primary" @click="search">查询</button>
           <button class="btn-ghost" @click="reset">重置</button>
           <button class="btn-ghost" @click="refresh">刷新</button>
         </div>
@@ -178,15 +190,15 @@ onMounted(() => {
 
       <PageState :loading="loading" :empty="!list.length"
                  empty-text="还没有结算账单，等核销产生后次日生成">
-        <div class="ms-table-wrap">
+        <div class="panel ms-table-wrap">
           <table class="ms-table">
             <thead>
               <tr>
                 <th>结算日</th>
-                <th>核销笔数</th>
-                <th>核销金额</th>
-                <th>佣金</th>
-                <th>应结金额</th>
+                <th class="num">核销笔数</th>
+                <th class="num">核销金额</th>
+                <th class="num">佣金</th>
+                <th class="num">应结金额</th>
                 <th>状态</th>
                 <th>打款时间</th>
               </tr>
@@ -194,15 +206,15 @@ onMounted(() => {
             <tbody>
               <tr v-for="r in list" :key="r.periodDate">
                 <td class="ms-day">{{ dayText(r.periodDate) }}</td>
-                <td class="ms-num">{{ count(r.orderCount) }} 笔</td>
-                <td class="ms-money">¥{{ money(r.grossAmount) }}</td>
-                <td>
+                <td class="num ms-num-cell">{{ count(r.orderCount) }} 笔</td>
+                <td class="num ms-money">¥{{ money(r.grossAmount) }}</td>
+                <td class="num">
                   <div class="ms-commission">
                     <span>{{ percent(r.commissionRate) }}</span>
                     <span class="ms-dim">−¥{{ money(r.commissionAmount) }}</span>
                   </div>
                 </td>
-                <td><span class="ms-net">¥{{ money(r.netAmount) }}</span></td>
+                <td class="num"><span class="ms-net">¥{{ money(r.netAmount) }}</span></td>
                 <td>
                   <span class="status-pill" :class="STATUS[r.status]?.cls">
                     {{ STATUS[r.status]?.text || r.status }}
@@ -226,57 +238,85 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.ms-head { padding: 10px 0 0; }
+.ms-head { padding-top: 8px; }
 .ms-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
 .ms-sub {
   margin: 12px 0 0;
   max-width: 640px;
-  font-size: 13px;
-  line-height: 1.9;
+  font-size: 14px;
+  line-height: 1.8;
   color: var(--text-2);
 }
 .ms-notice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin: 18px 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(201, 162, 39, .035);
-  font-size: 11.5px;
-  line-height: 1.8;
-  color: var(--text-3);
+  margin: 24px 0 0;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  background: var(--ink-3);
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-2);
 }
 
-/* ---------- 统计卡 ---------- */
+/* ---------- KPI：数字压在荧光绿底条上 ---------- */
 .ms-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 22px;
+  margin-top: 24px;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
   transition: opacity .2s ease;
 }
-.ms-stats.is-loading { opacity: .6; }
-.ms-stat { padding: 18px 20px; }
-.ms-stat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ms-stat-label { font-size: 12px; letter-spacing: .1em; color: var(--text-2); }
-.ms-stat-window { font-size: 10.5px; letter-spacing: .06em; color: var(--text-3); }
-.ms-stat-amount {
-  margin: 14px 0 0;
-  font-family: var(--font-serif);
-  font-size: clamp(22px, 3.2vw, 30px);
-  line-height: 1.1;
-  color: var(--gold-4);
+.ms-stats.is-loading { opacity: .55; }
+.ms-stat {
+  padding: 24px;
+  border-left: 1px solid var(--line);
 }
-.ms-stat-meta { margin: 8px 0 0; font-size: 12px; letter-spacing: .06em; color: var(--text-3); }
-.ms-stat-meta b { margin-right: 2px; font-size: 15px; font-weight: 600; color: var(--text-1); }
+.ms-stat:first-child { border-left: 0; }
+.ms-stat-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ms-stat-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
+.ms-stat-window { font-size: 12px; color: var(--text-3); }
+.ms-stat-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 16px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.ms-currency { font-size: 20px; font-weight: 800; }
+.ms-num {
+  padding: 0 8px;
+  font-size: clamp(28px, 3.4vw, 40px);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -.02em;
+  background: var(--lime);
+  color: var(--ink);
+}
+/* 0 值不铺荧光绿：绿色只留给真正需要强调的非零数字 */
+.ms-stat-amount.is-zero .ms-currency { color: var(--text-3); }
+.ms-stat-amount.is-zero .ms-num { background: var(--ink-4); color: var(--text-3); }
+.ms-stat-meta { margin: 12px 0 0; font-size: 13px; color: var(--text-3); }
+.ms-stat-meta b {
+  margin-right: 3px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- 筛选与表格 ---------- */
 .ms-toolbar {
@@ -284,60 +324,60 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 30px 0 16px;
+  margin: 32px 0 16px;
 }
-.ms-status { width: 150px; }
-.ms-toolbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.ms-status { width: 160px; }
+.ms-toolbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 .ms-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
-.ms-table { width: 100%; min-width: 820px; border-collapse: collapse; }
+.ms-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .ms-table th {
-  padding: 13px 16px;
+  padding: 12px 16px;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .16em;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink);
   white-space: nowrap;
 }
+.ms-table th:last-child { border-right: 0; }
 .ms-table td {
-  padding: 15px 16px;
+  padding: 16px;
   vertical-align: middle;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 14px;
 }
-.ms-table tr:last-child td { border-bottom: none; }
-.ms-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
-.ms-day { white-space: nowrap; color: var(--text-1); }
-.ms-num { white-space: nowrap; color: var(--text-2); }
-.ms-money {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  color: var(--gold-4);
-  white-space: nowrap;
-}
-.ms-commission { display: flex; flex-direction: column; gap: 3px; white-space: nowrap; }
-.ms-dim { font-size: 11.5px; color: var(--text-3); }
-.ms-net {
-  font-family: var(--font-serif);
-  font-size: 17px;
-  color: var(--gold-4);
-  white-space: nowrap;
-}
-.ms-time { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.ms-table td:last-child { border-right: 0; }
+.ms-table tbody tr:last-child td { border-bottom: 0; }
+.ms-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.ms-table th.num { text-align: right; }
+.ms-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.ms-day { white-space: nowrap; color: var(--text-1); font-variant-numeric: tabular-nums; }
+.ms-num-cell { color: var(--text-2); }
+.ms-money { color: var(--text-2); }
+.ms-commission { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.ms-dim { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.ms-net { font-size: 16px; font-weight: 800; color: var(--ink); }
+.ms-time { font-size: 13px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ms-pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 @media (max-width: 760px) {
   .ms-stats { grid-template-columns: 1fr; }
+  .ms-stat { border-left: 0; border-top: 1px solid var(--line); }
+  .ms-stat:first-child { border-top: 0; }
   .ms-toolbar { align-items: stretch; }
   .ms-status { width: 100%; }
   .ms-toolbar-actions { margin-left: 0; width: 100%; }
-  .ms-toolbar-actions .btn-gold, .ms-toolbar-actions .btn-ghost { flex: 1; }
+  .ms-toolbar-actions .btn-primary,
+  .ms-toolbar-actions .btn-ghost { flex: 1; }
 }
 </style>

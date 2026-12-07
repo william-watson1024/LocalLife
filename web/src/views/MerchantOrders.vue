@@ -156,27 +156,28 @@ onMounted(() => {
     <MerchantLogin v-if="!loggedIn" @success="load(true)" />
 
     <template v-else>
-      <section class="mo-head">
-        <p class="eyebrow">Orders</p>
+      <header class="mo-head">
+        <p class="eyebrow">订单管理</p>
         <h1 class="mo-title">店铺订单</h1>
         <p class="mo-sub">
           按支付时间倒序查看本店订单与售后状态；数据来自商家读模型，刚发生的操作可能有短暂延迟。
         </p>
+      </header>
 
-        <div class="mo-actions">
-          <div class="mo-tabs">
-            <span v-for="t in TABS" :key="t.key" class="chip"
+      <div class="mo-toolbar">
+        <div class="mo-tabs" role="group" aria-label="订单筛选">
+          <button v-for="t in TABS" :key="t.key" type="button" class="chip"
                   :class="{ 'chip-plain': tab !== t.key }"
-                  @click="pickTab(t.key)">{{ t.label }}</span>
-          </div>
-          <div class="mo-search">
-            <el-input v-model="keywordInput" placeholder="订单号 / 套餐名" clearable
-                      @keyup.enter="search" @clear="clearKeyword" />
-            <button class="btn-ghost" @click="search">搜索</button>
-            <button class="btn-ghost" @click="load(true)">刷新</button>
-          </div>
+                  :aria-pressed="tab === t.key"
+                  @click="pickTab(t.key)">{{ t.label }}</button>
         </div>
-      </section>
+        <div class="mo-search">
+          <el-input v-model="keywordInput" placeholder="订单号 / 套餐名" clearable
+                    @keyup.enter="search" @clear="clearKeyword" />
+          <button type="button" class="btn-primary" @click="search">搜索</button>
+          <button type="button" class="btn-ghost" @click="load(true)">刷新</button>
+        </div>
+      </div>
 
       <PageState :loading="loading" :empty="!list.length" :empty-text="emptyText">
         <div class="mo-table-wrap">
@@ -185,34 +186,36 @@ onMounted(() => {
               <tr>
                 <th>订单号</th>
                 <th>套餐</th>
-                <th>数量</th>
-                <th>实付</th>
+                <th class="mo-align-right">数量</th>
+                <th class="mo-align-right">实付</th>
                 <th>订单状态</th>
                 <th>支付时间</th>
                 <th>退款状态</th>
-                <th style="text-align:right">操作</th>
+                <th class="mo-align-right">操作</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in list" :key="row.orderNo">
-                <td><span class="mo-no">{{ row.orderNo }}</span></td>
-                <td><div class="mo-product">{{ row.productTitle }}</div></td>
-                <td class="mo-num">× {{ row.quantity }}</td>
-                <td><span class="mo-amount">{{ amountText(row.payAmount) }}</span></td>
-                <td>
+                <td data-label="订单号"><span class="mo-no">{{ row.orderNo }}</span></td>
+                <td data-label="套餐"><div class="mo-product">{{ row.productTitle }}</div></td>
+                <td data-label="数量" class="mo-align-right"><span class="mo-num">× {{ row.quantity }}</span></td>
+                <td data-label="实付" class="mo-align-right">
+                  <span class="mo-amount">{{ amountText(row.payAmount) }}</span>
+                </td>
+                <td data-label="订单状态">
                   <span class="status-pill" :class="orderStatusCls(row)">
                     {{ orderStatusText(row) }}
                   </span>
                 </td>
-                <td class="mo-time">{{ fmt(row.paidAt) }}</td>
-                <td>
+                <td data-label="支付时间"><span class="mo-time">{{ fmt(row.paidAt) }}</span></td>
+                <td data-label="退款状态" :class="{ 'mo-hide-m': row.refundStatus == null }">
                   <span v-if="row.refundStatus != null" class="status-pill" :class="refundStatusCls(row)">
                     {{ refundStatusText(row) }}
                   </span>
                   <span v-else class="mo-dim">—</span>
                 </td>
-                <td style="text-align:right">
-                  <button class="btn-text" @click="openDetail(row)">查看</button>
+                <td data-label="操作" class="mo-align-right">
+                  <button type="button" class="btn-text mo-view" @click="openDetail(row)">查看</button>
                 </td>
               </tr>
             </tbody>
@@ -220,15 +223,15 @@ onMounted(() => {
         </div>
 
         <div v-if="hasMore" class="mo-more">
-          <button class="btn-ghost" :disabled="loadingMore" @click="load(false)">
+          <button type="button" class="btn-ghost" :disabled="loadingMore" @click="load(false)">
             {{ loadingMore ? '加载中…' : `加载更多（共 ${total} 笔）` }}
           </button>
         </div>
       </PageState>
 
       <el-drawer v-model="drawer" title="订单详情" size="min(460px, 92vw)">
-        <div v-loading="detailLoading" style="min-height:120px">
-          <el-descriptions v-if="detail" :column="1" border label-width="88px">
+        <div v-loading="detailLoading" class="mo-detail-body">
+          <el-descriptions v-if="detail" :column="1" border label-width="88px" class="mo-desc">
             <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
             <el-descriptions-item label="套餐">{{ detail.productTitle }}</el-descriptions-item>
             <el-descriptions-item label="数量">{{ detail.quantity }}</el-descriptions-item>
@@ -290,104 +293,143 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.mo-head { padding: 10px 0 24px; }
+.mo-head { padding: 8px 0 0; }
 .mo-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(32px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: .02em;
 }
-.mo-sub { margin: 12px 0 0; max-width: 680px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
-.mo-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  margin-top: 26px;
-  flex-wrap: wrap;
+.mo-sub {
+  margin: 12px 0 0;
+  max-width: 680px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
 }
-.mo-tabs { display: flex; gap: 10px; flex-wrap: wrap; }
-.mo-tabs .chip { cursor: pointer; }
-.mo-search { display: flex; align-items: center; gap: 8px; }
-.mo-search .el-input { width: 220px; }
 
-.mo-table-wrap {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+/* ---------- 筛选区 ---------- */
+.mo-toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 24px;
 }
-.mo-table { width: 100%; min-width: 980px; border-collapse: collapse; }
+.mo-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.mo-tabs .chip {
+  font-family: var(--font-sans);
+  line-height: 1.4;
+  cursor: pointer;
+  user-select: none;
+}
+.mo-search { display: flex; align-items: center; gap: 8px; }
+.mo-search .el-input { width: 240px; }
+.mo-search :deep(.el-input__wrapper) { min-height: 40px; }
+.mo-search :deep(.el-input__inner) { font-size: 14px; }
+
+/* ---------- 订单表 ---------- */
+.mo-table-wrap {
+  margin-top: 16px;
+  overflow-x: auto;
+  border: 2px solid var(--ink);
+  background: #fff;
+}
+.mo-table { width: 100%; min-width: 960px; border-collapse: collapse; }
 .mo-table th {
-  padding: 13px 14px;
+  padding: 12px;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .16em;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: .04em;
+  color: var(--ink-soft);
+  background: var(--ink-3);
+  border-bottom: 2px solid var(--ink);
   white-space: nowrap;
 }
 .mo-table td {
-  padding: 15px 14px;
+  padding: 16px 12px;
   vertical-align: middle;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
 }
-.mo-table td:last-child,
-.mo-table th:last-child,
-.mo-table .status-pill { white-space: nowrap; }
 .mo-table tr:last-child td { border-bottom: none; }
-.mo-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
+.mo-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.mo-align-right { text-align: right; }
+.mo-table .status-pill { white-space: nowrap; }
 
 .mo-no {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
-  letter-spacing: .02em;
-  color: var(--text-2);
+  letter-spacing: 0;
+  color: var(--ink-soft);
   white-space: nowrap;
 }
-.mo-product { max-width: 220px; line-height: 1.5; }
-.mo-num { color: var(--text-2); white-space: nowrap; }
+.mo-product {
+  max-width: 220px;
+  font-weight: 600;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.mo-num { color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mo-amount {
-  font-family: var(--font-serif);
   font-size: 17px;
-  color: var(--gold-4);
+  font-weight: 800;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
   white-space: nowrap;
 }
-.mo-time { font-size: 12px; line-height: 1.6; color: var(--text-2); white-space: nowrap; }
-.mo-dim { color: var(--text-3); }
+.mo-time {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mo-dim { color: var(--ink-mute); }
+.mo-view { padding: 4px 8px; font-size: 14px; }
 .mo-more { text-align: center; margin-top: 24px; }
-.mo-detail-amount { font-family: var(--font-serif); font-size: 21px; color: var(--gold-4); }
+
+/* ---------- 详情抽屉 ---------- */
+.mo-detail-body { min-height: 120px; }
+/* 描边对齐海报体系：内部 1px 细线，不要 Element 默认更浅的 lighter */
+.mo-desc { --el-descriptions-table-border: 1px solid var(--line); }
+.mo-detail-amount {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
 /* 抽屉很窄时描述表的标签列会被压成两行（「下单/时间」），锁成单行让值列让位 */
-:deep(.el-descriptions__label) { white-space: nowrap; }
+:deep(.el-descriptions__label) { white-space: nowrap; font-weight: 700; }
 :deep(.el-descriptions__content) { overflow-wrap: anywhere; }
 
 .mo-items {
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+  margin-top: 24px;
+  border: 2px solid var(--ink);
+  padding: 16px;
 }
 .mo-items h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--ink);
 }
-.mo-items ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
+.mo-items ul { list-style: none; margin: 0; padding: 0; }
 .mo-items li {
   display: flex;
   align-items: baseline;
   gap: 12px;
   padding: 8px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.7;
 }
 .mo-items li:last-child { border-bottom: none; }
 .mo-item-main {
@@ -398,22 +440,68 @@ onMounted(() => {
   min-width: 0;
   flex: 1;
 }
-.mo-item-name { color: var(--text-1); line-height: 1.6; word-break: break-word; }
-.mo-item-note { color: var(--text-3); font-size: 11px; }
-.mo-item-qty { color: var(--text-2); white-space: nowrap; }
+.mo-item-name { color: var(--ink); word-break: break-word; }
+.mo-item-note { color: var(--ink-mute); font-size: 12px; }
+.mo-item-qty { color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mo-item-amount {
-  min-width: 76px;
+  min-width: 80px;
   text-align: right;
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 14px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
-  .mo-actions { align-items: stretch; }
+/* PageState 是共享组件，这里只兜底它旧的金色发光菱形（建议 lead 在 PageState 统一改成空心墨黑菱形） */
+:deep(.empty-mark) {
+  border: 1.5px solid var(--ink);
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
+}
+
+/* ---------- 窄屏：表格转卡片，避免横向滚动 ---------- */
+@media (max-width: 1019px) {
+  .mo-toolbar { flex-direction: column; align-items: stretch; }
   .mo-search { width: 100%; flex-wrap: wrap; }
-  .mo-search .el-input { flex: 1 1 160px; width: auto; }
+  .mo-search .el-input { flex: 1 1 160px; width: auto; min-width: 0; }
+  .mo-search .btn-primary,
   .mo-search .btn-ghost { flex: 0 0 auto; }
+
+  .mo-table-wrap { overflow: visible; }
+  .mo-table { min-width: 0; display: block; }
+  .mo-table thead { display: none; }
+  .mo-table tbody { display: block; }
+  .mo-table tr {
+    display: block;
+    padding: 8px 16px 12px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .mo-table tr:last-child { border-bottom: none; }
+  .mo-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 4px 0;
+    border: none;
+    text-align: right;
+  }
+  .mo-table td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: var(--ink-mute);
+    text-align: left;
+  }
+  .mo-table td.mo-hide-m { display: none; }
+  .mo-table td.mo-align-right { text-align: right; }
+  .mo-no { white-space: normal; overflow-wrap: anywhere; }
+  .mo-product { max-width: none; text-align: right; }
+  .mo-time { white-space: normal; }
+  .mo-view { padding: 4px 0 4px 8px; }
 }
 </style>

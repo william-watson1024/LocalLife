@@ -37,6 +37,15 @@ function statusText(status) {
   return statusMap[status] || '未知'
 }
 
+// 黑白海报里用「黑底 / 荧光绿 / 红底 / 白底」四档区分状态，不再用彩色文字
+function statusClass(status) {
+  if (status === 3) return 'st-ok'
+  if (status === 4) return 'st-part'
+  if (status === 2 || status === 5) return 'st-bad'
+  if (status === 6) return 'st-mute'
+  return 'st-run'
+}
+
 function active(task) {
   return task.status === 0 || task.status === 1 || task.status === 7
 }
@@ -186,7 +195,7 @@ onUnmounted(stopPolling)
 
     <template v-else>
       <section class="ct-head">
-        <p class="eyebrow">Targeted Distribution</p>
+        <p class="eyebrow">名单发放</p>
         <h1 class="ct-title">定向发券</h1>
         <p class="ct-sub">
           上传 Excel（首列 userId），系统按批发放；发到一半中断可从 checkpoint 继续，
@@ -196,21 +205,21 @@ onUnmounted(stopPolling)
           <div class="ct-tabs">
             <span class="chip">共 {{ total }} 个任务</span>
           </div>
-          <button class="btn-gold" @click="openCreate">创建发券任务</button>
+          <button class="btn-primary" @click="openCreate">创建发券任务</button>
         </div>
       </section>
 
       <PageState :loading="loading" :empty="!list.length" empty-text="还没有定向发券任务">
-        <div class="ct-table-wrap">
+        <div class="panel ct-table-wrap">
           <table class="ct-table">
             <thead>
               <tr>
                 <th>任务 / 券</th>
-                <th>名单</th>
-                <th>成功 / 失败</th>
+                <th class="num">名单</th>
+                <th class="num">成功 / 失败</th>
                 <th>进度</th>
                 <th>状态</th>
-                <th style="text-align:right">操作</th>
+                <th class="act">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -219,26 +228,27 @@ onUnmounted(stopPolling)
                   <div class="ct-name">{{ task.title }}</div>
                   <div class="ct-dim">{{ task.taskNo }} · {{ couponTitle(task.templateId) }}</div>
                 </td>
-                <td>
-                  <div>{{ task.totalCount }} 人</div>
+                <td class="num">
+                  <div class="ct-count">{{ task.totalCount }} 人</div>
                   <div class="ct-dim">重复 {{ task.duplicateRows }} · 格式错 {{ task.invalidRows }}</div>
                 </td>
-                <td>
-                  <span class="ct-ok">{{ task.successCount || 0 }}</span>
+                <td class="num">
+                  <span class="ct-ok" :class="{ 'ct-zero': !task.successCount }">{{ task.successCount || 0 }}</span>
                   <span class="ct-sep">/</span>
-                  <span class="ct-bad">{{ task.failedCount || 0 }}</span>
+                  <span class="ct-bad" :class="{ 'ct-zero': !task.failedCount }">{{ task.failedCount || 0 }}</span>
                 </td>
                 <td class="ct-progress-cell">
-                  <el-progress :percentage="progress(task)" :stroke-width="6" :show-text="false" />
+                  <el-progress :percentage="progress(task)" :stroke-width="6" :show-text="false"
+                               color="var(--ink)" />
                   <div class="ct-dim">{{ fmt(task.createdAt) }}</div>
                 </td>
                 <td>
-                  <span class="status-pill" :class="'status-s' + task.status">
+                  <span class="status-pill" :class="statusClass(task.status)">
                     {{ statusText(task.status) }}
                   </span>
                   <div v-if="task.errorMessage" class="ct-dim ct-error">{{ task.errorMessage }}</div>
                 </td>
-                <td style="text-align:right" class="ct-op">
+                <td class="act ct-op">
                   <button class="btn-ghost btn-sm" @click="goDetail(task.id)">详情</button>
                   <button v-if="task.status === 2" class="btn-ghost btn-sm"
                           @click="continueTask(task)">继续发放</button>
@@ -259,8 +269,8 @@ onUnmounted(stopPolling)
         </div>
       </PageState>
 
-      <el-dialog v-model="dialog" title="创建定向发券任务" width="min(520px, 92vw)" :close-on-click-modal="false">
-        <el-form label-position="top">
+      <el-dialog v-model="dialog" title="创建定向发券任务" width="min(520px, 92vw)" class="ct-dialog" :close-on-click-modal="false">
+        <el-form class="ct-form" label-position="top">
           <el-form-item label="定向券">
             <el-select v-model="form.templateId" placeholder="选择一张定向券" style="width:100%">
               <el-option v-for="c in coupons" :key="c.id" :label="`${c.title}（剩余 ${c.totalCount - c.issuedCount}）`"
@@ -275,13 +285,13 @@ onUnmounted(stopPolling)
                       placeholder="默认：券名 + 定向发券" />
           </el-form-item>
           <el-form-item label="用户名单 Excel">
-            <input type="file" accept=".xlsx" @change="chooseFile" />
+            <input class="ct-file" type="file" accept=".xlsx" @change="chooseFile" />
             <p class="ct-tip">第一个 sheet，首列 userId；V2 最多 10 万行，单文件不超过 10 MB。</p>
           </el-form-item>
         </el-form>
         <template #footer>
           <button class="btn-ghost" style="margin-right:10px" @click="dialog = false">取消</button>
-          <button class="btn-gold" :disabled="submitting" @click="submit">
+          <button class="btn-primary" :disabled="submitting" @click="submit">
             {{ submitting ? '创建中…' : '创建并发放' }}
           </button>
         </template>
@@ -291,35 +301,120 @@ onUnmounted(stopPolling)
 </template>
 
 <style scoped>
-.ct-head { padding: 10px 0 26px; }
-.ct-title { margin: 14px 0 0; font-size: clamp(27px, 4vw, 38px); line-height: 1.2; letter-spacing: .04em; }
-.ct-sub { margin: 12px 0 0; max-width: 680px; font-size: 13px; line-height: 1.9; color: var(--text-2); }
-.ct-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 26px; flex-wrap: wrap; }
-.ct-tabs { display: flex; gap: 10px; }
-.ct-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-md); background: linear-gradient(180deg, var(--ink-3), var(--ink-2)); }
+.ct-head { padding-top: 8px; }
+.ct-title {
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
+}
+.ct-sub { margin: 12px 0 0; max-width: 680px; font-size: 14px; line-height: 1.8; color: var(--text-2); }
+.ct-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 28px 0 24px;
+  flex-wrap: wrap;
+}
+.ct-tabs { display: flex; gap: 8px; }
+
+.ct-table-wrap {
+  overflow-x: auto;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
+}
 .ct-table { width: 100%; min-width: 900px; border-collapse: collapse; }
-.ct-table th { padding: 13px 16px; text-align: left; font-size: 10.5px; font-weight: 500; letter-spacing: .16em; color: var(--text-3); border-bottom: 1px solid var(--line); white-space: nowrap; }
-.ct-table td { padding: 16px; vertical-align: middle; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 13px; }
-.ct-table tr:last-child td { border-bottom: none; }
-.ct-name { margin-bottom: 7px; font-size: 14px; line-height: 1.5; }
-.ct-dim { margin-top: 5px; font-size: 11px; line-height: 1.6; color: var(--text-3); }
-.ct-error { color: #d98a8a; max-width: 220px; }
-.ct-ok { color: #7fc99a; }
-.ct-bad { color: #d98a8a; }
-.status-s0, .status-s1 { color: #d9b64e; }
-.status-s2, .status-s5 { color: #d98a8a; }
-.status-s3 { color: #7fc99a; }
-.status-s4 { color: #d9b64e; }
-.status-s6 { color: var(--text-3); }
-.status-s7 { color: #9db7d9; }
+.ct-table th {
+  padding: 12px 16px;
+  text-align: left;
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ct-table th:last-child { border-right: 0; }
+.ct-table td {
+  padding: 16px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 14px;
+}
+.ct-table td:last-child { border-right: 0; }
+.ct-table tbody tr:last-child td { border-bottom: 0; }
+.ct-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.ct-table th.num,
+.ct-table th.act { text-align: right; }
+.ct-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ct-table .act { text-align: right; }
+
+.ct-name {
+  margin-bottom: 5px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.ct-count { font-weight: 700; }
+.ct-dim { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--text-3); }
+.ct-error { max-width: 220px; color: var(--danger); white-space: normal; }
+.ct-ok { color: var(--ink); font-weight: 800; font-variant-numeric: tabular-nums; }
+.ct-bad { color: var(--danger); font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 数量为 0 时压成灰字，避免「5000 / 0」里的红 0 被误读成出错 */
+.ct-zero { color: var(--text-3); font-weight: 500; }
 .ct-sep { margin: 0 5px; color: var(--text-3); }
+
+/* 状态四档：进行中荧光绿、成功黑底、失败红底、结束灰字 */
+.status-pill.st-run { background: var(--lime); border-color: var(--ink); }
+.status-pill.st-ok { background: var(--ink); border-color: var(--ink); color: var(--lime); }
+.status-pill.st-part { background: var(--ink-1); color: var(--ink); }
+.status-pill.st-bad { background: var(--danger); border-color: var(--danger); color: #fff; }
+.status-pill.st-mute { color: var(--text-3); border-color: var(--line-2); }
+
 .ct-progress-cell { min-width: 150px; }
+.ct-progress-cell :deep(.el-progress) { margin-bottom: 4px; }
+.ct-progress-cell :deep(.el-progress-bar__outer) { background: var(--ink-4); border-radius: 0; }
+.ct-progress-cell :deep(.el-progress-bar__inner) { border-radius: 0; }
 .ct-more { text-align: center; margin-top: 24px; }
 .ct-op { white-space: nowrap; }
 .ct-op button { margin-left: 4px; }
-.ct-tip { margin: 6px 0 0; font-size: 11.5px; line-height: 1.8; color: var(--text-3); }
+
+.ct-tip { margin: 6px 0 0; font-size: 13px; line-height: 1.8; color: var(--text-3); }
+.ct-file {
+  width: 100%;
+  padding: 10px;
+  border: 2px dashed var(--line-2);
+  background: var(--ink-3);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ct-file::file-selector-button {
+  margin-right: 12px;
+  padding: 7px 14px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  background: var(--lime);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ct-file::file-selector-button:hover { background: var(--ink); color: var(--lime); }
+
 @media (max-width: 620px) {
   .ct-actions { align-items: stretch; }
-  .ct-actions .btn-gold { width: 100%; }
+  .ct-actions .btn-primary { width: 100%; }
 }
+</style>
+
+<style>
+/* el-dialog 被 teleport 到 body，scoped 样式够不到；用专属类名去掉 Element 的柔光投影 */
+.ct-dialog { box-shadow: none !important; }
 </style>

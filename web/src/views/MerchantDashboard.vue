@@ -22,8 +22,14 @@ const overviewLoading = ref(false)
 const pad = (n) => String(n).padStart(2, '0')
 const dateText = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
-const money = (v) => Number(v || 0).toFixed(2)
+// 金额带千分位，海报式大数字更易读；表格里同样用这个格式
+const money = (v) => Number(v || 0).toLocaleString('zh-CN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+})
 const count = (v) => Number(v || 0)
+// 0 值不铺荧光绿：绿色只留给真正需要强调的非零数字
+const isZero = (v) => !Number(v)
 
 /* 流水默认看近 30 天（含今天）；清空日期即「全部时间」。
    三组统计卡的口径固定为今日 / 近 7 天 / 累计，不受这个区间影响。 */
@@ -112,7 +118,7 @@ onMounted(() => {
 
     <template v-else>
       <section class="md-head">
-        <p class="eyebrow">Dashboard</p>
+        <p class="eyebrow">本店经营</p>
         <h1 class="md-title">经营数据</h1>
         <p class="md-sub">按核销口径统计本店的到店消费：订单核销后才计入笔数与营收。</p>
         <p class="md-notice">
@@ -122,30 +128,36 @@ onMounted(() => {
       </section>
 
       <section class="md-stats" :class="{ 'is-loading': overviewLoading }">
-        <article class="md-stat panel">
+        <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">今日核销</span>
             <span class="md-stat-window">00:00 起</span>
           </div>
-          <p class="md-stat-amount">¥{{ money(overview.todayAmount) }}</p>
+          <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.todayAmount) }">
+            <span class="md-currency">¥</span><span class="md-num">{{ money(overview.todayAmount) }}</span>
+          </p>
           <p class="md-stat-count"><b>{{ count(overview.todayCount) }}</b> 笔</p>
         </article>
 
-        <article class="md-stat panel">
+        <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">近 7 天</span>
             <span class="md-stat-window">含今天</span>
           </div>
-          <p class="md-stat-amount">¥{{ money(overview.weekAmount) }}</p>
+          <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.weekAmount) }">
+            <span class="md-currency">¥</span><span class="md-num">{{ money(overview.weekAmount) }}</span>
+          </p>
           <p class="md-stat-count"><b>{{ count(overview.weekCount) }}</b> 笔</p>
         </article>
 
-        <article class="md-stat panel">
+        <article class="md-stat">
           <div class="md-stat-head">
             <span class="md-stat-label">累计</span>
             <span class="md-stat-window">全部已核销</span>
           </div>
-          <p class="md-stat-amount">¥{{ money(overview.totalAmount) }}</p>
+          <p class="md-stat-amount" :class="{ 'is-zero': isZero(overview.totalAmount) }">
+            <span class="md-currency">¥</span><span class="md-num">{{ money(overview.totalAmount) }}</span>
+          </p>
           <p class="md-stat-count"><b>{{ count(overview.totalCount) }}</b> 笔</p>
         </article>
       </section>
@@ -159,12 +171,12 @@ onMounted(() => {
 
           <div class="md-filter">
             <div class="md-presets">
-              <span class="chip" :class="{ 'chip-plain': preset !== '7' }"
-                    @click="pickRecent(7)">近 7 天</span>
-              <span class="chip" :class="{ 'chip-plain': preset !== '30' }"
-                    @click="pickRecent(30)">近 30 天</span>
-              <span class="chip" :class="{ 'chip-plain': preset !== 'all' }"
-                    @click="pickAll">全部时间</span>
+              <button type="button" class="chip" :class="{ 'chip-plain': preset !== '7' }"
+                      @click="pickRecent(7)">近 7 天</button>
+              <button type="button" class="chip" :class="{ 'chip-plain': preset !== '30' }"
+                      @click="pickRecent(30)">近 30 天</button>
+              <button type="button" class="chip" :class="{ 'chip-plain': preset !== 'all' }"
+                      @click="pickAll">全部时间</button>
             </div>
             <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD"
                             start-placeholder="开始日期" end-placeholder="结束日期"
@@ -174,15 +186,15 @@ onMounted(() => {
         </div>
 
         <PageState :loading="loading" :empty="!list.length" empty-text="还没有核销记录">
-          <div class="md-table-wrap">
+          <div class="panel md-table-wrap">
             <table class="md-table">
               <thead>
                 <tr>
                   <th>核销时间</th>
                   <th>订单号</th>
                   <th>套餐</th>
-                  <th>数量</th>
-                  <th>实付</th>
+                  <th class="num">数量</th>
+                  <th class="num">实付</th>
                   <th>券码</th>
                   <th>店员</th>
                 </tr>
@@ -192,8 +204,8 @@ onMounted(() => {
                   <td class="md-time">{{ fmt(r.verifiedAt) }}</td>
                   <td class="md-mono">{{ r.orderNo }}</td>
                   <td class="md-product">{{ r.productTitle }}</td>
-                  <td class="md-qty">× {{ r.quantity }}</td>
-                  <td class="md-amount">¥{{ money(r.payAmount) }}</td>
+                  <td class="num md-qty">× {{ r.quantity }}</td>
+                  <td class="num md-amount">¥{{ money(r.payAmount) }}</td>
                   <td class="md-mono">{{ codeText(r.voucherCode) }}</td>
                   <td class="md-staff">{{ r.staffName || '—' }}</td>
                 </tr>
@@ -214,122 +226,156 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.md-head { padding: 10px 0 0; }
+.md-head { padding-top: 8px; }
 .md-title {
-  margin: 14px 0 0;
-  font-size: clamp(27px, 4vw, 38px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 16px 0 0;
+  font-size: clamp(30px, 4.4vw, 44px);
+  line-height: 1.12;
+  letter-spacing: 0;
 }
 .md-sub {
   margin: 12px 0 0;
   max-width: 640px;
-  font-size: 13px;
-  line-height: 1.9;
+  font-size: 14px;
+  line-height: 1.8;
   color: var(--text-2);
 }
 .md-notice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin: 18px 0 0;
-  padding: 10px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(201, 162, 39, .035);
-  font-size: 11.5px;
-  line-height: 1.8;
-  color: var(--text-3);
+  margin: 24px 0 0;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  background: var(--ink-3);
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-2);
 }
 
-/* ---------- 统计卡 ---------- */
+/* ---------- KPI：数字压在荧光绿底条上 ---------- */
 .md-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 22px;
+  margin-top: 24px;
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
   transition: opacity .2s ease;
 }
-.md-stats.is-loading { opacity: .6; }
-.md-stat { padding: 18px 20px; }
-.md-stat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.md-stat-label { font-size: 12px; letter-spacing: .1em; color: var(--text-2); }
-.md-stat-window { font-size: 10.5px; letter-spacing: .06em; color: var(--text-3); }
-.md-stat-amount {
-  margin: 14px 0 0;
-  font-family: var(--font-serif);
-  font-size: clamp(22px, 3.2vw, 30px);
-  line-height: 1.1;
-  color: var(--gold-4);
+.md-stats.is-loading { opacity: .55; }
+.md-stat {
+  padding: 24px;
+  border-left: 1px solid var(--line);
 }
-.md-stat-count { margin: 8px 0 0; font-size: 12px; letter-spacing: .06em; color: var(--text-3); }
-.md-stat-count b { margin-right: 2px; font-size: 15px; font-weight: 600; color: var(--text-1); }
+.md-stat:first-child { border-left: 0; }
+.md-stat-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.md-stat-label { font-size: 14px; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
+.md-stat-window { font-size: 12px; color: var(--text-3); }
+.md-stat-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 16px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.md-currency { font-size: 20px; font-weight: 800; }
+.md-num {
+  padding: 0 8px;
+  font-size: clamp(28px, 3.4vw, 40px);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -.02em;
+  background: var(--lime);
+  color: var(--ink);
+}
+/* 0 值不铺荧光绿：绿色只留给真正需要强调的非零数字 */
+.md-stat-amount.is-zero .md-currency { color: var(--text-3); }
+.md-stat-amount.is-zero .md-num { background: var(--ink-4); color: var(--text-3); }
+.md-stat-count { margin: 12px 0 0; font-size: 13px; color: var(--text-3); }
+.md-stat-count b {
+  margin-right: 3px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- 流水 ---------- */
-.md-flow { margin-top: 34px; }
+.md-flow { margin-top: 40px; }
 .md-flow-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
-.md-flow-title { margin: 0; font-size: 19px; letter-spacing: .05em; }
-.md-scope { margin: 7px 0 0; font-size: 11.5px; letter-spacing: .03em; color: var(--text-3); }
-.md-filter { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.md-presets { display: flex; align-items: center; gap: 7px; }
-.md-presets .chip { cursor: pointer; user-select: none; }
+.md-flow-title { margin: 0; font-size: 22px; letter-spacing: 0; }
+.md-scope { margin: 8px 0 0; font-size: 13px; color: var(--text-3); }
+.md-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.md-presets { display: flex; align-items: center; gap: 8px; }
+.md-presets .chip { user-select: none; }
 .md-filter :deep(.el-date-editor) { width: 250px; }
 
 .md-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: linear-gradient(180deg, var(--ink-3), var(--ink-2));
+  border: 2px solid var(--ink);
+  background: var(--ink-1);
 }
 .md-table { width: 100%; min-width: 880px; border-collapse: collapse; }
 .md-table th {
-  padding: 13px 16px;
+  padding: 12px 16px;
   text-align: left;
-  font-size: 10.5px;
-  font-weight: 500;
-  letter-spacing: .16em;
-  color: var(--text-3);
-  border-bottom: 1px solid var(--line);
+  background: var(--ink-3);
+  border-bottom: 1px solid var(--ink);
+  border-right: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink);
   white-space: nowrap;
 }
+.md-table th:last-child { border-right: 0; }
 .md-table td {
-  padding: 15px 16px;
+  padding: 16px;
   vertical-align: middle;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  font-size: 14px;
 }
-.md-table tr:last-child td { border-bottom: none; }
-.md-table tbody tr:hover { background: rgba(255, 255, 255, .018); }
-.md-time { white-space: nowrap; color: var(--text-2); }
+.md-table td:last-child { border-right: 0; }
+.md-table tbody tr:last-child td { border-bottom: 0; }
+.md-table tbody tr:hover { background: rgba(217, 255, 74, .22); }
+.md-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.md-time { white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .md-mono {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-2);
   white-space: nowrap;
 }
 .md-product { min-width: 170px; line-height: 1.6; }
 /* 店员姓名短，窄屏下别被压成一字一行把整行撑高 */
 .md-staff { white-space: nowrap; }
-.md-qty { white-space: nowrap; color: var(--text-2); }
-.md-amount {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  color: var(--gold-4);
-  white-space: nowrap;
-}
+.md-qty { color: var(--text-2); }
+.md-amount { font-weight: 800; color: var(--ink); }
 .md-more { text-align: center; margin-top: 24px; }
-.md-end { margin: 20px 0 0; text-align: center; font-size: 11px; letter-spacing: .12em; color: var(--text-3); }
+.md-end { margin: 20px 0 0; text-align: center; font-size: 13px; color: var(--text-3); }
 
 @media (max-width: 760px) {
   .md-stats { grid-template-columns: 1fr; }
+  .md-stat { border-left: 0; border-top: 1px solid var(--line); }
+  .md-stat:first-child { border-top: 0; }
   .md-flow-head { align-items: stretch; }
   .md-filter { width: 100%; }
   .md-filter :deep(.el-date-editor) { width: 100%; }

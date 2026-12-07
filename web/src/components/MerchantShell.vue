@@ -34,12 +34,15 @@ function logout() {
 
 <template>
   <div class="mv-shell">
+    <!-- 顶栏与 C 端导航同一套语言：墨黑底、白字、荧光绿选中 pill -->
     <header class="mv-top">
-      <div class="mv-brand">
-        本地生活<span class="mv-brand-sub">商户工作台</span>
-      </div>
+      <router-link to="/merchant/verify" class="mv-brand">
+        <span class="mv-brand-dot" aria-hidden="true"></span>
+        <span class="mv-brand-name">本地生活</span>
+        <span class="mv-brand-sub">商户工作台</span>
+      </router-link>
 
-      <nav v-if="loggedIn" class="mv-nav">
+      <nav v-if="loggedIn" class="mv-nav" aria-label="商户工作台导航">
         <router-link
           v-for="l in visibleLinks"
           :key="l.path"
@@ -50,11 +53,13 @@ function logout() {
       </nav>
 
       <div v-if="loggedIn && merchantAuth.staff" class="mv-user">
-        <span class="mv-merchant">{{ merchantAuth.staff.merchantName }}</span>
+        <span class="mv-merchant" :title="merchantAuth.staff.merchantName">
+          {{ merchantAuth.staff.merchantName }}
+        </span>
         <span class="mv-staff">{{ merchantAuth.staff.name }}</span>
         <MerchantNotifications />
-        <button class="btn-ghost btn-sm" @click="passwordVisible = true">修改密码</button>
-        <button class="btn-ghost btn-sm" @click="logout">退出</button>
+        <button type="button" class="btn-ghost btn-sm" @click="passwordVisible = true">修改密码</button>
+        <button type="button" class="btn-ghost btn-sm" @click="logout">退出</button>
       </div>
     </header>
 
@@ -67,81 +72,127 @@ function logout() {
 </template>
 
 <style scoped>
-.mv-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.mv-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-1);
+}
 
+/* ---------- 顶栏：黑板 ---------- */
 .mv-top {
   position: sticky;
   top: 0;
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 22px;
-  padding: 14px clamp(16px, 4vw, 32px);
-  border-bottom: 1px solid var(--line);
-  background: rgba(5, 5, 6, .82);
-  backdrop-filter: blur(18px) saturate(140%);
+  gap: 16px;
+  padding: 0 clamp(16px, 2.4vw, 32px);
+  min-height: 76px;
+  background: var(--ink);
+  border-bottom: 2px solid var(--ink);
 }
+/* 黑板上的键盘焦点用荧光绿，全局的黑色描边在墨底上看不见 */
+.mv-top :focus-visible { outline: 3px solid var(--lime); outline-offset: 2px; }
+
 .mv-brand {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  letter-spacing: .12em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  text-decoration: none;
+}
+.mv-brand-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--lime);
+}
+.mv-brand-name {
+  font-family: var(--font-sans);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  line-height: 1;
+  color: #fff;
   white-space: nowrap;
 }
 .mv-brand-sub {
-  margin-left: 10px;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  letter-spacing: .18em;
-  color: var(--gold-3);
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, .4);
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: .08em;
+  color: rgba(255, 255, 255, .8);
+  white-space: nowrap;
 }
+
 .mv-nav { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 0 auto; }
 .mv-nav-link {
   flex: 0 0 auto;
-  padding: 7px 13px;
+  padding: 8px 12px;
   border-radius: 999px;
-  font-size: 12.5px;
-  letter-spacing: .08em;
-  color: var(--text-3);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, .72);
   text-decoration: none;
   /* 中文没有空格，不给 nowrap 时链接会被逐字折断成「核/销/台」竖排 */
   white-space: nowrap;
-  transition: color .18s ease, background .18s ease;
+  transition: color .16s ease, background .16s ease;
 }
-.mv-nav-link:hover { color: var(--text-1); }
-.mv-nav-link.active {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .10);
+.mv-nav-link:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+.mv-nav-link.active { color: var(--ink); background: var(--lime); }
+
+.mv-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
 }
-.mv-user { display: flex; align-items: center; gap: 10px; min-width: 0; margin-left: auto; }
 .mv-merchant {
-  max-width: 30vw;
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  color: var(--text-1);
+  font-weight: 600;
+  color: #fff;
 }
-.mv-staff { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
-/* 店名很长时只让店名收缩，按钮和导航保持原宽，否则「修改密码」会被压成两行 */
-.mv-user .btn-sm { flex: 0 0 auto; white-space: nowrap; }
+.mv-staff { font-size: 12px; color: rgba(255, 255, 255, .62); white-space: nowrap; }
+/* 黑板上的次按钮：白描边白字，hover 反成荧光绿 */
+.mv-user .btn-ghost {
+  border-color: rgba(255, 255, 255, .55);
+  color: #fff;
+}
+.mv-user .btn-ghost:hover { background: var(--lime); border-color: var(--lime); color: var(--ink); }
+/* 店名很长时只让店名收缩，按钮保持原宽，否则「修改密码」会被压成两行 */
+.mv-user .btn-sm { flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; font-size: 13px; }
 
 .mv-main {
   flex: 1;
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 30px 20px 80px;
+  padding: 32px 24px 80px;
 }
 .mv-main.wide { max-width: 1040px; }
 
-@media (max-width: 1320px) {
-  /* 9 个入口 + 店名 + 账号操作一行放不下（阈值约 1310px）：
-     导航折到第二行横向滚动，别让它把 store 名和按钮一起挤扁、把整页撑出横向滚动条 */
-  .mv-top { flex-wrap: wrap; gap: 10px 12px; padding-bottom: 10px; }
+/* 9 个入口 + 店名 + 账号操作一行放不下时（约 1320px 以下）：
+   导航折到第二行横向滚动，别让它把店名和按钮一起挤扁、把整页撑出横向滚动条 */
+@media (max-width: 1319px) {
+  .mv-top {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-top: 12px;
+    padding-bottom: 8px;
+  }
+  .mv-top .mv-brand { min-height: 40px; }
   .mv-nav {
     order: 3;
     width: 100%;
-    padding-bottom: 2px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -149,15 +200,21 @@ function logout() {
   .mv-nav::-webkit-scrollbar { display: none; }
 }
 
-@media (max-width: 640px) {
-  .mv-top { gap: 12px; padding: 12px 14px; }
-  .mv-brand-sub { display: none; }
-  .mv-nav-link { padding: 6px 8px; font-size: 12px; }
+/* 店长身份在这一档让位给店名与账号按钮，避免顶栏一行挤成三截 */
+@media (max-width: 1499px) {
   .mv-staff { display: none; }
+}
+
+@media (max-width: 640px) {
+  .mv-top { gap: 8px 12px; padding: 8px 16px; min-height: 0; }
+  .mv-brand { gap: 8px; min-height: 40px; }
+  .mv-brand-name { font-size: 17px; }
+  .mv-brand-sub { display: none; }
+  .mv-nav-link { padding: 6px 12px; font-size: 14px; }
   /* 店名让位给右侧按钮：basis 0 让它留在品牌同一行，再按剩余空间收缩出省略号 */
   .mv-user { flex: 1 1 0; gap: 8px; }
   .mv-merchant { flex: 1 1 auto; min-width: 0; max-width: none; }
-  .mv-user .btn-sm { padding: 6px 13px; letter-spacing: .04em; }
-  .mv-main { padding: 20px 14px 64px; }
+  .mv-user .btn-sm { padding: 8px 10px; }
+  .mv-main { padding: 24px 16px 64px; }
 }
 </style>

@@ -44,6 +44,10 @@ watch(visible, (open) => {
   formRef.value?.clearValidate()
 })
 
+function cancel() {
+  visible.value = false
+}
+
 async function submit() {
   const ok = await formRef.value?.validate().catch(() => false)
   if (!ok) return
@@ -67,7 +71,7 @@ async function submit() {
 <template>
   <el-dialog v-model="visible" title="修改密码" width="min(420px, 92vw)" :close-on-click-modal="false">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top"
-             @submit.prevent="submit">
+             class="mv-pw-form" @submit.prevent="submit">
       <el-form-item label="原密码" prop="oldPassword">
         <el-input v-model="form.oldPassword" type="password" show-password maxlength="32"
                   placeholder="请输入当前密码" autocomplete="current-password" />
@@ -82,15 +86,44 @@ async function submit() {
       </el-form-item>
     </el-form>
 
-    <p style="margin:0;font-size:12px;line-height:1.8;color:var(--text-3)">
+    <p class="mv-pw-note">
       修改后其他设备上的旧登录不会立即失效，下次登录请使用新密码。
     </p>
 
     <template #footer>
-      <button class="btn-ghost" style="margin-right:10px" @click="visible = false">取消</button>
-      <button class="btn-gold" :disabled="submitting" @click="submit">
-        {{ submitting ? '提交中…' : '确认修改' }}
-      </button>
+      <div class="mv-pw-foot">
+        <button type="button" class="btn-ghost" @click="cancel">取消</button>
+        <button type="button" class="btn-primary" :disabled="submitting" @click="submit">
+          {{ submitting ? '提交中…' : '确认修改' }}
+        </button>
+      </div>
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.mv-pw-form :deep(.el-form-item) { margin-bottom: 20px; }
+.mv-pw-form :deep(.el-form-item__label) {
+  padding-bottom: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.mv-pw-form :deep(.el-input__wrapper) { min-height: 44px; }
+
+.mv-pw-note {
+  margin: 4px 0 0;
+  padding-top: 16px;
+  border-top: 1.5px solid var(--line);
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
+.mv-pw-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+</style>

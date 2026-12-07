@@ -141,6 +141,15 @@ function statusText(status) {
   return TASK_STATUS[status] || '未知'
 }
 
+// 黑白海报里用「黑底 / 荧光绿 / 红底 / 白底」四档区分状态，不再用彩色文字
+function statusClass(status) {
+  if (status === 3) return 'st-ok'
+  if (status === 4) return 'st-part'
+  if (status === 2 || status === 5) return 'st-bad'
+  if (status === 6) return 'st-mute'
+  return 'st-run'
+}
+
 function fmt(value) {
   return value ? String(value).replace('T', ' ').slice(0, 19) : '—'
 }
@@ -247,12 +256,12 @@ onMounted(() => {
       <PageState :loading="loading" :empty="!task" :empty-text="loadError || '发券任务不存在'">
         <template v-if="task">
           <section class="task-head panel">
-            <div>
-              <p class="eyebrow">Task {{ task.taskNo }}</p>
+            <div class="task-head-main">
+              <p class="eyebrow">定向发券任务</p>
               <h1 class="task-title">{{ task.title }}</h1>
-              <p class="dim">{{ couponTitle(task.templateId) }}</p>
+              <p class="task-sub">{{ couponTitle(task.templateId) }} · 任务号 {{ task.taskNo }}</p>
             </div>
-            <span class="pill" :class="'pill-' + task.status">{{ statusText(task.status) }}</span>
+            <span class="status-pill" :class="statusClass(task.status)">{{ statusText(task.status) }}</span>
           </section>
 
           <section class="info panel">
@@ -284,9 +293,9 @@ onMounted(() => {
               </h2>
               <div class="fail-actions">
                 <div class="chips">
-                  <span v-for="s in FAIL_OPTIONS" :key="String(s.value)" class="chip"
-                        :class="{ 'chip-plain': failureStatus !== s.value }"
-                        style="cursor:pointer" @click="pickStatus(s.value)">{{ s.label }}</span>
+                  <button v-for="s in FAIL_OPTIONS" :key="String(s.value)" type="button" class="chip"
+                          :class="{ 'chip-plain': failureStatus !== s.value }"
+                          @click="pickStatus(s.value)">{{ s.label }}</button>
                 </div>
                 <button class="btn-ghost btn-sm" @click="exportFailures">导出失败名单</button>
               </div>
@@ -299,7 +308,7 @@ onMounted(() => {
             <PageState :loading="failureLoading && !failures.length" :empty="!failures.length" :empty-text="emptyText">
               <div class="fail-wrap panel" v-loading="failureLoading"
                    element-loading-text="加载中…"
-                   element-loading-background="rgba(5, 5, 6, .55)">
+                   element-loading-background="rgba(255, 255, 255, .72)">
                 <el-table :data="failures" style="width:100%">
                   <el-table-column label="行号" width="80">
                     <template #default="{ row }"><span class="dim">{{ row.rowNo }}</span></template>
@@ -315,13 +324,13 @@ onMounted(() => {
                       <div class="dim">{{ row.reasonCode }}</div>
                     </template>
                   </el-table-column>
-                  <el-table-column label="重试次数" width="100">
+                  <el-table-column label="重试次数" width="100" align="right">
                     <template #default="{ row }">{{ row.attemptCount }}</template>
                   </el-table-column>
-                  <el-table-column label="状态" width="100">
+                  <el-table-column label="状态" width="110">
                     <template #default="{ row }">
                       <span v-if="row.reasonCode === 'INVALID_USER_ID'" class="dim">格式错误</span>
-                      <span v-else :class="row.status === 1 ? 'ok' : 'bad'">
+                      <span v-else class="status-pill" :class="row.status === 1 ? 'st-ok' : 'st-wait'">
                         {{ row.status === 1 ? '已解决' : '待处理' }}
                       </span>
                     </template>
@@ -359,7 +368,7 @@ onMounted(() => {
           </section>
 
           <div class="task-actions">
-            <button v-if="task.status === 2" class="btn-gold btn-sm" @click="continueTask">继续发放</button>
+            <button v-if="task.status === 2" class="btn-primary btn-sm" @click="continueTask">继续发放</button>
             <button v-if="canRetry()" class="btn-ghost btn-sm" @click="retryTask">失败重试</button>
             <button v-if="canCancel()" class="btn-ghost btn-sm" @click="cancelTask">取消任务</button>
           </div>
@@ -371,6 +380,7 @@ onMounted(() => {
 
 <style scoped>
 .back { margin-bottom: 16px; }
+
 .task-head {
   display: flex;
   align-items: flex-start;
@@ -378,68 +388,80 @@ onMounted(() => {
   gap: 18px;
   padding: 24px;
 }
+.task-head-main { min-width: 0; }
 .task-title {
-  margin: 8px 0;
-  font-size: clamp(22px, 3vw, 30px);
-  line-height: 1.3;
+  margin: 14px 0 0;
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.2;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
+.task-sub { margin: 8px 0 0; font-size: 13px; line-height: 1.7; color: var(--text-3); }
+
 .info { padding: 20px 24px; margin-top: 16px; }
 .info-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px 24px;
 }
+.info-grid > div {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .info-grid span {
   display: block;
   margin-bottom: 4px;
-  font-size: 10.5px;
-  letter-spacing: .12em;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .06em;
   color: var(--text-3);
 }
+
 .error-box {
   margin-top: 16px;
-  padding: 14px 20px;
-  border: 1px solid rgba(217, 83, 79, .3);
-  border-radius: var(--r-md);
-  background: rgba(217, 83, 79, .08);
+  padding: 16px 20px;
+  border: 2px solid var(--danger);
+  background: var(--ink-1);
 }
 .error-label {
-  font-size: 10.5px;
-  letter-spacing: .14em;
-  color: #d98a8a;
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--danger);
 }
-.error-box p { margin: 7px 0 0; font-size: 13px; line-height: 1.7; }
-.fail-section { margin-top: 30px; }
+.error-box p { margin: 8px 0 0; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
+
+.fail-section { margin-top: 32px; }
 .fail-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
-.fail-title { margin: 0; font-size: 16px; }
-.fail-title .dim { margin-left: 6px; font-size: 11.5px; }
+.fail-title { margin: 0; font-size: 20px; letter-spacing: 0; }
+.fail-title .dim { margin-left: 8px; font-size: 12px; }
 .fail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chips { display: flex; gap: 8px; }
-.fail-note { margin: -4px 0 12px; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
-.fail-wrap { overflow: hidden; }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
-  white-space: nowrap;
-}
-.pill-2, .pill-5 { color: #d98a8a; background: rgba(217, 83, 79, .1); }
-.pill-4 { color: #d9b64e; background: rgba(217, 182, 78, .08); }
-.pill-3 { color: #7fc99a; background: rgba(127, 201, 154, .08); }
-.pill-0, .pill-1, .pill-6, .pill-7 { color: var(--text-3); background: rgba(255, 255, 255, .03); }
-.ok { color: #7fc99a; }
-.bad { color: #d98a8a; }
+.fail-note { margin: -4px 0 12px; font-size: 13px; line-height: 1.7; color: var(--text-3); }
+.fail-wrap { overflow: hidden; background: var(--ink-1); }
+.fail-wrap :deep(.el-table) { --el-table-header-bg-color: var(--ink-3); }
+.fail-wrap :deep(.el-table th.el-table__cell) { font-weight: 700; }
+.fail-wrap :deep(.el-table__inner-wrapper::before) { display: none; }
+
+/* 状态四档：进行中荧光绿、成功黑底、失败红底、结束灰字 */
+.status-pill.st-run { background: var(--lime); border-color: var(--ink); }
+.status-pill.st-ok { background: var(--ink); border-color: var(--ink); color: var(--lime); }
+.status-pill.st-part { background: var(--ink-1); color: var(--ink); }
+.status-pill.st-bad { background: var(--danger); border-color: var(--danger); color: #fff; }
+.status-pill.st-mute { color: var(--text-3); border-color: var(--line-2); }
+.status-pill.st-wait { color: var(--text-3); border-color: var(--line-2); font-weight: 500; }
+
 .cursor-pager {
   display: flex;
   align-items: center;
@@ -448,9 +470,12 @@ onMounted(() => {
   margin-top: 16px;
   flex-wrap: wrap;
 }
-.task-actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+.cursor-pager .dim { margin-right: auto; }
+.task-actions { display: flex; gap: 10px; margin-top: 24px; flex-wrap: wrap; }
+
 @media (max-width: 760px) {
   .info-grid { grid-template-columns: 1fr 1fr; }
   .task-head { flex-direction: column; }
+  .cursor-pager .dim { margin-right: 0; width: 100%; }
 }
 </style>
