@@ -1,7 +1,7 @@
 SET NAMES utf8mb4;
 USE locallife;
 
--- 种子数据：30 家商家、30 个商家店长、100 个在售套餐（含 6 个售罄样例）+ 30 个下架样例、10 张券模板、1 个管理员。
+-- 种子数据：30 家商家、30 个商家店长、100 个在售套餐（含 6 个售罄样例）+ 30 个下架样例、10 张券模板、1 个管理员、1 个普通用户演示账号。
 
 -- 30 家商户：火锅 5 / 烧烤 4 / 咖啡 5 / 江浙菜 4 / 日料 4 / 西餐 3 / 甜品 3 / 亲子 2
 -- 坐标统一落在北京朝阳区（纬度 39.90-39.99，经度 116.43-116.50）
@@ -233,3 +233,10 @@ ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), is_admin = 1;
 INSERT INTO `admin_user` (username, password_hash, name, role, status)
 VALUES ('admin', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', '调试账号', 1, 0)
 ON DUPLICATE KEY UPDATE username = username;
+
+-- 普通用户演示账号：13900000001 / admin（hash 与调试账号相同，明文不入库，is_admin = 0）。
+-- 用户端登录页的「填入演示账号」按钮填的就是它；seed 只在空数据卷初始化时执行，
+-- 已有数据卷手工执行下面这段即可（冲突时只把密码改回演示密码，不动昵称）。
+INSERT INTO `user` (phone, nickname, password_hash, status, is_admin)
+VALUES ('13900000001', '演示用户', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0, 0)
+ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash);
