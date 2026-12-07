@@ -1,7 +1,7 @@
 package com.locallife.settlement.controller;
 
 import com.alibaba.excel.EasyExcel;
-import com.locallife.auth.AdminContext;
+import com.locallife.common.security.AdminContext;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;

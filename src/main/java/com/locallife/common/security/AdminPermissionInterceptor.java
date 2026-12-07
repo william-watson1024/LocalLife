@@ -1,7 +1,5 @@
 package com.locallife.common.security;
 
-import com.locallife.admin.entity.AdminUser;
-import com.locallife.auth.AdminContext;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -16,8 +14,8 @@ import java.util.List;
 /**
  * 管理端角色权限（路径前缀级）。
  * <p>
- * 注册在 {@link AdminAuthInterceptor} 之后，所以这里可以直接读 {@link AdminContext#role()}；
- * 登录接口在 {@code WebConfig} 排除。规则刻意做成「默认拒绝」：
+ * 注册在 {@code AdminAuthInterceptor} 之后，所以这里可以直接读 {@link AdminContext#role()}；
+ * 登录接口在 {@code AdminWebConfig} 排除。规则刻意做成「默认拒绝」：
  * <ul>
  *   <li>所有角色：{@code /api/admin/auth/**}（me/password）、{@code /api/admin/dashboard}、
  *       {@code /api/admin/orders}（只读查询）；</li>
@@ -89,8 +87,8 @@ public class AdminPermissionInterceptor implements HandlerInterceptor {
 
     /** 角色可访问的模块前缀；不认识的角色返回空列表，等价于默认拒绝。 */
     private static List<String> modulePrefixes(Integer role) {
-        if (role == AdminUser.ROLE_OPERATOR) return OPERATOR_PREFIXES;
-        if (role == AdminUser.ROLE_FINANCE) return FINANCE_PREFIXES;
+        if (role == AdminRoles.OPERATOR) return OPERATOR_PREFIXES;
+        if (role == AdminRoles.FINANCE) return FINANCE_PREFIXES;
         return List.of();
     }
 

@@ -1,7 +1,7 @@
 package com.locallife.admin.controller;
 
 import com.locallife.admin.service.AdminAccountService;
-import com.locallife.auth.AdminContext;
+import com.locallife.common.security.AdminContext;
 import com.locallife.auth.captcha.SliderCaptchaService;
 import com.locallife.auth.login.AuthRateLimiter;
 import com.locallife.common.api.R;

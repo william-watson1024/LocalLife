@@ -1,6 +1,5 @@
 package com.locallife.common.security;
 
-import com.locallife.auth.AdminContext;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import org.springframework.stereotype.Component;
@@ -8,7 +7,7 @@ import org.springframework.stereotype.Component;
 /**
  * 管理端身份的兜底校验。
  * <p>
- * 真正的认证在 {@link AdminAuthInterceptor}：它校验 admin token 并把身份放进 {@link AdminContext}；
+ * 真正的认证在 {@code AdminAuthInterceptor}：它校验 admin token 并把身份放进 {@link AdminContext}；
  * 角色权限在 {@code AdminPermissionInterceptor}：它按角色 + 路径前缀决定能不能进来。
  * 这里只确认「当前请求确实有一个管理端身份」，不查库、不再看 {@code user.is_admin}。
  * <p>

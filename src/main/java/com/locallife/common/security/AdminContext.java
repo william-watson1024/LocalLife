@@ -1,9 +1,9 @@
-package com.locallife.auth;
+package com.locallife.common.security;
 
 /**
  * 当前请求的管理端身份。
  * <p>
- * 和 {@link UserContext}、{@link MerchantContext} 分开，互不覆盖：三套拦截器各管各的路径段。
+ * 和 C 端、商户端的身份上下文分开，互不覆盖：三套拦截器各管各的路径段。
  * <p>
  * {@link AdminLogin} 来自 token，只包含 adminId/username；name 与 role 由
  * {@code AdminAuthInterceptor} 每次请求回库读取后放进本上下文，因此管理员改名/调角色/禁用
@@ -13,9 +13,6 @@ public final class AdminContext {
     private static final ThreadLocal<AdminLogin> HOLDER = new ThreadLocal<>();
     private static final ThreadLocal<String> NAME = new ThreadLocal<>();
     private static final ThreadLocal<Integer> ROLE = new ThreadLocal<>();
-
-    /** 超级管理员：拥有全部管理端权限。 */
-    private static final int ROLE_SUPER = 1;
 
     private AdminContext() {}
 
@@ -45,7 +42,7 @@ public final class AdminContext {
 
     public static boolean isSuper() {
         Integer role = ROLE.get();
-        return role != null && role == ROLE_SUPER;
+        return role != null && role == AdminRoles.SUPER;
     }
 
     public static void clear() {

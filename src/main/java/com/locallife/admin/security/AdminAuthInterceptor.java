@@ -1,12 +1,12 @@
-package com.locallife.common.security;
+package com.locallife.admin.security;
 
 import com.locallife.admin.entity.AdminUser;
 import com.locallife.admin.mapper.AdminUserMapper;
-import com.locallife.auth.AdminContext;
-import com.locallife.auth.AdminLogin;
 import com.locallife.auth.JwtUtil;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.security.AdminContext;
+import com.locallife.common.security.AdminLogin;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +15,7 @@ import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * 管理端身份拦截器：只处理 {@code /api/admin/**}，登录接口在 {@code WebConfig} 排除。
+ * 管理端身份拦截器：只处理 {@code /api/admin/**}，登录接口在 {@code AdminWebConfig} 排除。
  * <p>
  * 和 C 端 {@code AuthInterceptor} 完全独立：
  * <ul>

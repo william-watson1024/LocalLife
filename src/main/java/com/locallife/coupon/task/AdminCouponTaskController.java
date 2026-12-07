@@ -1,6 +1,6 @@
 package com.locallife.coupon.task;
 
-import com.locallife.auth.AdminContext;
+import com.locallife.common.security.AdminContext;
 import com.locallife.common.api.CursorPageResult;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;

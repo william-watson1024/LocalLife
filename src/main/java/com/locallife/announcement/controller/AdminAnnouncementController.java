@@ -2,7 +2,7 @@ package com.locallife.announcement.controller;
 
 import com.locallife.announcement.entity.PlatformAnnouncement;
 import com.locallife.announcement.service.PlatformAnnouncementService;
-import com.locallife.auth.AdminContext;
+import com.locallife.common.security.AdminContext;
 import com.locallife.common.security.AdminGuard;
 import com.locallife.common.web.AdminContentController;
 import org.springframework.web.bind.annotation.RequestMapping;

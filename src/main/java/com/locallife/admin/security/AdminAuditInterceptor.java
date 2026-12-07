@@ -1,8 +1,9 @@
-package com.locallife.common.security;
+package com.locallife.admin.security;
 
 import com.locallife.admin.service.AdminAuditLogService;
 import com.locallife.admin.service.AuditLogEntry;
-import com.locallife.auth.AdminContext;
+import com.locallife.common.security.AdminContext;
+import com.locallife.common.security.AuditAttributes;
 import com.locallife.common.web.ClientIpResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -19,7 +20,7 @@ import java.util.Set;
  * 管理端操作审计拦截器：把 {@code /api/admin/**} 的写操作落进 {@code admin_operation_log}。
  * <p>
  * <b>范围</b>：只审计写方法（POST/PUT/PATCH/DELETE），GET/HEAD/OPTIONS 都是读操作不记；
- * 管理端登录在 {@code WebConfig} 里排除（登录没有身份，也有密码不能记）。
+ * 管理端登录在 {@code AdminWebConfig} 里排除（登录没有身份，也有密码不能记）。
  * <p>
  * <b>身份</b>：必须在 {@code preHandle} 里取。{@code AdminAuthInterceptor} 会在
  * {@code afterCompletion} 清掉 {@code AdminContext}，而且拦截器的 afterCompletion 按注册顺序

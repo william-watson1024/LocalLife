@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.locallife.common.security.AdminRoles;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -20,11 +21,11 @@ import java.time.LocalDateTime;
 public class AdminUser {
 
     /** 超级管理员：全部管理端接口。 */
-    public static final int ROLE_SUPER = 1;
+    public static final int ROLE_SUPER = AdminRoles.SUPER;
     /** 运营：用户、评价、商家、定向发券、平台券、平台活动与公告、售后工单。 */
-    public static final int ROLE_OPERATOR = 2;
+    public static final int ROLE_OPERATOR = AdminRoles.OPERATOR;
     /** 财务：退款、对账、结算。 */
-    public static final int ROLE_FINANCE = 3;
+    public static final int ROLE_FINANCE = AdminRoles.FINANCE;
 
     /** 正常。 */
     public static final int STATUS_ENABLED = 0;
