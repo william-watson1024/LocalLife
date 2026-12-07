@@ -399,7 +399,12 @@
 }
 .auth-poster {
   position: relative;
-  background: var(--ink);
+  background-color: var(--ink);
+  /* 细点阵 + 右下角一层很淡的绿光，给纯黑面一点质感 */
+  background-image:
+    radial-gradient(circle at 1px 1px, rgba(255, 255, 255, .09) 1px, transparent 0),
+    radial-gradient(620px 420px at 12% 92%, rgba(217, 255, 74, .10), transparent 70%);
+  background-size: 26px 26px, 100% 100%;
   color: #fff;
   padding: 44px clamp(32px, 6vw, 88px);
   display: flex;
@@ -407,6 +412,29 @@
   justify-content: space-between;
   overflow: hidden;
 }
+.auth-poster::before {
+  content: "";
+  position: absolute;
+  right: -150px;
+  top: 50%;
+  width: 520px;
+  height: 520px;
+  border: 2px solid rgba(255, 255, 255, .12);
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+.auth-poster::after {
+  content: "";
+  position: absolute;
+  left: clamp(32px, 6vw, 88px);
+  bottom: 40px;
+  width: 56px;
+  height: 4px;
+  background: var(--lime);
+  pointer-events: none;
+}
+.auth-brand,
+.auth-poster-main { position: relative; z-index: 1; }
 .auth-brand {
   display: flex;
   align-items: center;
