@@ -44,11 +44,17 @@ const showNav = computed(() =>
 const links = [
   { path: '/merchants', label: '商家' },
   { path: '/products', label: '套餐' },
-  { path: '/coupons', label: '优惠券' },
-  { path: '/orders', label: '订单' },
-  { path: '/favorites', label: '收藏' },
-  { path: '/profile', label: '我的' }
+  { path: '/coupons', label: '优惠券' }
 ]
+
+// 头像用昵称首字，不涉及上传；账号相关入口都收进这个菜单
+const avatarText = computed(() => (auth.user?.nickname || '我').slice(0, 1))
+
+function onUserCommand(command) {
+  if (command === 'logout') return logout()
+  const paths = { orders: '/orders', favorites: '/favorites', profile: '/profile' }
+  if (paths[command]) router.push(paths[command])
+}
 
 function logout() {
   auth.logout()
@@ -86,8 +92,23 @@ function logout() {
 
       <div class="nav-user">
         <UserNotifications v-if="auth.token" />
-        <router-link to="/profile" class="nav-user-name">{{ auth.user?.nickname || '我的' }}</router-link>
-        <button class="btn-ghost" @click="logout">退出</button>
+        <el-dropdown v-if="auth.token" trigger="click" placement="bottom-end"
+                     popper-class="nav-popper" @command="onUserCommand">
+          <button type="button" class="nav-account">
+            <span class="nav-avatar" aria-hidden="true">{{ avatarText }}</span>
+            <span class="nav-user-name">{{ auth.user?.nickname || '我的' }}</span>
+            <span class="nav-caret" aria-hidden="true">▾</span>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="orders">我的订单</el-dropdown-item>
+              <el-dropdown-item command="favorites">我的收藏</el-dropdown-item>
+              <el-dropdown-item command="profile">个人中心</el-dropdown-item>
+              <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <router-link v-else to="/login" class="nav-login">登录</router-link>
       </div>
     </div>
   </header>
@@ -111,8 +132,63 @@ function logout() {
   color: rgba(255, 255, 255, .82);
   text-decoration: none;
   transition: color .16s ease;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nav-user-name:hover { color: var(--lime); }
+
+/* 账号入口：头像 + 昵称，点开才是个人中心 / 订单 / 收藏 / 退出 */
+.nav-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px 5px 5px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease;
+}
+.nav-account:hover { border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .06); }
+.nav-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--lime);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.nav-caret { font-size: 10px; color: rgba(255, 255, 255, .6); }
+.nav-login { color: #fff; font-size: 14px; text-decoration: none; border-bottom: 1px solid rgba(255, 255, 255, .5); }
+
+/* 下拉菜单被 teleport 到 body，全局样式才够得到 */
+.nav-popper {
+  border: 2px solid var(--ink) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+.nav-popper .el-dropdown-menu { padding: 6px; }
+.nav-popper .el-dropdown-menu__item {
+  padding: 8px 16px;
+  border-radius: 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.nav-popper .el-dropdown-menu__item:not(.is-disabled):focus {
+  background: var(--lime);
+  color: var(--ink);
+}
+.nav-popper .el-dropdown-menu__item--divided { border-top-color: var(--line-2); }
 
 .nav-cart { display: inline-flex; align-items: center; gap: 7px; }
 .nav-cart-badge {
@@ -131,10 +207,9 @@ function logout() {
 </style>
 
 <style scoped>
-/* 手机窄屏下导航第二行可横向滚动，但 7 个入口 + 购物车角标会超出约 26px，
-   角标正好被裁在屏幕外。这里只收紧这一行的间距，让入口一屏放下；
-   更窄的屏幕仍保留原来的横向滚动行为。 */
+/* 手机窄屏下导航第二行可横向滚动，收紧间距让入口尽量一屏放下 */
 @media (max-width: 420px) {
   .nav-links { gap: 12px; }
+  .nav-user-name { display: none; }
 }
 </style>
