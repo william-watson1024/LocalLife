@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElNotification } from 'element-plus'
 import { api, merchantApi } from '../api'
@@ -8,16 +8,14 @@ import SliderCaptcha from '../components/SliderCaptcha.vue'
 
 const router = useRouter()
 
+// 入驻只收登录必要信息；店名/品类/地址登录后在「门店资料」里填，
+// 这里先落占位值，新店默认待开业，C 端不会展示。
 const form = ref({
   phone: '',
   password: '',
-  confirmPassword: '',
-  storeName: '',
-  category: '',
-  address: ''
+  confirmPassword: ''
 })
 
-const categories = ref([])
 const smsCode = ref('')
 const countdown = ref(0)
 const sending = ref(false)
@@ -26,17 +24,6 @@ const submitting = ref(false)
 const captchaVisible = ref(false)
 const passToken = ref('')
 let timer = null
-
-/* ---------------- 品类 ---------------- */
-
-async function loadCategories() {
-  try {
-    categories.value = (await merchantApi.registerCategories()) || []
-  } catch {
-    // 接口失败不挡注册：下拉为空时仍可手动输入品类
-    categories.value = []
-  }
-}
 
 /* ---------------- 短信验证码 ---------------- */
 
@@ -101,13 +88,6 @@ function validate() {
   if (!/^\d{6}$/.test(smsCode.value)) return '请输入 6 位短信验证码'
   if (f.password.length < 6 || f.password.length > 32) return '密码长度为 6-32 位'
   if (f.password !== f.confirmPassword) return '两次输入的密码不一致'
-  const storeName = f.storeName.trim()
-  if (storeName.length < 2 || storeName.length > 32) return '店铺名称为 2-32 个字符'
-  const category = f.category.trim()
-  if (!category) return '请选择品类'
-  if (category.length > 32) return '品类最多 32 个字符'
-  if (!f.address.trim()) return '请输入店铺地址'
-  if (f.address.trim().length > 255) return '地址最多 255 个字符'
   return ''
 }
 
@@ -118,13 +98,15 @@ async function submit() {
 
   submitting.value = true
   try {
+    const phone = form.value.phone
     const data = await merchantApi.register({
-      phone: form.value.phone,
+      phone,
       code: smsCode.value,
       password: form.value.password,
-      storeName: form.value.storeName.trim(),
-      category: form.value.category.trim(),
-      address: form.value.address.trim()
+      // 先占位：店名用手机尾号，品类/地址标记待完善
+      storeName: `小店${phone.slice(-4)}`,
+      category: '未分类',
+      address: '待完善'
     })
     // 后端注册即签发 token：直接落本地登录态，不用再让用户登一次
     merchantAuth.login(data)
@@ -139,9 +121,6 @@ async function submit() {
   }
 }
 
-onMounted(() => {
-  loadCategories()
-})
 </script>
 
 <template>
@@ -181,29 +160,16 @@ onMounted(() => {
             <el-input v-model="form.confirmPassword" type="password" show-password maxlength="32"
                       size="large" placeholder="再输一次密码" @keyup.enter="submit" />
           </el-form-item>
-
-          <el-form-item label="店铺名称">
-            <el-input v-model="form.storeName" maxlength="32" size="large" placeholder="2-32 个字符" />
-          </el-form-item>
-          <el-form-item label="品类">
-            <el-select v-model="form.category" filterable allow-create default-first-option
-                       size="large" placeholder="选择或输入品类" style="width:100%">
-              <el-option v-for="c in categories" :key="c" :label="c" :value="c" />
-            </el-select>
-          </el-form-item>
-
-          <el-form-item label="店铺地址">
-            <el-input v-model="form.address" maxlength="255" size="large"
-                      placeholder="例如：朝阳区建国路 88 号 1 层" />
-          </el-form-item>
         </el-form>
 
+        <p class="mr-hint">登录后再完善门店名称、品类和地址。</p>
+
         <button type="button" class="btn-primary auth-submit" :disabled="submitting" @click="submit">
-          {{ submitting ? '开店中…' : '立即开店' }}
+          {{ submitting ? '开店中…' : '创建商家账号' }}
         </button>
 
         <div class="auth-aux">
-          <router-link to="/merchant/verify">已有商家账号？去登录</router-link>
+          <router-link to="/merchant/verify">登录</router-link>
         </div>
       </div>
     </section>
@@ -222,6 +188,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.mr-hint {
+  margin: 2px 0 16px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-mute);
+}
 .auth-submit {
   width: 100%;
   margin-top: 4px;

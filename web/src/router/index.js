@@ -55,6 +55,8 @@ const routes = [
   { path: '/merchant/register', component: () => import('../views/MerchantRegister.vue'), meta: { public: true, merchant: true, title: '商家入驻' } },
   { path: '/merchant/products', component: () => import('../views/MerchantProducts.vue'), meta: { public: true, merchant: true, title: '本店菜品' } },
   { path: '/merchant/profile', component: () => import('../views/MerchantProfile.vue'), meta: { public: true, merchant: true, owner: true, title: '门店资料' } },
+  // 账号设置对所有店员开放：店长和店员都能改自己的密码
+  { path: '/merchant/account', component: () => import('../views/MerchantAccount.vue'), meta: { public: true, merchant: true, title: '账号设置' } },
   { path: '/merchant/coupons', component: () => import('../views/MerchantCoupons.vue'), meta: { public: true, merchant: true, title: '商户券管理' } },
   { path: '/merchant/coupon-tasks', component: () => import('../views/MerchantCouponTasks.vue'), meta: { public: true, merchant: true, owner: true, title: '定向发券' } },
   { path: '/merchant/coupon-tasks/:id', component: () => import('../views/MerchantCouponTaskDetail.vue'), meta: { public: true, merchant: true, owner: true, title: '定向发券详情' } },

@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { merchantAuth } from '../store/merchantAuth'
 import MerchantNotifications from './MerchantNotifications.vue'
-import MerchantPassword from './MerchantPassword.vue'
 
 defineProps({ wide: Boolean })
 
@@ -12,7 +11,6 @@ const router = useRouter()
 // 没登录时连顶栏都不渲染：登录/注册页自己撑满视口，顶栏品牌不会和登录页品牌重复出现
 const loggedIn = computed(() => !!merchantAuth.token && !!merchantAuth.staff)
 const isOwner = computed(() => merchantAuth.staff?.role === 1)
-const passwordVisible = ref(false)
 
 // 保留扁平 links 结构，方便其他分支继续加「订单」等入口；
 // ownerOnly 的链接只对店长展示（后端接口还会再校验一次角色）。
@@ -60,7 +58,7 @@ function goMore(path) {
 }
 
 function onAccount(command) {
-  if (command === 'password') passwordVisible.value = true
+  if (command === 'account') router.push('/merchant/account')
   else if (command === 'logout') merchantAuth.logout()
 }
 </script>
@@ -128,15 +126,13 @@ function onAccount(command) {
             </button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="password">修改密码</el-dropdown-item>
+                <el-dropdown-item command="account">账号设置</el-dropdown-item>
                 <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
         </div>
       </header>
-
-      <MerchantPassword v-model="passwordVisible" />
 
       <main class="mv-main" :class="{ wide }">
         <slot />

@@ -66,7 +66,7 @@ async function submit() {
         </button>
 
         <div class="auth-aux">
-          <router-link to="/merchant/register">还没有商家账号？注册</router-link>
+          <router-link to="/merchant/register">注册</router-link>
           <router-link to="/merchants">返回用户端</router-link>
         </div>
 
