@@ -5,8 +5,6 @@ import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.merchant.entity.Merchant;
-import com.locallife.merchant.mapper.MerchantMapper;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
 import lombok.RequiredArgsConstructor;
@@ -18,7 +16,7 @@ import org.springframework.util.StringUtils;
 public class ProductService {
 
     private final ProductMapper productMapper;
-    private final MerchantMapper merchantMapper;
+    private final MerchantLookup merchantLookup;
 
     /**
      * 套餐列表。排序必须在数据库里做：分页之后前端再排只是「把当前页重排一遍」，第二页会接错。
@@ -34,7 +32,8 @@ public class ProductService {
         LambdaQueryWrapper<Product> w = new LambdaQueryWrapper<Product>()
                 .eq(Product::getStatus, 1)
                 // C 端只看到营业中商家的商品；待开业/停业/被停用店铺的菜即使上架也不展示。
-                // product 与 merchant 都在默认库，直接子查询即可；分页和筛选仍由同一条 SQL 完成。
+                // 商家营业状态这里仍用同库子查询（分页必须下推 SQL）；实体级判断走 MerchantLookup，
+                // 避免 product 反向依赖 merchant 模块。
                 .inSql(Product::getMerchantId,
                         "SELECT id FROM merchant WHERE status = 1 AND open_status = 1")
                 .eq(query.merchantId() != null, Product::getMerchantId, query.merchantId())
@@ -60,8 +59,7 @@ public class ProductService {
             throw new BizException(ResultCode.NOT_FOUND, "product not found");
         }
         // 商品本身在售还不够：商家停用/待开业/停业时，商品详情同样不可见
-        Merchant merchant = merchantMapper.selectById(p.getMerchantId());
-        if (!isOperatingMerchant(merchant)) {
+        if (!merchantLookup.isOperating(p.getMerchantId())) {
             throw new BizException(ResultCode.NOT_FOUND, "product not found");
         }
         return p;
@@ -72,14 +70,5 @@ public class ProductService {
         return product != null
                 && product.getStatus() != null
                 && product.getStatus() == 1;
-    }
-
-    /** 商家必须存在、账号正常且营业中；任一状态缺失都按不可见处理。 */
-    private static boolean isOperatingMerchant(Merchant merchant) {
-        return merchant != null
-                && merchant.getStatus() != null
-                && merchant.getStatus() == 1
-                && merchant.getOpenStatus() != null
-                && merchant.getOpenStatus() == 1;
     }
 }
