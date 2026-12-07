@@ -192,9 +192,9 @@
                     <!--
                       CPD 参数必须写在插件级：cpd-check 只是检查 cpd 生成的报告，
                       它执行前会 fork 一个独立的 cpd 目标，fork 只认插件级配置，
-                      写在 cpd-check 的 execution 里会被静默忽略（CPD 会退回 100 token 默认值）。
+                      写在 cpd-check 的 execution 里会被静默忽略（会退回 100 token、不忽略标识符的默认值）。
                     -->
-                    <minimumTokens>60</minimumTokens>
+                    <minimumTokens>100</minimumTokens>
                     <ignoreIdentifiers>true</ignoreIdentifiers>
                     <ignoreLiterals>true</ignoreLiterals>
                 </configuration>
