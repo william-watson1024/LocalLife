@@ -62,7 +62,15 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/merchants' }
 ]
 
-const router = createRouter({ history: createWebHistory(), routes })
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  // 切页默认回到顶部；浏览器前进/后退仍恢复原来的位置。
+  // 没有这段的话，从滚到一半的长列表进详情页会停在半截，看起来像页面错位。
+  scrollBehavior(to, from, savedPosition) {
+    return savedPosition || { top: 0 }
+  }
+})
 
 router.beforeEach((to) => {
   const isAdminRoute = to.meta.admin === true
