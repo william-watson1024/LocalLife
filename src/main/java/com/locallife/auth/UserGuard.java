@@ -2,8 +2,6 @@ package com.locallife.auth;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.user.entity.User;
-import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -21,14 +19,14 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class UserGuard {
 
-    private final UserMapper userMapper;
+    private final UserAccountPort userAccounts;
 
     public void check(LoginUser login) {
         if (login == null) {
             throw new BizException(ResultCode.UNAUTHORIZED, "missing token");
         }
-        User user = userMapper.selectById(login.userId());
-        if (user == null || user.getStatus() == null || user.getStatus() != 0) {
+        UserAccountPort.UserAccount account = userAccounts.find(login.userId());
+        if (account == null || account.status() == null || account.status() != 0) {
             // 不区分「用户不存在」和「被禁用」：两者都只需要知道「重新登录」
             throw new BizException(ResultCode.UNAUTHORIZED, "账号不可用，请重新登录");
         }

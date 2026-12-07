@@ -2,8 +2,6 @@ package com.locallife.auth;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
-import com.locallife.user.entity.User;
-import com.locallife.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -25,12 +23,12 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class CustomerGuard {
 
-    private final UserMapper userMapper;
+    private final UserAccountPort userAccounts;
 
     public void requireNotAdmin() {
         Long userId = UserContext.userId();
-        User user = userId == null ? null : userMapper.selectById(userId);
-        if (user != null && user.getIsAdmin() != null && user.getIsAdmin() == 1) {
+        UserAccountPort.UserAccount account = userId == null ? null : userAccounts.find(userId);
+        if (account != null && account.isAdmin() != null && account.isAdmin() == 1) {
             throw new BizException(ResultCode.FORBIDDEN, "管理端账号不能进行购买操作");
         }
     }
