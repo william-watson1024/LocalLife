@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -141,38 +141,42 @@ function fmt(value) {
   return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
 }
 
+// 窄屏把 7 列压成一条失败任务卡：任务·状态 / 任务号·券·商家 / 人数 / 原因·时间 / 详情
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
 onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
   searchMerchants('')
   load()
   loadStats()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
 })
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
-      <p class="eyebrow">发券监控</p>
-      <h1 class="page-title">发券<span class="accent-text">失败</span></h1>
-      <p class="page-sub">全平台定向发券的失败任务，点进任务查看失败明细与处理进度。</p>
+      <div class="page-head-main">
+        <h1 class="page-title">发券<span class="accent-text">失败</span></h1>
+      </div>
+      <div class="page-stat">
+        <p class="page-stat-main">
+          <strong>{{ stats.failedTasks }}</strong><span>个失败任务</span>
+        </p>
+        <p class="page-stat-sub">涉及商家 {{ stats.merchants }} · 近 24 小时 {{ stats.last24h }}</p>
+      </div>
     </header>
-
-    <div class="kpi-row">
-      <div class="kpi panel">
-        <span class="kpi-label">失败任务</span>
-        <strong class="kpi-value">{{ stats.failedTasks }}</strong>
-        <span class="kpi-hint">含已中断、部分成功</span>
-      </div>
-      <div class="kpi panel">
-        <span class="kpi-label">涉及商家</span>
-        <strong class="kpi-value">{{ stats.merchants }}</strong>
-        <span class="kpi-hint">当前筛选范围</span>
-      </div>
-      <div class="kpi panel">
-        <span class="kpi-label">近 24 小时</span>
-        <strong class="kpi-value">{{ stats.last24h }}</strong>
-        <span class="kpi-hint">新增失败任务</span>
-      </div>
-    </div>
 
     <div class="filters panel">
       <el-select v-model="filter.merchantId" filterable remote clearable
@@ -203,7 +207,37 @@ onMounted(() => {
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的失败任务">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="失败任务" min-width="0">
+            <template #default="{ row }">
+              <div class="fail-card">
+                <div class="fail-card-head">
+                  <span class="fail-card-title">{{ row.task.title }}</span>
+                  <span class="pill" :class="'pill-' + row.task.status">{{ statusText(row.task.status) }}</span>
+                </div>
+                <p class="dim fail-card-meta">
+                  {{ row.task.taskNo }} · {{ row.templateTitle }} · {{ row.merchantName }}
+                </p>
+                <p class="fail-card-counts">
+                  失败 {{ row.task.failedCount }} / 名单 {{ row.task.totalCount }}
+                  <span class="dim">· 成功 {{ row.task.successCount }}</span>
+                </p>
+                <p class="dim fail-card-meta">
+                  待处理 {{ row.openFailCount }} · 格式错 {{ row.task.invalidRows }}
+                  · {{ fmt(row.task.finishedAt || row.task.updatedAt) }}
+                </p>
+                <div v-if="reasonText(row.task) !== '—'" class="fail-card-reason">{{ reasonText(row.task) }}</div>
+                <div class="fail-card-actions">
+                  <button class="btn-ghost btn-sm" @click="goDetail(row.taskId)">详情</button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
           <el-table-column label="任务 / 券" min-width="230">
             <template #default="{ row }">
@@ -261,56 +295,46 @@ onMounted(() => {
 
 <style scoped>
 .page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
   padding: 8px 0 24px;
   margin-bottom: 24px;
   border-bottom: 2px solid var(--ink);
 }
+.page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
+.page-stat { text-align: right; }
+.page-stat-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  white-space: nowrap;
 }
-
-.kpi-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 20px;
-}
-.kpi { padding: 20px 24px; }
-.kpi-label {
-  display: block;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: .04em;
-  color: var(--ink-mute);
-}
-.kpi-value {
-  display: inline-block;
-  margin-top: 10px;
-  padding: 2px 10px;
+.page-stat-main strong {
   font-family: var(--font-sans);
-  font-size: 30px;
+  font-size: 32px;
   font-weight: 800;
-  line-height: 1.2;
-  letter-spacing: -.02em;
-  color: var(--ink);
-  background: var(--lime);
+  line-height: 1;
+  letter-spacing: -.03em;
   font-variant-numeric: tabular-nums;
 }
-.kpi-hint {
-  display: block;
-  margin-top: 10px;
+.page-stat-main span { font-size: 13px; color: var(--ink-mute); }
+.page-stat-sub {
+  margin: 6px 0 0;
   font-size: 13px;
   color: var(--ink-mute);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .filters {
@@ -396,10 +420,11 @@ onMounted(() => {
   letter-spacing: .02em;
   white-space: nowrap;
 }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .pill-2 {
-  color: var(--ink-mute);
-  background: var(--ink-4);
-  border-color: var(--line-2);
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
 }
 .pill-4 {
   color: var(--ink);
@@ -407,10 +432,57 @@ onMounted(() => {
   border-color: var(--ink);
 }
 .pill-5 {
-  color: var(--danger);
-  background: #fff;
-  border-color: var(--danger);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
+/* 窄屏失败任务卡：任务·状态 / 任务号·券·商家 / 人数 / 待处理·时间 / 原因 / 详情 */
+.fail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.fail-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fail-card-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.fail-card-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.fail-card-counts {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.fail-card-counts .dim { font-weight: 400; }
+.fail-card-reason {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
+}
+.fail-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.fail-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 /* 窄屏下操作列不再吸边，否则固定列会盖住大半张表 */
@@ -419,8 +491,11 @@ onMounted(() => {
     position: static !important;
     box-shadow: none !important;
   }
+  .page-head { align-items: flex-start; gap: 16px; }
+  .page-stat { text-align: left; }
+  .page-stat-main { justify-content: flex-start; }
   .f-merchant,
-  .f-status,
+  .f-status { flex: 1 1 calc(50% - 6px); width: calc(50% - 6px); max-width: none; }
   .f-date,
   .f-keyword { flex: 1 1 100%; width: 100%; max-width: none; }
   .filter-actions {
@@ -431,8 +506,5 @@ onMounted(() => {
   }
   .filter-actions .btn-primary,
   .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
-}
-@media (max-width: 760px) {
-  .kpi-row { grid-template-columns: 1fr; }
 }
 </style>

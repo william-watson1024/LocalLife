@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -31,17 +31,13 @@ const error = ref('')
 const updatingId = ref(null)
 let loadSeq = 0
 
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
-const money = (v) => '¥' + Number(v || 0).toFixed(2)
+// 金额展示：整数不带 .00，有小数才显示两位
+const money = (v) => {
+  const n = Number(v || 0)
+  return '¥' + (Number.isInteger(n) ? String(n) : n.toFixed(2))
+}
 const statusText = (v) => STATUS[Number(v)]?.text || '—'
 const statusCls = (v) => STATUS[Number(v)]?.cls || ''
-
-function progress(row) {
-  const totalCount = Number(row.totalCount) || 0
-  const issued = Number(row.issuedCount) || 0
-  if (totalCount <= 0) return 0
-  return Math.min(100, Math.round((issued / totalCount) * 100))
-}
 
 function currentParams() {
   return {
@@ -248,19 +244,32 @@ async function toggleStatus(row) {
   }
 }
 
-onMounted(load)
+// 窄屏把 6 列压成一条平台券卡：名称 / 满减·已发·规则 / 状态 / 操作
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="eyebrow">平台券</p>
         <h1 class="page-title">平台<span class="accent-text">券</span></h1>
-        <p class="page-sub">
-          全平台通用券：不限商家、全站结算可用。这里维护发行量、门槛、优惠与有效期；
-          停用后不再发放，已领取的券仍可正常使用。
-        </p>
       </div>
       <button class="btn-primary page-head-action" @click="openCreate">新增平台券</button>
     </header>
@@ -293,49 +302,63 @@ onMounted(load)
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台券，新增一张开始">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="券名称" min-width="190">
+          <el-table-column label="平台券" min-width="0">
+            <template #default="{ row }">
+              <div class="coupon-card">
+                <div class="coupon-card-head">
+                  <span class="coupon-card-title">{{ row.title }}</span>
+                  <span class="status-pill" :class="statusCls(row.status)">{{ statusText(row.status) }}</span>
+                </div>
+                <p class="coupon-card-discount">满 {{ money(row.thresholdAmount) }} 减 {{ money(row.discountAmount) }}</p>
+                <p class="dim coupon-card-sub">
+                  已发 {{ Number(row.issuedCount) || 0 }} / {{ Number(row.totalCount) || 0 }}
+                  · 限领 {{ Number(row.perUserLimit) || 1 }} 张 · {{ Number(row.validDays) || 0 }} 天
+                </p>
+                <div class="coupon-card-actions">
+                  <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+                  <button class="btn-ghost btn-sm" :class="{ 'is-danger': Number(row.status) === 1 }"
+                          :disabled="updatingId !== null" @click="toggleStatus(row)">
+                    {{ Number(row.status) === 1 ? '停用' : '启用' }}
+                  </button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="券名称" min-width="230">
             <template #default="{ row }">
               <div class="coupon-title">{{ row.title }}</div>
-              <span class="chip scope-chip">全平台通用</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="门槛" width="100" align="right">
-            <template #default="{ row }"><span class="amount">{{ money(row.thresholdAmount) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="优惠" width="100" align="right">
-            <template #default="{ row }"><span class="amount">{{ money(row.discountAmount) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="总量 / 已发" min-width="140">
+          <el-table-column label="满减" width="170">
             <template #default="{ row }">
-              <div class="quota">
-                已发 {{ Number(row.issuedCount) || 0 }} / {{ Number(row.totalCount) || 0 }}
-              </div>
-              <el-progress :percentage="progress(row)" :stroke-width="6"
-                           color="var(--ink)" :show-text="false" />
+              <span class="discount">满 {{ money(row.thresholdAmount) }} 减 {{ money(row.discountAmount) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="每人限领" width="96" align="right">
-            <template #default="{ row }">{{ Number(row.perUserLimit) || 1 }} 张</template>
+          <el-table-column label="已发 / 总量" width="140" align="right">
+            <template #default="{ row }">
+              <span class="quota">{{ Number(row.issuedCount) || 0 }} / {{ Number(row.totalCount) || 0 }}</span>
+            </template>
           </el-table-column>
 
-          <el-table-column label="有效期" width="88" align="right">
-            <template #default="{ row }">{{ Number(row.validDays) || 0 }} 天</template>
+          <el-table-column label="规则" width="150">
+            <template #default="{ row }">
+              <span class="rule-text">限领 {{ Number(row.perUserLimit) || 1 }} 张 · {{ Number(row.validDays) || 0 }} 天</span>
+            </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">{{ statusText(row.status) }}</span>
             </template>
-          </el-table-column>
-
-          <el-table-column label="创建时间" width="160">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
           <el-table-column label="操作" width="152" fixed="right">
@@ -399,11 +422,6 @@ onMounted(load)
             </el-radio-group>
           </el-form-item>
         </div>
-
-        <p class="form-tip">
-          全平台通用券对所有商家生效；发放后用户在券中心领取。
-          编辑发行总量时不能小于已发放数量。
-        </p>
       </el-form>
 
       <p v-if="formError" class="dialog-error">{{ formError }}</p>
@@ -433,17 +451,10 @@ onMounted(load)
 }
 .page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .page-head-action { margin-bottom: 4px; }
 
@@ -467,7 +478,7 @@ onMounted(load)
   box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
 }
 .f-status { flex: 0 0 148px; width: 148px; }
-.f-keyword { flex: 1 1 220px; max-width: 380px; }
+.f-keyword { flex: 1 1 260px; max-width: none; }
 .filter-actions {
   display: flex;
   align-items: stretch;
@@ -498,44 +509,80 @@ onMounted(load)
 .table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
 .coupon-title {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.4;
-  margin-bottom: 6px;
+  line-height: 1.35;
   word-break: break-word;
 }
-.scope-chip {
-  font-size: 12px;
-  padding: 2px 10px;
-  background: #fff;
-  border-color: var(--ink);
-  color: var(--ink-soft);
-}
-.amount {
+.discount {
+  font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .quota {
-  margin-bottom: 6px;
   font-size: 13px;
   color: var(--ink-soft);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-/* 进度条：黑条 + 浅灰轨道 */
-.table-wrap :deep(.el-progress-bar__outer) {
-  background-color: var(--ink-4);
-  border-radius: 0;
+.rule-text {
+  font-size: 13px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.table-wrap :deep(.el-progress-bar__inner) { border-radius: 0; }
+/* 窄屏平台券卡：名称·状态 / 满减·已发·规则 / 操作 */
+.coupon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.coupon-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.coupon-card-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.coupon-card-discount {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.coupon-card-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.coupon-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.coupon-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .status-pill.is-on {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
   border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--ink-mute);
-  background: var(--ink-4);
-  border-color: var(--line-2);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
 .btn-ghost.is-danger:hover { color: #fff; background: var(--danger); }
@@ -563,12 +610,6 @@ onMounted(load)
 .coupons-error-text { margin: 12px 0 24px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
-.form-tip {
-  margin: 4px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 .dialog-error {
   margin: 14px 0 0;
   padding: 10px 14px;

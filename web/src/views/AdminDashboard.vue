@@ -53,21 +53,21 @@ const money = (v) => Number(v || 0).toFixed(2)
 const count = (v) => Number(v || 0)
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 
+// 四张卡只留一个数：笔数类的「金额」和金额类的「笔数」放到卡片右上角，
+// 不再每条数字下面再写一句旁白（原来的「已支付 N 笔」「退款单 N 笔」和相邻卡片重复）。
 const mainCards = computed(() => [
   {
     key: 'gmv',
     label: 'GMV',
     value: '¥' + money(totals.value.gmv),
-    raw: count(totals.value.gmv),
-    hint: `已支付 ${count(totals.value.paidOrders)} 笔`
+    raw: count(totals.value.gmv)
   },
   {
     key: 'paid',
     label: '已支付订单',
     value: count(totals.value.paidOrders),
     raw: count(totals.value.paidOrders),
-    unit: '笔',
-    hint: `退款单 ${count(totals.value.refundOrders)} 笔`
+    unit: '笔'
   },
   {
     key: 'verified',
@@ -75,24 +75,23 @@ const mainCards = computed(() => [
     value: count(totals.value.verifiedOrders),
     raw: count(totals.value.verifiedOrders),
     unit: '笔',
-    hint: `核销金额 ¥${money(totals.value.verifiedAmount)}`
+    meta: '核销金额 ¥' + money(totals.value.verifiedAmount)
   },
   {
     key: 'refund',
     label: '退款金额',
     value: '¥' + money(totals.value.refundAmount),
     raw: count(totals.value.refundAmount),
-    hint: `退款单 ${count(totals.value.refundOrders)} 笔`
+    meta: `退款单 ${count(totals.value.refundOrders)} 笔`
   }
 ])
 
-// 待办卡：全部可点击，跳到对应处理页
+// 待办卡：全部可点击，跳到对应处理页。标签 + 数值 + 箭头就够，删掉「需人工或待退款」这类同义句。
 const todos = computed(() => [
   {
     key: 'settlement',
     label: '待打款',
     value: '¥' + money(totals.value.pendingSettlementAmount),
-    hint: `${count(totals.value.pendingSettlementCount)} 笔结算账单`,
     to: '/admin/settlements'
   },
   {
@@ -100,7 +99,6 @@ const todos = computed(() => [
     label: '待处理退款',
     value: count(totals.value.pendingRefundCount),
     unit: '笔',
-    hint: '需人工或待退款',
     to: '/admin/refunds'
   },
   {
@@ -108,7 +106,6 @@ const todos = computed(() => [
     label: '发券失败',
     value: count(totals.value.pendingCouponFailCount),
     unit: '个',
-    hint: '待处理的失败任务',
     to: '/admin/coupon-task-fails'
   },
   {
@@ -116,7 +113,6 @@ const todos = computed(() => [
     label: '对账差异',
     value: count(totals.value.pendingReconCount),
     unit: '条',
-    hint: '待人工核对',
     to: '/admin/recon-diffs'
   }
 ])
@@ -138,19 +134,6 @@ const trendMax = computed(() =>
   trend.value.reduce((max, row) => Math.max(max, metricValue(row)), 0)
 )
 const trendHasData = computed(() => trend.value.length > 0 && trendMax.value > 0)
-const trendTotal = computed(() =>
-  trend.value.reduce((sum, row) => sum + metricValue(row), 0)
-)
-const trendTotalText = computed(() =>
-  metricInfo.value.unit === '元'
-    ? '¥' + money(trendTotal.value)
-    : count(trendTotal.value) + ' 笔'
-)
-const peakText = computed(() =>
-  metricInfo.value.unit === '元'
-    ? '¥' + money(trendMax.value)
-    : count(trendMax.value) + ' 笔'
-)
 
 function barHeight(row) {
   if (!trendMax.value) return '0%'
@@ -235,17 +218,10 @@ onBeforeUnmount(() => {
     <header class="dash-head">
       <div class="dash-head-main">
         <h1 class="page-title">运营<span class="accent-text">看板</span></h1>
-        <p class="page-desc">
-          平台经营概览与待办入口。金额与订单按所选窗口统计，今日摘要从 00:00 起算。
-        </p>
-        <p class="dash-scope">
-          <span v-if="data">
-            平台商家 <strong>{{ count(totals.merchants) }}</strong> 位
-            <span class="dash-scope-sep" aria-hidden="true">·</span>
-            注册用户 <strong>{{ count(totals.users) }}</strong> 位
-          </span>
-          <span v-else-if="!error">数据加载中…</span>
-          <span v-else>看板加载失败</span>
+        <p v-if="data" class="dash-scope">
+          <span>平台商家 <strong>{{ count(totals.merchants) }}</strong> 位</span>
+          <span class="dash-scope-sep" aria-hidden="true">·</span>
+          <span>注册用户 <strong>{{ count(totals.users) }}</strong> 位</span>
         </p>
       </div>
 
@@ -283,10 +259,9 @@ onBeforeUnmount(() => {
         <article v-for="c in mainCards" :key="c.key" class="kpi panel">
           <div class="kpi-top">
             <span class="kpi-label">{{ c.label }}</span>
-            <span class="kpi-window">近 {{ days }} 天</span>
+            <span v-if="c.meta" class="kpi-meta">{{ c.meta }}</span>
           </div>
           <p class="kpi-value" :class="{ 'is-zero': !c.raw }">{{ c.value }}<small v-if="c.unit">{{ c.unit }}</small></p>
-          <p class="kpi-hint">{{ c.hint }}</p>
         </article>
       </section>
 
@@ -296,7 +271,7 @@ onBeforeUnmount(() => {
           <strong class="todo-value">
             {{ t.value }}<small v-if="t.unit">{{ t.unit }}</small>
           </strong>
-          <span class="todo-hint">{{ t.hint }} <span class="todo-arrow" aria-hidden="true">→</span></span>
+          <span class="todo-arrow" aria-hidden="true">→</span>
         </router-link>
       </section>
 
@@ -318,12 +293,7 @@ onBeforeUnmount(() => {
 
         <div class="trend panel">
           <div class="panel-head trend-head">
-            <div>
-              <h2 class="panel-title">趋势</h2>
-              <p class="panel-sub">
-                近 {{ days }} 天 · {{ metricInfo.label }}合计 {{ trendTotalText }} · 峰值 {{ peakText }}
-              </p>
-            </div>
+            <h2 class="panel-title">趋势</h2>
             <div class="seg seg-sm" role="group" aria-label="趋势指标">
               <button v-for="m in METRICS" :key="m.key" type="button" class="seg-btn"
                       :class="{ on: metric === m.key }" @click="metric = m.key">{{ m.label }}</button>
@@ -353,7 +323,7 @@ onBeforeUnmount(() => {
         <div class="panel-head">
           <div>
             <h2 class="panel-title">最近订单</h2>
-            <p class="panel-sub">按支付时间倒序，点订单号去订单页查看详情</p>
+            <p class="panel-sub">按支付时间倒序</p>
           </div>
           <router-link to="/admin/orders" class="btn-text recent-all">全部订单 →</router-link>
         </div>
@@ -418,7 +388,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 24px;
   flex-wrap: wrap;
-  padding: 8px 0 24px;
+  padding: 4px 0 18px;
   border-bottom: 2px solid var(--ink);
 }
 .dash-head-main { min-width: 0; }
@@ -428,19 +398,12 @@ onBeforeUnmount(() => {
   line-height: 1.1;
   letter-spacing: -.01em;
 }
-.page-desc {
-  max-width: 760px;
-  margin: 12px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 .dash-scope {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin: 16px 0 0;
+  margin: 14px 0 0;
   font-size: 13px;
   line-height: 1.6;
   color: var(--ink-mute);
@@ -536,7 +499,14 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .kpi-label { font-size: 13px; font-weight: 700; letter-spacing: .06em; }
-.kpi-window { font-size: 12px; color: var(--ink-mute); white-space: nowrap; }
+/* 卡右上角：笔数类放金额、金额类放笔数，全页只出现一次，不再另起一行旁白 */
+.kpi-meta {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+  white-space: nowrap;
+}
 .kpi-value {
   width: fit-content;
   max-width: 100%;
@@ -563,16 +533,8 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink-mute);
 }
-.kpi-hint {
-  margin: 16px 0 0;
-  padding-top: 16px;
-  border-top: 1.5px solid var(--line);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--ink-mute);
-}
 
-/* ---------- 待办 ---------- */
+/* ---------- 待办：一行清单，不跟 KPI 抢视觉重量 ---------- */
 .dash-todos {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -582,44 +544,41 @@ onBeforeUnmount(() => {
 }
 .todo {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 12px;
-  padding: 16px;
+  padding: 12px 16px;
   border-left-width: 8px;
   text-decoration: none;
   color: inherit;
   transition: background .16s ease, border-color .16s ease;
 }
 .todo:hover { background: var(--ink-3); border-left-color: var(--lime); }
-.todo-label { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: var(--ink-soft); }
+.todo-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--ink-soft);
+}
 .todo-value {
+  flex: 0 0 auto;
   font-family: var(--font-sans);
-  font-size: clamp(24px, 2.6vw, 32px);
+  font-size: 20px;
   font-weight: 800;
-  line-height: 1.05;
+  line-height: 1.2;
   letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .todo-value small {
-  margin-left: 4px;
-  font-size: 13px;
+  margin-left: 3px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0;
   color: var(--ink-mute);
 }
-.todo-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--ink-mute);
-}
-.todo-arrow { color: var(--ink); font-weight: 700; transition: transform .16s ease; }
+.todo-arrow { flex: 0 0 auto; color: var(--ink); font-weight: 700; transition: transform .16s ease; }
 .todo:hover .todo-arrow { transform: translateX(4px); }
 
 .is-loading { opacity: .5; pointer-events: none; }
@@ -805,11 +764,15 @@ onBeforeUnmount(() => {
 @media (max-width: 760px) {
   .dash-head { align-items: stretch; gap: 20px; padding-top: 0; }
   .dash-tools { width: 100%; justify-content: space-between; }
-  .dash-kpis, .dash-todos { gap: 12px; }
+  .dash-kpis { gap: 12px; }
+  /* 卡片窄到 165px 时「已核销 + 核销金额 ¥672.00」同行会把标签挤断行：手机上改成上下两行 */
+  .kpi-top { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .kpi-label, .kpi-meta { white-space: nowrap; }
+  /* 待办改单列：每行「标签 —— 数值 →」占满宽度，一条待办一行看完 */
+  .dash-todos { grid-template-columns: 1fr; gap: 8px; }
   .kpi { padding: 16px; }
-  .kpi-value { margin-top: 16px; padding: 4px 8px; }
-  .kpi-hint { margin-top: 12px; padding-top: 12px; }
-  .todo { padding: 16px 16px 16px 12px; border-left-width: 8px; gap: 8px; }
+  .kpi-value { margin-top: 14px; padding: 4px 8px; }
+  .todo { padding: 11px 14px 11px 12px; border-left-width: 8px; }
   .panel-head { padding: 16px 16px; }
   .today-grid { padding: 16px 16px 20px; gap: 16px 12px; }
   .chart-scroll { padding: 20px 16px 16px; }

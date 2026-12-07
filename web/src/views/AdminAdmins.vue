@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '../api'
 import { adminAuth, ADMIN_ROLE, ADMIN_ROLE_TEXT } from '../store/adminAuth'
@@ -43,13 +43,13 @@ async function calibrateStatus() {
   }
 }
 
+// 列表行来自 AdminAccountService.AdminRow，主键字段是 adminId（没有 id）
 const selfId = computed(() => adminAuth.admin?.adminId)
-const isSelf = (row) => row?.id != null && selfId.value != null
-  && String(row.id) === String(selfId.value)
+const isSelf = (row) => row?.adminId != null && selfId.value != null
+  && String(row.adminId) === String(selfId.value)
 const isEnabled = (row) => Number(row.status) === normalStatus.value
 const roleText = (role) => ADMIN_ROLE_TEXT[Number(role)] || '—'
 const roleClass = (role) => ROLE_CLASS[Number(role)] || ''
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const displayName = (row) => row?.name || row?.username || '—'
 
 function statusText(row) {
@@ -157,7 +157,7 @@ const editForm = reactive({ name: '', role: ADMIN_ROLE.OPERATOR })
 const editingSelf = computed(() => isSelf(editing.value))
 
 function openEdit(row) {
-  if (!row?.id) return
+  if (!row?.adminId) return
   editing.value = row
   editForm.name = row.name || ''
   editForm.role = Number(row.role) || ADMIN_ROLE.OPERATOR
@@ -166,7 +166,7 @@ function openEdit(row) {
 }
 
 async function submitEdit() {
-  if (!editing.value?.id || savingEdit.value) return
+  if (!editing.value?.adminId || savingEdit.value) return
   if (!editForm.name.trim()) {
     editError.value = '请输入姓名'
     return
@@ -182,7 +182,7 @@ async function submitEdit() {
   savingEdit.value = true
   editError.value = ''
   try {
-    await adminApi.updateAdmin(editing.value.id, payload)
+    await adminApi.updateAdmin(editing.value.adminId, payload)
     // 改的是自己的姓名时同步顶栏缓存（角色/状态本来就不允许在这里改）
     if (editingSelf.value) adminAuth.updateAdmin({ name: payload.name })
     ElMessage.success('管理员信息已更新')
@@ -199,7 +199,7 @@ async function submitEdit() {
 
 /* ---------- 启用 / 禁用 ---------- */
 async function toggleStatus(row) {
-  if (!row?.id) return
+  if (!row?.adminId) return
   if (isSelf(row)) {
     ElMessage.warning('不能操作当前登录账号的状态')
     return
@@ -217,9 +217,9 @@ async function toggleStatus(row) {
   } catch { return }
 
   if (updatingId.value !== null) return
-  updatingId.value = row.id
+  updatingId.value = row.adminId
   try {
-    await adminApi.updateAdmin(row.id, { status: target })
+    await adminApi.updateAdmin(row.adminId, { status: target })
     ElMessage.success('已' + action)
     await reloadAfterChange()
   } catch {
@@ -238,7 +238,7 @@ const resetError = ref('')
 const resetForm = reactive({ newPassword: '', confirmPassword: '' })
 
 function openReset(row) {
-  if (!row?.id) return
+  if (!row?.adminId) return
   resetTarget.value = row
   resetForm.newPassword = ''
   resetForm.confirmPassword = ''
@@ -247,7 +247,7 @@ function openReset(row) {
 }
 
 async function submitReset() {
-  if (!resetTarget.value?.id || resetting.value) return
+  if (!resetTarget.value?.adminId || resetting.value) return
   if (!resetForm.newPassword) {
     resetError.value = '请输入新密码'
     return
@@ -264,7 +264,7 @@ async function submitReset() {
   resetting.value = true
   resetError.value = ''
   try {
-    await adminApi.resetAdminPassword(resetTarget.value.id, {
+    await adminApi.resetAdminPassword(resetTarget.value.adminId, {
       newPassword: resetForm.newPassword
     })
     ElMessage.success('密码已重置')
@@ -278,9 +278,25 @@ async function submitReset() {
   }
 }
 
+// 窄屏把 5 列压成一条账号卡：账号 / 姓名·角色 / 状态 / 操作
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
 onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
   calibrateStatus()
   load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
 })
 </script>
 
@@ -288,12 +304,7 @@ onMounted(() => {
   <div class="page">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="eyebrow">账号与权限</p>
         <h1 class="page-title">管理员<span class="accent-text">账号</span></h1>
-        <p class="page-sub">
-          仅超级管理员可见。新增或调整运营、财务账号，也可以重置密码；
-          当前登录账号的角色和状态不能在这里修改。
-        </p>
       </div>
       <button class="btn-primary page-head-action" @click="openCreate">新增管理员</button>
     </header>
@@ -310,14 +321,44 @@ onMounted(() => {
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有管理员账号">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" width="80">
-            <template #default="{ row }"><span class="mono">#{{ row.adminId }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="用户名" min-width="150">
+          <el-table-column label="账号" min-width="0">
             <template #default="{ row }">
+              <div class="account-card">
+                <div class="account-card-head">
+                  <span class="account-card-name">{{ row.username || '—' }}</span>
+                  <span class="status-pill" :class="isEnabled(row) ? 'is-on' : 'is-off'">
+                    {{ statusText(row) }}
+                  </span>
+                </div>
+                <div class="account-card-meta dim">
+                  <span class="account-card-id">#{{ row.adminId }}</span>
+                  <span>{{ row.name || '—' }}</span>
+                  <span class="role-tag" :class="roleClass(row.role)">{{ roleText(row.role) }}</span>
+                  <span v-if="isSelf(row)" class="self-tag">当前账号</span>
+                </div>
+                <div class="account-card-actions">
+                  <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+                  <button class="btn-ghost btn-sm"
+                          :class="{ 'is-danger': isEnabled(row) }"
+                          :disabled="isSelf(row) || updatingId !== null"
+                          @click="toggleStatus(row)">
+                    {{ isEnabled(row) ? '禁用' : '启用' }}
+                  </button>
+                  <button class="btn-ghost btn-sm" @click="openReset(row)">重置密码</button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="用户名" min-width="220">
+            <template #default="{ row }">
+              <span class="account-id">#{{ row.adminId }}</span>
               <span class="mono">{{ row.username || '—' }}</span>
               <span v-if="isSelf(row)" class="self-tag">当前账号</span>
             </template>
@@ -333,16 +374,12 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <span class="status-pill" :class="isEnabled(row) ? 'is-on' : 'is-off'">
                 {{ statusText(row) }}
               </span>
             </template>
-          </el-table-column>
-
-          <el-table-column label="创建时间" width="170">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
           <el-table-column label="操作" width="280" fixed="right">
@@ -470,17 +507,10 @@ onMounted(() => {
 }
 .page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .page-head-action { margin-bottom: 4px; }
 
@@ -510,6 +540,52 @@ onMounted(() => {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.account-id {
+  margin-right: 8px;
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+}
+/* 窄屏账号卡：账号 / 姓名·角色 / 状态 / 操作压成一列 */
+.account-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.account-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-card-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-all;
+}
+.account-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.account-card-meta .account-card-id {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+}
+.account-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.account-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
 .self-tag {
   margin-left: 8px;
   padding: 2px 8px;
@@ -542,15 +618,16 @@ onMounted(() => {
   background: var(--ink-4);
   border-color: var(--line-2);
 }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .status-pill.is-on {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
   border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--ink-mute);
-  background: var(--ink-4);
-  border-color: var(--line-2);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
 .btn-ghost.is-danger:hover { color: #fff; background: var(--danger); }

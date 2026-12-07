@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -30,6 +30,7 @@ const updatingId = ref(null)
 let loadSeq = 0
 
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 const statusText = (v) => STATUS[Number(v)]?.text || '—'
 const statusCls = (v) => STATUS[Number(v)]?.cls || ''
 
@@ -189,19 +190,32 @@ function closePreview() {
   previewItem.value = null
 }
 
-onMounted(load)
+// 窄屏把 5 列压成一条公告卡：标题 / 状态·发布时间 / 操作
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="eyebrow">公告运营</p>
         <h1 class="page-title">平台<span class="accent-text">公告</span></h1>
-        <p class="page-sub">
-          发布面向用户的平台公告，发布后展示在首页公告栏，下线后立即撤下。
-          支持先存草稿，确认内容后再发布。
-        </p>
       </div>
       <button class="btn-primary page-head-action" @click="openCreate">新增公告</button>
     </header>
@@ -218,9 +232,37 @@ onMounted(load)
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台公告，新增一条开始">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="标题" min-width="260">
+          <el-table-column label="公告" min-width="0">
+            <template #default="{ row }">
+              <div class="announce-card">
+                <div class="announce-card-head">
+                  <span class="announce-card-title">{{ row.title }}</span>
+                  <span class="status-pill" :class="statusCls(row.status)">
+                    {{ statusText(row.status) }}
+                  </span>
+                </div>
+                <p class="dim announce-card-meta">
+                  发布时间 {{ fmtShort(row.publishedAt) }}
+                </p>
+                <div class="announce-card-actions">
+                  <button class="btn-ghost btn-sm" @click="openPreview(row)">预览</button>
+                  <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+                  <button v-if="Number(row.status) !== 1" class="btn-ghost btn-sm"
+                          :disabled="updatingId !== null" @click="changeStatus(row, 1)">发布</button>
+                  <button v-else class="btn-ghost btn-sm is-danger"
+                          :disabled="updatingId !== null" @click="changeStatus(row, 2)">下线</button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="标题" min-width="300">
             <template #default="{ row }">
               <div class="announcement-title">{{ row.title }}</div>
             </template>
@@ -233,11 +275,7 @@ onMounted(load)
           </el-table-column>
 
           <el-table-column label="发布时间" width="180">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.publishedAt) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="创建时间" width="180">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
+            <template #default="{ row }"><span class="dim">{{ fmtShort(row.publishedAt) }}</span></template>
           </el-table-column>
 
           <el-table-column label="操作" width="230" fixed="right">
@@ -281,10 +319,6 @@ onMounted(load)
                        :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
-
-        <p class="form-tip">
-          草稿不会展示；选择「已发布」保存后由后端写入发布时间，并立即展示在首页公告栏。
-        </p>
       </el-form>
 
       <p v-if="formError" class="dialog-error">{{ formError }}</p>
@@ -316,10 +350,6 @@ onMounted(load)
         </p>
 
         <p class="preview-content">{{ previewItem.content }}</p>
-
-        <p class="form-tip">
-          这是公告在首页点开后的阅读形态；只有「已发布」的公告会真正展示。
-        </p>
       </div>
     </el-drawer>
   </div>
@@ -338,17 +368,10 @@ onMounted(load)
 }
 .page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .page-head-action { margin-bottom: 4px; }
 
@@ -372,24 +395,58 @@ onMounted(load)
 .table-wrap .btn-ghost + .btn-ghost { margin-left: 4px; }
 .announcement-title {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.4;
+  line-height: 1.35;
   word-break: break-word;
 }
+/* 窄屏公告卡：标题·状态 / 发布时间 / 操作 */
+.announce-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.announce-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.announce-card-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.announce-card-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+.announce-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.announce-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .status-pill.is-on {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
   border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--ink-mute);
-  background: var(--ink-4);
-  border-color: var(--line-2);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .status-pill.is-draft {
   color: var(--ink);
-  background: #fff;
+  background: var(--lime);
   border-color: var(--ink);
 }
 .btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
@@ -420,12 +477,6 @@ onMounted(load)
 .announce-form :deep(.el-textarea__inner) {
   padding: 14px 16px;
   line-height: 1.9;
-}
-.form-tip {
-  margin: 4px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .dialog-error {
   margin: 14px 0 0;

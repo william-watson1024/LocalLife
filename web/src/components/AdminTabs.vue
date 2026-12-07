@@ -4,84 +4,177 @@ import { useRoute } from 'vue-router'
 import { adminAuth, normalizeAdminRole } from '../store/adminAuth'
 
 const route = useRoute()
-const nav = ref(null)
+const subNav = ref(null)
 
-// roles 与管理端路由 meta.roles 保持同一口径：
-// 所有角色看板/订单；运营（2）管用户/售后工单/评价/商家/发券失败；
-// 财务（3）管退款/对账/结算；超级管理员（1）全部 + 管理员账号。
-const tabs = [
-  { path: '/admin/dashboard', label: '看板', roles: [1, 2, 3] },
-  { path: '/admin/orders', label: '订单', roles: [1, 2, 3] },
-  { path: '/admin/users', label: '用户', roles: [1, 2] },
-  { path: '/admin/after-sales', label: '售后工单', roles: [1, 2] },
-  { path: '/admin/reviews', label: '评价', roles: [1, 2] },
-  { path: '/admin/merchants', label: '商家', roles: [1, 2] },
-  { path: '/admin/coupon-task-fails', label: '发券失败', roles: [1, 2] },
-  { path: '/admin/platform-coupons', label: '平台券', roles: [1, 2] },
-  { path: '/admin/activities', label: '活动', roles: [1, 2] },
-  { path: '/admin/announcements', label: '公告', roles: [1, 2] },
-  { path: '/admin/refunds', label: '退款处理', roles: [1, 3] },
-  { path: '/admin/recon-diffs', label: '对账差异', roles: [1, 3] },
-  { path: '/admin/settlements', label: '结算', roles: [1, 3] },
-  { path: '/admin/audit-logs', label: '审计日志', roles: [1] },
-  { path: '/admin/admins', label: '管理员账号', roles: [1] }
+// 15 个入口按业务域分成 5 组：一级只放分组，二级只放当前组的页面。
+// roles 与路由 meta.roles 保持同一口径：所有角色看板/订单；运营（2）管用户/商家/售后工单/评价/发券失败/平台券/活动/公告；
+// 财务（3）管退款/对账/结算；超级管理员（1）全部 + 审计日志 + 管理员账号。
+// 分组只改排法，不改任何一条路由、不改任何一个 roles。
+const GROUPS = [
+  {
+    key: 'home',
+    label: '看板',
+    items: [
+      { path: '/admin/dashboard', label: '看板', roles: [1, 2, 3] }
+    ]
+  },
+  {
+    key: 'trade',
+    label: '交易',
+    items: [
+      { path: '/admin/orders', label: '订单', roles: [1, 2, 3] },
+      { path: '/admin/refunds', label: '退款处理', roles: [1, 3] },
+      { path: '/admin/recon-diffs', label: '对账差异', roles: [1, 3] },
+      { path: '/admin/settlements', label: '结算', roles: [1, 3] }
+    ]
+  },
+  {
+    key: 'ops',
+    label: '业务',
+    items: [
+      { path: '/admin/users', label: '用户', roles: [1, 2] },
+      { path: '/admin/merchants', label: '商家', roles: [1, 2] },
+      { path: '/admin/after-sales', label: '售后工单', roles: [1, 2] },
+      { path: '/admin/reviews', label: '评价', roles: [1, 2] }
+    ]
+  },
+  {
+    key: 'mkt',
+    label: '营销',
+    items: [
+      { path: '/admin/platform-coupons', label: '平台券', roles: [1, 2] },
+      { path: '/admin/activities', label: '活动', roles: [1, 2] },
+      { path: '/admin/announcements', label: '公告', roles: [1, 2] },
+      { path: '/admin/coupon-task-fails', label: '发券失败', roles: [1, 2] }
+    ]
+  },
+  {
+    key: 'sys',
+    label: '系统',
+    items: [
+      { path: '/admin/audit-logs', label: '审计日志', roles: [1] },
+      { path: '/admin/admins', label: '管理员账号', roles: [1] }
+    ]
+  }
 ]
 
 const role = computed(() => normalizeAdminRole(adminAuth.admin?.role))
-const visibleTabs = computed(() => tabs.filter((tab) => tab.roles.includes(role.value)))
 
-// 管理端 tab 较多，窄屏/长角色名时会横向滚动。切页后把当前 tab 滚到可见区，
-// 否则在「管理员账号」「审计日志」这类末尾页面看不到激活项。
+// 先按角色过滤子项，再丢掉空组：某角色看不到任何子项的分组整组不渲染。
+const groups = computed(() =>
+  GROUPS
+    .map((group) => ({ ...group, items: group.items.filter((tab) => tab.roles.includes(role.value)) }))
+    .filter((group) => group.items.length > 0)
+)
+
+// 详情页（/admin/merchants/1、/admin/coupon-task-fails/1）靠 startsWith 归到父项，高亮不丢。
+function isActive(path) {
+  return route.path === path || route.path.startsWith(path + '/')
+}
+
+const activeGroup = computed(
+  () => groups.value.find((group) => group.items.some((tab) => isActive(tab.path))) || null
+)
+
+// 过滤后只剩一个子项的分组没有「二级」可言：一级直接当链接用，标题用页面自己的名字。
+function groupLabel(group) {
+  return group.items.length === 1 ? group.items[0].label : group.label
+}
+
+// 二级只显示当前分组的页面（1 项的分组上一级已是直达链接，这里不再重复）。
+const subItems = computed(() => {
+  const group = activeGroup.value
+  return group && group.items.length > 1 ? group.items : []
+})
+
+// 极端窄屏（<320）二级仍可能横向溢出，切页后把当前项滚进视野。
 function scrollActiveIntoView() {
   nextTick(() => {
-    const active = nav.value?.querySelector('.admin-tab.active')
-    // nearest：只滚到刚好看得见，避免把开头几个 tab 顶出视野
+    const active = subNav.value?.querySelector('.admin-tab.active')
     if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   })
 }
 watch(() => route.path, scrollActiveIntoView, { immediate: true })
-
-function active(path) {
-  return route.path === path || route.path.startsWith(path + '/')
-}
 </script>
 
 <template>
-  <nav ref="nav" class="admin-tabs" aria-label="管理端导航">
-    <router-link v-for="tab in visibleTabs" :key="tab.path" :to="tab.path"
-                 class="admin-tab" :class="{ active: active(tab.path) }"
-                 :aria-current="active(tab.path) ? 'page' : undefined">
-      {{ tab.label }}
-    </router-link>
-  </nav>
+  <div class="admin-tabs">
+    <nav class="admin-groups" aria-label="管理端分区">
+      <router-link v-for="group in groups" :key="group.key" :to="group.items[0].path"
+                   class="admin-group"
+                   :class="{ active: activeGroup && activeGroup.key === group.key }"
+                   :aria-current="group.items.length === 1 && isActive(group.items[0].path) ? 'page' : undefined">
+        {{ groupLabel(group) }}
+      </router-link>
+    </nav>
+
+    <nav v-if="subItems.length" ref="subNav" class="admin-sub" aria-label="管理端导航">
+      <router-link v-for="tab in subItems" :key="tab.path" :to="tab.path"
+                   class="admin-tab" :class="{ active: isActive(tab.path) }"
+                   :aria-current="isActive(tab.path) ? 'page' : undefined">
+        {{ tab.label }}
+      </router-link>
+    </nav>
+  </div>
 </template>
 
 <style scoped>
-/* 黑板上的导航：默认白字细描边，选中荧光绿底黑字。
-   15 个 tab 在窄屏折行会把页头撑到 300px+，保持单行横向滚动（激活项自动滚入视野）。 */
+/* 两级导航：一级「看板/交易/业务/营销/系统」用文字 + 荧光绿下划线，二级是当前分组的页面。
+   一级最多 5 项、二级最多 4 项，1440/1024/390 都能一屏放下，不再需要横向滚动。 */
 .admin-tabs {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  flex: 1 1 100%;
-  flex-wrap: nowrap;
+}
+
+.admin-groups {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  margin: 0;
-  padding: 4px 0;
+  gap: 22px;
+  min-width: 0;
+  padding: 2px 0 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.admin-groups::-webkit-scrollbar { display: none; }
+
+.admin-group {
+  flex: 0 0 auto;
+  padding: 5px 0 5px;
+  border-bottom: 2px solid transparent;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: .04em;
+  color: rgba(255, 255, 255, .58);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color .16s ease, border-color .16s ease;
+}
+.admin-group:hover { color: #fff; }
+.admin-group.active { color: #fff; border-bottom-color: var(--lime); }
+
+/* 方角 chip，选中荧光绿实底黑字，和整站的 2px 描边 / 方角一致 */
+.admin-sub {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 0 2px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
-.admin-tabs::-webkit-scrollbar { display: none; }
+.admin-sub::-webkit-scrollbar { display: none; }
+
 .admin-tab {
   flex: 0 0 auto;
-  padding: 8px 12px;
+  padding: 6px 12px;
   border: 1px solid rgba(255, 255, 255, .18);
-  border-radius: 999px;
-  font-size: 14px;
+  border-radius: 0;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  letter-spacing: 0;
   color: rgba(255, 255, 255, .68);
   text-decoration: none;
   white-space: nowrap;
@@ -100,9 +193,14 @@ function active(path) {
 }
 .admin-tabs :focus-visible { outline-color: var(--lime); }
 
-/* 1024–1180 收窄内边距，让 15 个 tab 仍能一屏放完，不靠横向滚动 */
 @media (max-width: 1180px) {
-  .admin-tabs { gap: 4px; }
-  .admin-tab { padding: 8px 8px; }
+  .admin-groups { gap: 18px; }
+  .admin-tab { padding: 6px 10px; }
+}
+
+@media (max-width: 760px) {
+  .admin-groups { gap: 16px; }
+  .admin-group { padding: 4px 0; font-size: 14px; }
+  .admin-tab { padding: 5px 10px; }
 }
 </style>

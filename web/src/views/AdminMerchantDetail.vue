@@ -48,7 +48,8 @@ function percentText(v) {
 const ratingText = (v) => (
   v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(1)
 )
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+// 统一到分钟：秒对本页的运营判断没有帮助
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 
 const platformStatus = computed(() => {
   const status = detail.value?.status
@@ -63,11 +64,6 @@ const openStatus = computed(() => {
 const hasOverride = computed(() => {
   const rate = detail.value?.commissionRate
   return rate !== null && rate !== undefined && rate !== ''
-})
-
-const ratePlaceholder = computed(() => {
-  const rate = detail.value?.effectiveCommissionRate
-  return rate == null ? '0–100' : `跟随全局（${percentText(rate)}）`
 })
 
 const statItems = computed(() => {
@@ -207,7 +203,6 @@ onMounted(() => loadDetail())
 <template>
   <div class="page">
     <div class="head-top">
-      <p class="eyebrow">商家 #{{ route.params.id }}</p>
       <div class="head-actions">
         <button class="btn-ghost" @click="back">← 返回商家列表</button>
         <button class="btn-ghost" :disabled="loading" @click="refresh">刷新</button>
@@ -234,11 +229,14 @@ onMounted(() => loadDetail())
           <div class="head-pills">
             <span class="status-pill" :class="platformStatus.cls">{{ platformStatus.text }}</span>
             <span class="status-pill" :class="openStatus.cls">{{ openStatus.text }}</span>
-            <span class="chip">评分 {{ ratingText(detail.rating) }}</span>
             <span class="chip chip-plain">{{ detail.category || '未分类' }}</span>
           </div>
 
           <dl class="head-meta">
+            <div>
+              <dt>评分</dt>
+              <dd>{{ ratingText(detail.rating) }}</dd>
+            </div>
             <div>
               <dt>电话</dt>
               <dd>{{ detail.phone || '—' }}</dd>
@@ -268,10 +266,7 @@ onMounted(() => loadDetail())
 
         <section class="commission panel">
           <div class="commission-head">
-            <div>
-              <h2 class="commission-title">佣金率</h2>
-              <p class="commission-sub">用于结算账单的佣金计算，单店覆盖优先于平台全局配置。</p>
-            </div>
+            <h2 class="commission-title">佣金率</h2>
             <span class="chip" :class="{ 'chip-plain': !hasOverride }">
               {{ hasOverride ? '单店覆盖' : '跟随全局' }}
             </span>
@@ -279,16 +274,14 @@ onMounted(() => loadDetail())
 
           <div class="rate-grid">
             <div class="rate-cell">
-              <span class="rate-label">单店覆盖值</span>
+              <span class="rate-label">单店覆盖</span>
               <strong class="rate-value">
                 {{ hasOverride ? percentText(detail.commissionRate) : '未设置' }}
               </strong>
-              <span class="rate-hint">为空时跟随全局</span>
             </div>
             <div class="rate-cell">
-              <span class="rate-label">全局生效值</span>
+              <span class="rate-label">当前生效</span>
               <strong class="rate-value">{{ percentText(detail.effectiveCommissionRate) }}</strong>
-              <span class="rate-hint">当前实际用于新账单</span>
             </div>
           </div>
 
@@ -298,7 +291,7 @@ onMounted(() => loadDetail())
               <div class="rate-control">
                 <el-input-number v-model="ratePercent" class="rate-input"
                                  :min="0" :max="100" :step="0.5" :precision="2"
-                                 :placeholder="ratePlaceholder" :disabled="saving" />
+                                 placeholder="未设置" :disabled="saving" />
                 <span class="rate-unit">%</span>
               </div>
             </div>
@@ -313,11 +306,6 @@ onMounted(() => loadDetail())
               </button>
             </div>
           </div>
-
-          <p class="rate-tip">
-            按百分比输入（0–100），例如 12.5 表示 12.5%，提交时换算为 0–1 小数。
-            「恢复全局」会提交 null，让该商家重新使用平台配置。
-          </p>
         </section>
       </template>
     </PageState>
@@ -328,7 +316,7 @@ onMounted(() => loadDetail())
 .head-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 20px;
@@ -452,12 +440,6 @@ onMounted(() => loadDetail())
   flex-wrap: wrap;
 }
 .commission-title { margin: 0; font-size: 22px; }
-.commission-sub {
-  margin: 8px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 .rate-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -481,13 +463,6 @@ onMounted(() => loadDetail())
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.rate-hint {
-  display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--ink-mute);
-}
-
 .rate-editor {
   display: flex;
   align-items: flex-end;
@@ -504,8 +479,8 @@ onMounted(() => loadDetail())
   color: var(--ink-mute);
 }
 .rate-control { display: flex; align-items: center; gap: 8px; }
-/* 160px 装不下「跟随全局（10%）」这个占位文案，会被 +/− 按钮压住 */
-.rate-input { width: 208px; }
+/* 占位文案改成「未设置」后不再需要给长句子留宽 */
+.rate-input { width: 180px; }
 .rate-control :deep(.el-input__wrapper) {
   min-height: 40px;
   border-radius: 0;
@@ -520,12 +495,6 @@ onMounted(() => loadDetail())
 .rate-actions .btn-sm { padding: 8px 16px; font-size: 14px; }
 .rate-actions .btn-ghost[disabled],
 .rate-actions .btn-primary[disabled] { opacity: .35; cursor: not-allowed; }
-.rate-tip {
-  margin: 16px 0 0;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 
 @media (max-width: 760px) {
   .merchant-head { padding: 20px; }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
@@ -148,9 +148,25 @@ function fmt(value) {
   return value ? String(value).replace('T', ' ').slice(0, 19) : '—'
 }
 
+// 窄屏把明细 5 列压成一条失败记录：行号·状态·时间 / 用户 / 原因·重试
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
 onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
   loadDetail()
   loadFailures(null)
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
 })
 </script>
 
@@ -162,9 +178,11 @@ onMounted(() => {
       <template v-if="detail">
         <section class="task-head panel">
           <div>
-            <p class="eyebrow">任务号 {{ detail.task.taskNo }}</p>
             <h1 class="task-title">{{ detail.task.title }}</h1>
-            <p class="dim">{{ detail.merchantName }} · {{ detail.templateTitle }}</p>
+            <p class="task-meta">
+              <span class="mono">{{ detail.task.taskNo }}</span>
+              <span class="dim">{{ detail.merchantName }} · {{ detail.templateTitle }}</span>
+            </p>
           </div>
           <span class="pill" :class="'pill-' + detail.task.status">
             {{ statusText(detail.task.status) }}
@@ -172,21 +190,37 @@ onMounted(() => {
         </section>
 
         <section class="info panel">
-          <div class="info-grid">
-            <div><span>名单人数</span>{{ detail.task.totalCount }} 人</div>
-            <div><span>成功</span>{{ detail.task.successCount }}</div>
-            <div><span>失败</span>{{ detail.task.failedCount }}</div>
-            <div><span>待处理</span>{{ detail.openFailCount }}</div>
-            <div><span>已解决</span>{{ detail.resolvedFailCount }}</div>
-            <div><span>格式错误</span>{{ detail.task.invalidRows }}</div>
-            <div><span>重复行</span>{{ detail.task.duplicateRows }}</div>
-            <div><span>读取到</span>第 {{ detail.task.readRow || 0 }} 行</div>
-            <div><span>创建时间</span>{{ fmt(detail.task.createdAt) }}</div>
-            <div><span>失败时间</span>{{ fmt(detail.task.finishedAt) }}</div>
-            <div><span>重试方式</span>{{ detail.task.retryMode || '—' }}</div>
-            <div><span>父任务</span>{{ detail.parentTaskNo || '—' }}</div>
-            <div><span>根任务</span>{{ detail.rootTaskNo || '—' }}</div>
+          <div class="info-stats">
+            <div class="stat">
+              <span class="stat-label">名单</span>
+              <strong class="stat-value">{{ detail.task.totalCount }}</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">成功</span>
+              <strong class="stat-value">{{ detail.task.successCount }}</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">失败</span>
+              <strong class="stat-value">{{ detail.task.failedCount }}</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">待处理</span>
+              <strong class="stat-value">{{ detail.openFailCount }}</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">已解决</span>
+              <strong class="stat-value">{{ detail.resolvedFailCount }}</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">格式错误</span>
+              <strong class="stat-value">{{ detail.task.invalidRows }}</strong>
+            </div>
           </div>
+          <p class="info-meta">
+            创建 {{ fmt(detail.task.createdAt) }} · 失败时间 {{ fmt(detail.task.finishedAt) }}
+            · 重复行 {{ detail.task.duplicateRows }} · 父任务 {{ detail.parentTaskNo || '—' }}
+            · 根任务 {{ detail.rootTaskNo || '—' }}
+          </p>
         </section>
 
         <div v-if="detail.task.errorMessage" class="error-box">
@@ -196,10 +230,7 @@ onMounted(() => {
 
         <section class="fail-section">
           <div class="fail-head">
-            <h2 class="fail-title">
-              失败明细
-              <span class="dim">待处理 {{ detail.openFailCount }} · 已解决 {{ detail.resolvedFailCount }}</span>
-            </h2>
+            <h2 class="fail-title">失败明细</h2>
             <div class="fail-actions">
               <div class="chips">
                 <button v-for="s in FAIL_STATUS_OPTIONS" :key="String(s.value)" type="button" class="chip"
@@ -211,14 +242,37 @@ onMounted(() => {
           </div>
 
           <p v-if="detail.task.invalidRows > 0 && failureStatus === 0" class="fail-note">
-            另有 {{ detail.task.invalidRows }} 行格式错误，切换到「全部」查看。
+            另有 {{ detail.task.invalidRows }} 行格式错误
           </p>
 
           <PageState :loading="failureLoading && !failures.length" :empty="!failures.length" :empty-text="emptyText">
             <div class="fail-wrap panel" v-loading="failureLoading"
                  element-loading-text="加载中…"
                  element-loading-background="rgba(255, 255, 255, .72)">
-              <el-table :data="failures" style="width:100%">
+              <el-table v-if="narrow" :data="failures" style="width:100%">
+                <el-table-column label="失败记录" min-width="0">
+                  <template #default="{ row }">
+                    <div class="fail-row-card">
+                      <div class="fail-row-head">
+                        <span class="dim">第 {{ row.rowNo }} 行</span>
+                        <span v-if="row.reasonCode === 'INVALID_USER_ID'" class="dim">格式错误</span>
+                        <span v-else class="status-pill" :class="row.status === 1 ? 'is-done' : 'is-open'">
+                          {{ row.status === 1 ? '已解决' : '待处理' }}
+                        </span>
+                        <span class="dim fail-row-time">{{ fmt(row.createdAt) }}</span>
+                      </div>
+                      <p class="fail-row-user">{{ row.userId || row.inputValue || '—' }}</p>
+                      <p class="fail-row-reason">{{ row.reason }}</p>
+                      <p class="dim fail-row-sub">
+                        {{ row.reasonCode }} · 重试 {{ row.attemptCount }} 次
+                        <span v-if="row.resolvedByTaskNo"> · 由 {{ row.resolvedByTaskNo }} 解决</span>
+                      </p>
+                    </div>
+                  </template>
+                </el-table-column>
+              </el-table>
+
+              <el-table v-else :data="failures" style="width:100%">
                 <el-table-column label="行号" width="80">
                   <template #default="{ row }"><span class="dim">{{ row.rowNo }}</span></template>
                 </el-table-column>
@@ -227,30 +281,25 @@ onMounted(() => {
                     <span>{{ row.userId || row.inputValue || '—' }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="失败原因" min-width="190">
+                <el-table-column label="失败原因" min-width="200">
                   <template #default="{ row }">
                     <div>{{ row.reason }}</div>
-                    <div class="dim">{{ row.reasonCode }}</div>
+                    <div class="dim">{{ row.reasonCode }} · 重试 {{ row.attemptCount }} 次</div>
                   </template>
                 </el-table-column>
-                <el-table-column label="重试次数" width="100">
-                  <template #default="{ row }">{{ row.attemptCount }}</template>
-                </el-table-column>
-                <el-table-column label="状态" width="100">
+                <el-table-column label="状态" min-width="150">
                   <template #default="{ row }">
                     <span v-if="row.reasonCode === 'INVALID_USER_ID'" class="dim">格式错误</span>
-                    <span v-else class="status-pill" :class="row.status === 1 ? 'is-done' : 'is-open'">
-                      {{ row.status === 1 ? '已解决' : '待处理' }}
-                    </span>
+                    <template v-else>
+                      <span class="status-pill" :class="row.status === 1 ? 'is-done' : 'is-open'">
+                        {{ row.status === 1 ? '已解决' : '待处理' }}
+                      </span>
+                      <div v-if="row.resolvedByTaskNo" class="dim">由 {{ row.resolvedByTaskNo }} 解决</div>
+                    </template>
                   </template>
                 </el-table-column>
                 <el-table-column label="失败时间" width="170">
                   <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
-                </el-table-column>
-                <el-table-column label="已解决任务" width="130">
-                  <template #default="{ row }">
-                    <span class="dim">{{ row.resolvedByTaskNo || '—' }}</span>
-                  </template>
                 </el-table-column>
               </el-table>
             </div>
@@ -290,30 +339,57 @@ onMounted(() => {
   padding: 24px;
 }
 .task-title {
-  margin: 10px 0 8px;
+  margin: 0;
   font-size: clamp(24px, 3vw, 34px);
   line-height: 1.25;
 }
-.task-head .dim { font-size: 13px; }
-.info { padding: 20px 24px; margin-top: 16px; }
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px 24px;
+.task-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+  font-size: 13px;
 }
-.info-grid > div {
-  font-size: 14px;
-  font-weight: 600;
+.mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--ink-soft);
+  word-break: break-all;
+}
+.info { padding: 20px 24px; margin-top: 16px; }
+.info-stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+}
+.stat { min-width: 0; }
+.stat-label {
+  display: block;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--ink-mute);
+}
+.stat-value {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -.02em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.info-grid span {
-  display: block;
-  margin-bottom: 2px;
+.info-meta {
+  margin: 18px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
   font-size: 12px;
-  font-weight: 400;
-  letter-spacing: .02em;
+  line-height: 1.8;
   color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
 }
 .error-box {
   margin-top: 16px;
@@ -351,7 +427,6 @@ onMounted(() => {
   font-size: 24px;
   line-height: 1.3;
 }
-.fail-title .dim { margin-left: 8px; font-size: 13px; font-family: var(--font-sans); }
 .fail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .chips .chip {
@@ -388,20 +463,21 @@ onMounted(() => {
   letter-spacing: .02em;
   white-space: nowrap;
 }
-.pill-2,
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .pill-5 {
-  color: var(--danger);
-  background: #fff;
-  border-color: var(--danger);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
+.pill-2,
 .pill-4 {
   color: var(--ink);
   background: var(--lime);
   border-color: var(--ink);
 }
 .pill-3 {
-  color: var(--lime);
-  background: var(--ink);
+  color: var(--ink);
+  background: #fff;
   border-color: var(--ink);
 }
 .pill-6,
@@ -414,13 +490,47 @@ onMounted(() => {
 }
 .status-pill.is-done {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
   border-color: var(--ink);
 }
 .status-pill.is-open {
   color: var(--ink);
-  background: #fff;
+  background: var(--lime);
   border-color: var(--ink);
+}
+/* 窄屏失败明细卡：行号·状态·时间 / 用户 / 原因 / 原因码·重试 */
+.fail-row-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+.fail-row-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.fail-row-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.fail-row-user {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  word-break: break-all;
+}
+.fail-row-reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.fail-row-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  word-break: break-all;
 }
 .cursor-pager {
   display: flex;
@@ -440,7 +550,10 @@ onMounted(() => {
   }
 }
 @media (max-width: 760px) {
-  .info-grid { grid-template-columns: 1fr 1fr; }
+  .info-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .task-head { flex-direction: column; }
+}
+@media (max-width: 480px) {
+  .info-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

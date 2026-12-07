@@ -96,11 +96,7 @@ onMounted(load)
 <template>
   <div class="page">
     <header class="page-head">
-      <p class="eyebrow">账号</p>
       <h1 class="page-title">账号<span class="accent-text">设置</span></h1>
-      <p class="page-sub">
-        管理端登录态与用户端独立。这里可以查看当前管理员身份、修改登录密码或退出管理端。
-      </p>
     </header>
 
     <div class="profile-grid">
@@ -131,7 +127,6 @@ onMounted(load)
 
       <section class="panel profile-card">
         <h2>修改密码</h2>
-        <p class="card-sub">新密码长度 6–32 位。修改成功后当前管理端登录仍然有效。</p>
 
         <el-form ref="formRef" :model="form" :rules="rules" label-position="top"
                  @submit.prevent="submit">
@@ -165,7 +160,7 @@ onMounted(load)
     <section class="panel logout-card">
       <div>
         <h2>退出管理端</h2>
-        <p class="card-sub">只清除管理端登录态，不影响同一浏览器里的用户端或商户端会话。</p>
+        <p class="card-sub">只退出管理端，不影响用户端 / 商户端。</p>
       </div>
       <button class="btn-ghost" @click="logout">退出登录</button>
     </section>
@@ -179,17 +174,10 @@ onMounted(load)
   border-bottom: 2px solid var(--ink);
 }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .profile-grid {
   display: grid;

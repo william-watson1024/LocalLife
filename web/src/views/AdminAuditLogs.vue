@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -155,16 +155,35 @@ function queryText(query) {
   }
 }
 
-onMounted(load)
+// 窄屏把 5 列压成一条审计卡：结果·时间 / 请求 / 管理员 / 错误 / 详情
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
-      <p class="eyebrow">操作审计</p>
-      <h1 class="page-title">操作<span class="accent-text">审计</span></h1>
-      <p class="page-sub">
-        管理端写操作与后台接口的只读审计记录。按管理员、路径、结果和日期定位请求，点「详情」查看完整请求参数。
+      <div class="page-head-main">
+        <h1 class="page-title">操作<span class="accent-text">审计</span></h1>
+      </div>
+      <p v-if="total" class="page-count" aria-label="记录总数">
+        <strong>{{ total }}</strong><span>条记录</span>
       </p>
     </header>
 
@@ -206,63 +225,76 @@ onMounted(load)
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的审计日志">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="审计记录" min-width="0">
+            <template #default="{ row }">
+              <div class="audit-card">
+                <div class="audit-card-head">
+                  <span class="result-pill" :class="'is-' + successState(row.success)">
+                    {{ successText(row.success) }}
+                  </span>
+                  <span class="code" :class="statusCodeClass(row.statusCode)">
+                    {{ row.statusCode == null || row.statusCode === '' ? '—' : row.statusCode }}
+                  </span>
+                  <span class="dim audit-card-time">{{ fmt(row.createdAt) }}</span>
+                </div>
+                <div class="audit-card-req">
+                  <span class="method" :class="methodClass(row.method)">{{ row.method || '—' }}</span>
+                  <span class="mono audit-card-path">{{ row.path || '—' }}</span>
+                </div>
+                <p class="dim audit-card-meta">
+                  {{ adminLabel(row) }}<span v-if="row.adminName && row.adminId != null"> · #{{ row.adminId }}</span>
+                </p>
+                <div v-if="row.errorMessage" class="err-line">{{ row.errorMessage }}</div>
+                <div class="audit-card-actions">
+                  <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
           <el-table-column label="时间" width="160">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="管理员" min-width="130">
+          <el-table-column label="管理员" min-width="150">
             <template #default="{ row }">
               <div class="admin-name">{{ adminLabel(row) }}</div>
               <div v-if="row.adminName && row.adminId != null" class="dim">#{{ row.adminId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="方法" width="80">
+          <el-table-column label="请求" min-width="300">
             <template #default="{ row }">
-              <span class="method" :class="methodClass(row.method)">{{ row.method || '—' }}</span>
+              <div class="request-cell">
+                <span class="method" :class="methodClass(row.method)">{{ row.method || '—' }}</span>
+                <span class="path-cell mono" :title="row.path || ''">{{ row.path || '—' }}</span>
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="路径" min-width="200">
+          <el-table-column label="结果" min-width="230">
             <template #default="{ row }">
-              <span class="path-cell mono" :title="row.path || ''">{{ row.path || '—' }}</span>
+              <div class="result-cell">
+                <span class="result-pill" :class="'is-' + successState(row.success)">
+                  {{ successText(row.success) }}
+                </span>
+                <span class="code" :class="statusCodeClass(row.statusCode)">
+                  {{ row.statusCode == null || row.statusCode === '' ? '—' : row.statusCode }}
+                </span>
+              </div>
+              <div v-if="row.errorMessage" class="err-line" :title="row.errorMessage">
+                {{ row.errorMessage }}
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态码" width="80">
-            <template #default="{ row }">
-              <span class="code" :class="statusCodeClass(row.statusCode)">
-                {{ row.statusCode == null || row.statusCode === '' ? '—' : row.statusCode }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="结果" width="80">
-            <template #default="{ row }">
-              <span class="result-pill" :class="'is-' + successState(row.success)">
-                {{ successText(row.success) }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="IP" width="110">
-            <template #default="{ row }">
-              <span class="mono ip">{{ row.ip || '—' }}</span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="错误信息" min-width="180">
-            <template #default="{ row }">
-              <span class="err-cell" :class="{ 'is-empty': !row.errorMessage }"
-                    :title="row.errorMessage || ''">
-                {{ row.errorMessage || '—' }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column label="操作" width="88" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
@@ -310,9 +342,9 @@ onMounted(load)
           <pre>{{ queryText(detailRow.query) }}</pre>
         </section>
 
-        <section class="detail-block">
+        <section v-if="detailRow.errorMessage" class="detail-block">
           <h3>错误信息</h3>
-          <pre :class="{ 'is-error': !!detailRow.errorMessage }">{{ detailRow.errorMessage || '—' }}</pre>
+          <pre class="is-error">{{ detailRow.errorMessage }}</pre>
         </section>
       </div>
     </el-drawer>
@@ -321,23 +353,40 @@ onMounted(load)
 
 <style scoped>
 .page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
   padding: 8px 0 24px;
   margin-bottom: 24px;
   border-bottom: 2px solid var(--ink);
 }
+.page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
+.page-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  border-left: 2px solid var(--ink);
+  white-space: nowrap;
 }
+.page-count strong {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.page-count span { font-size: 13px; color: var(--ink-mute); }
 
 .filters {
   display: flex;
@@ -420,9 +469,16 @@ onMounted(load)
 .method-patch,
 .method-put,
 .method-delete { color: var(--lime); background: var(--ink); border-color: var(--ink); }
+.request-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 .path-cell {
   display: block;
-  max-width: 340px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -432,9 +488,14 @@ onMounted(load)
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.code-ok { color: var(--ok); }
+.code-ok { color: var(--ink-soft); }
 .code-warn { color: var(--ink); }
 .code-bad { color: var(--danger); }
+.result-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .result-pill {
   display: inline-flex;
   align-items: center;
@@ -445,30 +506,72 @@ onMounted(load)
   border: 1.5px solid var(--ink);
   white-space: nowrap;
 }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .result-pill.is-ok {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
+  border-color: var(--ink);
 }
 .result-pill.is-fail {
-  color: var(--danger);
-  background: #fff;
-  border-color: var(--danger);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .result-pill.is-unknown {
   color: var(--ink-mute);
   background: var(--ink-4);
   border-color: var(--line-2);
 }
-.ip { font-size: 12px; }
-.err-cell {
+.err-line {
   display: block;
-  max-width: 320px;
+  margin-top: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
   color: var(--danger);
 }
-.err-cell.is-empty { color: var(--ink-mute); }
+/* 窄屏审计卡：结果·状态码·时间 / 请求 / 管理员 / 错误 / 详情 */
+.audit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.audit-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.audit-card-time {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.audit-card-req {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.audit-card-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.audit-card-meta {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.audit-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.audit-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
 .error-bar {
   display: flex;
   align-items: center;
@@ -527,6 +630,8 @@ onMounted(load)
     position: static !important;
     box-shadow: none !important;
   }
+  .page-head { align-items: flex-start; gap: 16px; }
+  .page-count { padding-left: 0; border-left: 0; }
   .f-admin,
   .f-path,
   .f-result,

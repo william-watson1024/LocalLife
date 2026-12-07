@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
@@ -18,10 +18,16 @@ const STATUS = {
 }
 
 const TYPE_LABEL = {
-  CHANNEL_ONLY: '渠道有本地无',
-  LOCAL_ONLY: '本地有渠道无',
+  CHANNEL_ONLY: '仅渠道有',
+  LOCAL_ONLY: '仅本地有',
   AMOUNT_MISMATCH: '金额不一致',
   STATUS_MISMATCH: '状态不一致'
+}
+
+/** 渠道枚举中文化；未命中回退原值，新渠道不会显示空 */
+const CHANNEL_LABEL = {
+  ALIPAY: '支付宝',
+  WECHAT: '微信'
 }
 
 const status = ref('')
@@ -33,6 +39,11 @@ const size = ref(20)
 const loading = ref(true)
 const updatingId = ref(null)
 let loadSeq = 0
+
+/** 窄屏换成差异卡列表，和 AdminOrders 的 narrow 分支同法 */
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(e) { narrow.value = e.matches }
 
 function currentParams() {
   return {
@@ -117,15 +128,40 @@ async function mark(row, target) {
   }
 }
 
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const amount = (v) => {
   if (v === null || v === undefined || v === '') return '—'
   const n = Number(v)
   return Number.isNaN(n) ? '¥' + v : '¥' + n.toFixed(2)
 }
 const billDateText = (v) => (v ? String(v).slice(0, 10) : '—')
+const channelText = (v) => (v ? (CHANNEL_LABEL[v] || v) : '—')
+/** 落库时间只到分钟，和另外两个财务页一致 */
+const timeText = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '')
+const timeFull = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '')
 
-onMounted(load)
+/** 差额：两边金额都有且不相等时才显示，|本地 − 渠道|，纯前端减法 */
+function diffText(row) {
+  const local = row.localAmount
+  const channel = row.channelAmount
+  if (local === null || local === undefined || local === ''
+    || channel === null || channel === undefined || channel === '') return '—'
+  const delta = Number(local) - Number(channel)
+  if (!Number.isFinite(delta) || Math.abs(delta) < 0.005) return '—'
+  return '差 ¥' + Math.abs(delta).toFixed(2)
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onUnmounted(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
@@ -133,7 +169,6 @@ onMounted(load)
     <header class="page-head">
       <p class="eyebrow">对账差异<template v-if="total"> · {{ total }} 条</template></p>
       <h1 class="page-title">对账<span class="accent-text">差异</span></h1>
-      <p class="page-sub">渠道账单与本地流水比对后落库的差异；这里只做人工标记，不自动修数据。</p>
     </header>
 
     <div class="filters panel">
@@ -155,35 +190,83 @@ onMounted(load)
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的对账差异">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%" :show-header="false">
+          <el-table-column label="差异" min-width="0">
+            <template #default="{ row }">
+              <div class="diff-card">
+                <div class="diff-head">
+                  <span class="diff-type">{{ TYPE_LABEL[row.type] || row.type }}</span>
+                  <span class="status-pill" :class="STATUS[row.status]?.cls">
+                    {{ STATUS[row.status]?.text || row.status }}
+                  </span>
+                </div>
+                <p class="diff-amounts">
+                  本地 <strong>{{ amount(row.localAmount) }}</strong>
+                  <span class="diff-sep">/</span>
+                  渠道 <strong>{{ amount(row.channelAmount) }}</strong>
+                  <span v-if="diffText(row) !== '—'" class="diff-delta">{{ diffText(row) }}</span>
+                </p>
+                <p class="diff-meta">
+                  {{ billDateText(row.billDate) }}<template v-if="row.createdAt"> · 落库 {{ timeText(row.createdAt) }}</template>
+                  · {{ channelText(row.channel) }}
+                </p>
+                <p class="diff-meta order-no" :title="row.orderNo || ''">{{ row.orderNo || '—' }}</p>
+                <div v-if="row.status === 0" class="diff-actions">
+                  <button class="btn-ghost btn-sm" :disabled="updatingId !== null"
+                          @click="mark(row, 1)">标记已处理</button>
+                  <button class="btn-ghost btn-sm is-muted" :disabled="updatingId !== null"
+                          @click="mark(row, 2)">忽略</button>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="账单日期" width="104">
-            <template #default="{ row }">{{ billDateText(row.billDate) }}</template>
+          <el-table-column label="账单日期" width="112">
+            <template #default="{ row }">
+              <div>{{ billDateText(row.billDate) }}</div>
+              <!-- 列窄，只放时间；完整落库时间在 title 里 -->
+              <div v-if="row.createdAt" class="dim" :title="'落库时间 ' + timeFull(row.createdAt)">
+                {{ timeText(row.createdAt) }}
+              </div>
+            </template>
           </el-table-column>
 
-          <el-table-column label="渠道" width="88">
-            <template #default="{ row }"><span class="dim">{{ row.channel || '—' }}</span></template>
+          <el-table-column label="渠道" width="72">
+            <template #default="{ row }"><span class="dim">{{ channelText(row.channel) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="订单号" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }"><span class="order-no">{{ row.orderNo || '—' }}</span></template>
+          <el-table-column label="订单号" min-width="132">
+            <template #default="{ row }">
+              <span class="order-no" :title="row.orderNo || ''">{{ row.orderNo || '—' }}</span>
+            </template>
           </el-table-column>
 
-          <el-table-column label="差异类型" min-width="126">
+          <el-table-column label="差异类型" min-width="100">
             <template #default="{ row }">
               <div>{{ TYPE_LABEL[row.type] || row.type }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="本地金额" width="104" align="right">
+          <el-table-column label="本地金额" width="96" align="right">
             <template #default="{ row }"><span class="amount">{{ amount(row.localAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="渠道金额" width="104" align="right">
+          <el-table-column label="渠道金额" width="96" align="right">
             <template #default="{ row }"><span class="amount">{{ amount(row.channelAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="状态" width="98">
+          <el-table-column label="差额" width="92" align="right">
+            <template #default="{ row }">
+              <span :class="diffText(row) === '—' ? 'dim' : 'diff-delta'">{{ diffText(row) }}</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="状态" width="88">
             <template #default="{ row }">
               <span class="status-pill" :class="STATUS[row.status]?.cls">
                 {{ STATUS[row.status]?.text || row.status }}
@@ -191,11 +274,7 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="156">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="196" fixed="right">
+          <el-table-column label="操作" width="180" fixed="right">
             <template #default="{ row }">
               <template v-if="row.status === 0">
                 <button class="btn-ghost btn-sm" :disabled="updatingId !== null"
@@ -203,7 +282,7 @@ onMounted(load)
                 <button class="btn-ghost btn-sm is-muted" :disabled="updatingId !== null"
                         @click="mark(row, 2)">忽略</button>
               </template>
-              <span v-else class="dim">已结案</span>
+              <span v-else class="dim">—</span>
             </template>
           </el-table-column>
         </el-table>
@@ -230,13 +309,6 @@ onMounted(load)
   font-size: clamp(30px, 3.6vw, 42px);
   line-height: 1.12;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 
 .filters {
@@ -284,7 +356,7 @@ onMounted(load)
   border-bottom: 2px solid var(--ink);
 }
 .table-wrap .btn-ghost {
-  padding: 4px 12px;
+  padding: 4px 9px;
   font-size: 14px;
   white-space: nowrap;
 }
@@ -303,10 +375,55 @@ onMounted(load)
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
+/* 差额是这一页真正要看的数，比两侧金额略小但更深 */
+.diff-delta {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .btn-ghost.is-muted { color: var(--ink-mute); border-color: var(--line-2); }
 .btn-ghost.is-muted:hover { background: var(--ink-3); color: var(--ink); }
 .btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+/* 窄屏差异卡：类型 / 两金额 + 差额 / 日期渠道 / 订单号 / 动作 */
+.diff-card { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
+.diff-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.diff-type {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.diff-amounts {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.diff-amounts strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.diff-sep { color: var(--line-2); }
+.diff-delta { margin-left: 4px; }
+.diff-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.diff-meta.order-no { font-size: 12px; }
+.diff-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.diff-actions .btn-ghost + .btn-ghost { margin-left: 0; }
 
 @media (max-width: 760px) {
   .f-status, .f-date { flex: 1 1 100%; width: 100%; }

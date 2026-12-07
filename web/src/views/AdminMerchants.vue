@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
@@ -36,13 +36,27 @@ const OPEN_STATUS = {
 const keyword = ref('')
 const status = ref('')
 const openStatus = ref('')
+const filtersOpen = ref(false)
 const list = ref([])
 const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 const loading = ref(true)
+const error = ref('')
 const updatingId = ref(null)
 let loadSeq = 0
+
+// 窄屏不再横排 9 列：小屏只能看到店名，操作列被裁到屏幕外点不到
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
+// 关键词常驻在筛选条上，折叠区只剩这两个下拉，计数让收起时也知道有限制条件
+const activeFilterCount = computed(
+  () => (status.value === '' ? 0 : 1) + (openStatus.value === '' ? 0 : 1)
+)
 
 function currentParams() {
   return {
@@ -57,12 +71,19 @@ function currentParams() {
 async function load() {
   const seq = ++loadSeq
   loading.value = true
+  error.value = ''
   try {
     const res = await api.adminMerchants(currentParams())
     // 快速切筛选 / 翻页时，只让最后一次请求的结果落地
     if (seq !== loadSeq) return
-    list.value = res.records
-    total.value = res.total
+    list.value = Array.isArray(res?.records) ? res.records : []
+    total.value = Number(res?.total || 0)
+  } catch (e) {
+    if (seq !== loadSeq) return
+    // 失败必须走错误态：渲染成「没有符合条件的商家」会让人以为筛错了
+    error.value = e?.kind === 'network'
+      ? '网络异常，请稍后重试'
+      : (e?.message || '商家加载失败')
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -135,87 +156,143 @@ function openDetail(row) {
   router.push('/admin/merchants/' + row.id)
 }
 
-onMounted(load)
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
-      <p class="eyebrow">商家名录<template v-if="total"> · {{ total }} 家</template></p>
-      <h1 class="page-title">平台<span class="accent-text">商家</span></h1>
-      <p class="page-sub">停用后立即从 C 端下架，并拒绝该商家的商户端登录与操作；不做删除。</p>
+      <div class="page-head-main">
+        <h1 class="page-title">平台<span class="accent-text">商家</span></h1>
+      </div>
+      <p v-if="total" class="page-count" aria-label="商家总数">
+        <strong>{{ total }}</strong><span>家门店</span>
+      </p>
     </header>
 
     <div class="filters panel">
-      <el-input v-model="keyword" class="f-keyword" placeholder="搜店名 / 地址"
-                clearable @keyup.enter="search" />
-      <el-select v-model="status" class="f-status" placeholder="全部状态">
-        <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
-                   :label="s.label" :value="s.value" />
-      </el-select>
-      <el-select v-model="openStatus" class="f-status" placeholder="全部营业状态">
-        <el-option v-for="s in OPEN_STATUS_OPTIONS" :key="String(s.value)"
-                   :label="s.label" :value="s.value" />
-      </el-select>
+      <div class="filter-row">
+        <el-input v-model="keyword" class="f-keyword" placeholder="搜店名 / 地址"
+                  clearable @keyup.enter="search" />
+        <button class="btn-primary filter-btn" @click="search">查询</button>
+        <button class="btn-ghost filter-toggle" :aria-expanded="filtersOpen"
+                aria-controls="merchant-filter-more" @click="filtersOpen = !filtersOpen">
+          筛选<span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
+        </button>
+        <div class="filter-actions">
+          <button class="btn-text" @click="reset">重置</button>
+          <button class="btn-text" @click="refresh">刷新</button>
+        </div>
+      </div>
 
-      <div class="filter-actions">
-        <button class="btn-primary" @click="search">查询</button>
-        <button class="btn-ghost" @click="reset">重置</button>
-        <button class="btn-ghost" @click="refresh">刷新</button>
+      <div v-show="filtersOpen" id="merchant-filter-more" class="filter-row filter-more">
+        <el-select v-model="status" class="f-status" placeholder="全部状态">
+          <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
+                     :label="s.label" :value="s.value" />
+        </el-select>
+        <el-select v-model="openStatus" class="f-status" placeholder="全部营业状态">
+          <el-option v-for="s in OPEN_STATUS_OPTIONS" :key="String(s.value)"
+                     :label="s.label" :value="s.value" />
+        </el-select>
       </div>
     </div>
 
-    <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的商家">
-      <div class="table-wrap panel">
-        <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" prop="id" width="60" />
+    <p v-if="error && list.length" class="error-bar">
+      <span>{{ error }}（列表为上一次结果）</span>
+      <button class="btn-text" @click="load">重试</button>
+    </p>
 
-          <el-table-column label="店名" min-width="150">
+    <div v-if="error && !list.length && !loading" class="merchants-error panel">
+      <span class="state-mark" aria-hidden="true"></span>
+      <p class="merchants-error-title">商家加载失败</p>
+      <p class="merchants-error-text">{{ error }}</p>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
+    </div>
+
+    <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的商家">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="商家" min-width="0">
+            <template #default="{ row }">
+              <div class="merchant-cell">
+                <span class="merchant-cell-head">
+                  <router-link :to="'/admin/merchants/' + row.id" class="merchant-name merchant-link">
+                    {{ row.name }}
+                  </router-link>
+                  <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
+                    {{ PLATFORM_STATUS[row.status]?.text || '—' }}
+                  </span>
+                </span>
+                <span class="merchant-cell-meta dim">
+                  {{ row.category || '未分类' }} · #{{ row.id }} · 评分 {{ rating(row.rating) }}
+                </span>
+                <span class="merchant-cell-addr">{{ row.address || '—' }}</span>
+                <span class="merchant-cell-meta dim">
+                  {{ row.phone || '—' }} · {{ OPEN_STATUS[row.openStatus]?.text || '—' }}
+                </span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="116">
+            <template #default="{ row }">
+              <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button class="btn-ghost btn-sm row-action" :class="{ 'is-danger': row.status === 1 }"
+                      :disabled="updatingId !== null" @click="toggleStatus(row)">
+                {{ row.status === 1 ? '停用' : '启用' }}
+              </button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="店名" min-width="200">
             <template #default="{ row }">
               <router-link :to="'/admin/merchants/' + row.id" class="merchant-name merchant-link">
                 {{ row.name }}
               </router-link>
+              <div class="merchant-sub">
+                {{ row.category || '未分类' }} · #{{ row.id }} · 评分 {{ rating(row.rating) }}
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="品类" width="70">
-            <template #default="{ row }"><span class="dim">{{ row.category || '—' }}</span></template>
+          <el-table-column label="地址" min-width="240">
+            <template #default="{ row }"><span class="addr" :title="row.address || ''">{{ row.address || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="地址" min-width="170">
-            <template #default="{ row }">{{ row.address || '—' }}</template>
-          </el-table-column>
-
-          <el-table-column label="电话" width="110">
+          <el-table-column label="电话" width="116">
             <template #default="{ row }"><span class="dim">{{ row.phone || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="评分" width="64" align="right">
+          <el-table-column label="状态" width="150">
             <template #default="{ row }">
-              <span class="rating">{{ rating(row.rating) }}</span>
+              <div class="status-cell">
+                <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
+                  {{ PLATFORM_STATUS[row.status]?.text || '—' }}
+                </span>
+                <span class="open-state">{{ OPEN_STATUS[row.openStatus]?.text || '—' }}</span>
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="80">
+          <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
-              <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
-                {{ PLATFORM_STATUS[row.status]?.text || '—' }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="营业状态" width="86">
-            <template #default="{ row }">
-              <span class="status-pill" :class="OPEN_STATUS[row.openStatus]?.cls">
-                {{ OPEN_STATUS[row.openStatus]?.text || '—' }}
-              </span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="148" fixed="right">
-            <template #default="{ row }">
-              <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
-              <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status === 1 }"
+              <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button class="btn-ghost btn-sm row-action" :class="{ 'is-danger': row.status === 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '停用' : '启用' }}
               </button>
@@ -235,32 +312,64 @@ onMounted(load)
 </template>
 
 <style scoped>
+/* ---------- 页头 ---------- */
 .page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
   padding: 8px 0 24px;
-  margin-bottom: 24px;
   border-bottom: 2px solid var(--ink);
 }
+.page-head-main { min-width: 0; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
 }
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
+.page-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  border-left: 2px solid var(--ink);
+  white-space: nowrap;
 }
+.page-count strong {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.page-count span { font-size: 13px; color: var(--ink-mute); }
 
+/* ---------- 筛选 ---------- */
 .filters {
   display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
+  flex-direction: column;
   gap: 12px;
+  margin: 24px 0 16px;
   padding: 16px;
-  margin-bottom: 20px;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.f-keyword { flex: 1 1 220px; max-width: 420px; }
+.f-status { flex: 0 0 148px; width: 148px; }
+.filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-wrap: wrap;
 }
 .filters :deep(.el-input__wrapper),
 .filters :deep(.el-select__wrapper) {
@@ -273,19 +382,32 @@ onMounted(load)
 .filters :deep(.el-select__wrapper.is-focused) {
   box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
 }
-.f-keyword { flex: 1 1 220px; max-width: 380px; }
-.f-status { flex: 0 0 148px; width: 148px; }
-.filter-actions {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-  margin-left: auto;
-  flex-wrap: wrap;
+.filter-btn,
+.filter-toggle { height: 40px; padding: 0 20px; }
+.filter-toggle[aria-expanded="true"] { background: var(--lime); color: var(--ink); }
+.filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 7px;
+  padding: 0 4px;
+  border: 1.5px solid var(--ink);
+  background: var(--lime);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
 }
-.filter-actions .btn-primary,
-.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+.filter-toggle[aria-expanded="true"] .filter-count { background: #fff; }
+.filter-actions .btn-text { font-size: 14px; }
+.filter-more {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 
-.table-wrap { overflow: hidden; }
+/* ---------- 表格 ---------- */
+.table-wrap { overflow-x: auto; }
 .table-wrap :deep(.el-table) {
   font-size: 14px;
   font-variant-numeric: tabular-nums;
@@ -297,12 +419,6 @@ onMounted(load)
 .table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
   border-bottom: 2px solid var(--ink);
 }
-.table-wrap .btn-ghost {
-  padding: 4px 12px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
 .merchant-name {
   font-family: var(--font-display);
   font-size: 15px;
@@ -310,28 +426,98 @@ onMounted(load)
 }
 .merchant-link { color: inherit; text-decoration: none; }
 .merchant-link:hover { box-shadow: inset 0 -2px 0 var(--lime); }
-.rating { font-weight: 700; font-variant-numeric: tabular-nums; }
-.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
-.btn-ghost.is-danger:hover { background: var(--danger); color: #fff; }
-.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
+.merchant-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.addr {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.open-state { font-size: 12px; color: var(--ink-mute); white-space: nowrap; }
+.row-action {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.row-action.is-danger { color: var(--danger); border-color: var(--danger); }
+.row-action.is-danger:hover { background: var(--danger); color: #fff; }
+.row-action[disabled] { opacity: .35; cursor: not-allowed; }
+
+/* 窄屏单列商家卡：店名 + 状态、品类/ID/评分、地址、电话/营业状态压成一列 */
+.merchant-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+}
+.merchant-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.merchant-cell-meta { font-size: 12px; line-height: 1.5; }
+.merchant-cell-addr {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 状态 / 错误 ---------- */
+.state-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink);
+  background: var(--lime);
+}
+.error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
+}
+.merchants-error { padding: 48px 24px; text-align: center; }
+.merchants-error-title { margin: 20px 0 0; font-size: 20px; letter-spacing: .02em; }
+.merchants-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
-@media (max-width: 760px) {
-  .f-keyword, .f-status { flex: 1 1 100%; width: 100%; max-width: none; }
-  .filter-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin-left: 0;
-    width: 100%;
-  }
-  .filter-actions .btn-primary,
-  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
-}
-/* 窄屏下操作列不再吸边：固定列会盖住大半屏，店名被截断 */
+/* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .table-wrap :deep(.el-table-fixed-column--right) {
-    position: static !important;
-    box-shadow: none !important;
-  }
+  .page-head { align-items: flex-start; gap: 16px; padding-top: 0; }
+  .page-count { padding-left: 0; border-left: 0; }
+}
+@media (max-width: 760px) {
+  .f-keyword { flex: 1 1 100%; max-width: none; }
+  .f-status { flex: 1 1 100%; width: 100%; }
+  .filter-actions { margin-left: 0; }
+  .filter-btn,
+  .filter-toggle { flex: 1 1 0; padding: 0 12px; }
 }
 </style>

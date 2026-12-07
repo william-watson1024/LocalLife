@@ -61,11 +61,12 @@ function logout() {
   gap: 8px 24px;
 }
 
-/* 管理端 tab 有 15 个，单行会挤掉右侧管理员/退出；tab 独占第二行并横向滚动。 */
+/* 导航独占品牌行下方：一级分组一行、二级页面一行，不再和右边管理员/退出抢宽度。 */
 .admin-tabs {
   order: 3;
   flex: 1 1 100%;
   min-width: 0;
+  margin-top: 2px;
 }
 
 .admin-brand { order: 1; flex: 0 0 auto; gap: 8px; color: #fff; }
@@ -138,7 +139,10 @@ function logout() {
 .admin-header :focus-visible { outline-color: var(--lime); }
 
 @media (max-width: 760px) {
-  .admin-header-inner { padding: 12px 16px 8px; gap: 8px 16px; }
+  /* 手机上顶栏是「品牌 + 分区 + 页面」三行（约 150px），吸顶会长期吃掉 18% 屏幕，
+     改为跟随页面滚动，内容区拿回整屏高度。 */
+  .admin-header { position: static; }
+  .admin-header-inner { padding: 12px 16px 8px; gap: 6px 16px; }
   .admin-brand .brand-name { font-size: 18px; }
   .admin-role-tag,
   .admin-user-link { display: none; }

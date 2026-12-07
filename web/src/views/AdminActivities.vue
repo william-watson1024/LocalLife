@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -39,7 +39,6 @@ const error = ref('')
 const updatingId = ref(null)
 let loadSeq = 0
 
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
 const fmtShort = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 const statusText = (v) => STATUS[Number(v)]?.text || '—'
 const statusCls = (v) => STATUS[Number(v)]?.cls || ''
@@ -236,19 +235,32 @@ async function changeStatus(row, target) {
   }
 }
 
-onMounted(load)
+// 窄屏把 7 列压成一条活动卡：标题·类型 / 副标题 / 排序·展示时间·状态 / 操作
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
     <header class="page-head">
       <div class="page-head-main">
-        <p class="eyebrow">活动运营</p>
         <h1 class="page-title">平台<span class="accent-text">活动</span></h1>
-        <p class="page-sub">
-          维护首页横幅与活动位：标题、图片、跳转链接、排序和展示时间。
-          只有「已上线」且处于时间范围内的活动会展示给用户。
-        </p>
       </div>
       <button class="btn-primary page-head-action" @click="openCreate">新增活动</button>
     </header>
@@ -265,18 +277,45 @@ onMounted(load)
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台活动，新增一条开始">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="活动" min-width="210">
+          <el-table-column label="活动" min-width="0">
             <template #default="{ row }">
-              <div class="activity-title">{{ row.title }}</div>
-              <div v-if="row.subtitle" class="dim subtitle">{{ row.subtitle }}</div>
+              <div class="activity-card">
+                <div class="activity-line">
+                  <span class="activity-card-title">{{ row.title }}</span>
+                  <span class="chip type-chip">{{ typeText(row.type) }}</span>
+                </div>
+                <p v-if="row.subtitle" class="dim activity-card-sub">{{ row.subtitle }}</p>
+                <div class="activity-card-meta">
+                  <span class="status-pill" :class="statusCls(row.status)">{{ statusText(row.status) }}</span>
+                  <span class="dim">排序 {{ Number(row.sortNo) || 0 }}</span>
+                  <span class="dim">{{ fmtShort(row.startAt) }} 至 {{ fmtShort(row.endAt) }}</span>
+                </div>
+                <div class="activity-card-actions">
+                  <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+                  <button v-if="Number(row.status) !== 1" class="btn-ghost btn-sm"
+                          :disabled="updatingId !== null" @click="changeStatus(row, 1)">上线</button>
+                  <button v-if="Number(row.status) === 1" class="btn-ghost btn-sm is-danger"
+                          :disabled="updatingId !== null" @click="changeStatus(row, 2)">下线</button>
+                  <button v-if="Number(row.status) !== 0" class="btn-ghost btn-sm"
+                          :disabled="updatingId !== null" @click="changeStatus(row, 0)">转草稿</button>
+                </div>
+              </div>
             </template>
           </el-table-column>
+        </el-table>
+      </div>
 
-          <el-table-column label="类型" width="120">
+      <div v-else class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="活动" min-width="240">
             <template #default="{ row }">
-              <span class="chip type-chip">{{ typeText(row.type) }}</span>
+              <div class="activity-line">
+                <span class="activity-title">{{ row.title }}</span>
+                <span class="chip type-chip">{{ typeText(row.type) }}</span>
+              </div>
+              <div v-if="row.subtitle" class="dim subtitle">{{ row.subtitle }}</div>
             </template>
           </el-table-column>
 
@@ -284,7 +323,7 @@ onMounted(load)
             <template #default="{ row }">{{ Number(row.sortNo) || 0 }}</template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">{{ statusText(row.status) }}</span>
             </template>
@@ -295,10 +334,6 @@ onMounted(load)
               <div class="time-line">{{ fmtShort(row.startAt) }}</div>
               <div class="dim time-line">至 {{ fmtShort(row.endAt) }}</div>
             </template>
-          </el-table-column>
-
-          <el-table-column label="创建时间" width="160">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
           <el-table-column label="操作" width="250" fixed="right">
@@ -343,7 +378,7 @@ onMounted(load)
                          :label="t.label" :value="t.value" />
             </el-select>
           </el-form-item>
-          <el-form-item label="排序（越小越靠前）">
+          <el-form-item label="排序（越大越靠前）">
             <el-input-number v-model="form.sortNo" :min="0" :max="9999" :precision="0"
                              controls-position="right" style="width:100%" />
           </el-form-item>
@@ -383,10 +418,6 @@ onMounted(load)
                        :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
-
-        <p class="form-tip">
-          横幅用于首页大图，活动位用于首页活动入口。状态为「已上线」且当前时间在展示范围内时才会展示。
-        </p>
       </el-form>
 
       <p v-if="formError" class="dialog-error">{{ formError }}</p>
@@ -416,17 +447,10 @@ onMounted(load)
 }
 .page-head-main { min-width: 0; flex: 1 1 420px; }
 .page-title {
-  margin: 12px 0 0;
-  font-size: clamp(30px, 3.6vw, 42px);
-  line-height: 1.12;
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
   letter-spacing: -.01em;
-}
-.page-sub {
-  margin: 12px 0 0;
-  max-width: 880px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
 }
 .page-head-action { margin-bottom: 4px; }
 
@@ -448,15 +472,21 @@ onMounted(load)
   white-space: nowrap;
 }
 .table-wrap .btn-ghost + .btn-ghost { margin-left: 4px; }
+.activity-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
 .activity-title {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.4;
-  margin-bottom: 4px;
+  line-height: 1.35;
   word-break: break-word;
 }
 .subtitle {
+  margin-top: 4px;
   overflow: hidden;
   display: -webkit-box;
   -webkit-line-clamp: 1;
@@ -468,25 +498,60 @@ onMounted(load)
   background: #fff;
   border-color: var(--ink);
 }
+/* 窄屏活动卡：标题·类型 / 副标题 / 状态·排序·展示时间 / 操作 */
+.activity-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.activity-card-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  word-break: break-word;
+}
+.activity-card-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.activity-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.activity-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+.activity-card-actions .btn-ghost { padding: 5px 12px; font-size: 13px; }
 .time-line {
   font-size: 13px;
   color: var(--ink-soft);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* 状态色三段：正常中性 / 异常黑底白字 / 需注意荧光绿 */
 .status-pill.is-on {
   color: var(--ink);
-  background: var(--lime);
+  background: #fff;
   border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--ink-mute);
-  background: var(--ink-4);
-  border-color: var(--line-2);
+  color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .status-pill.is-draft {
   color: var(--ink);
-  background: #fff;
+  background: var(--lime);
   border-color: var(--ink);
 }
 .btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
@@ -515,12 +580,6 @@ onMounted(load)
 .activities-error-text { margin: 12px 0 24px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
-.form-tip {
-  margin: 4px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 .image-preview {
   margin: 0 0 18px;
   border: 2px solid var(--ink);

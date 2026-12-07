@@ -41,6 +41,8 @@ const keywordInput = ref('')
 const keyword = ref('')
 const status = ref('')
 const adminFilter = ref('')
+// 关键词常驻在筛选条上；状态/角色收进折叠区，计数让收起时也知道有限制条件
+const filtersOpen = ref(false)
 
 const list = ref([])
 const total = ref(0)
@@ -68,7 +70,13 @@ function syncNarrow(event) {
 
 const isAdminRow = (u) => u?.isAdmin === true || u?.isAdmin === 1
 const displayName = (u) => u?.nickname || u?.phoneMasked || (u?.userId != null ? '用户 #' + u.userId : '用户')
-const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+
+// 关键词常驻，所以只数折叠区里的两个筛选项
+const activeFilterCount = computed(
+  () => (status.value === '' ? 0 : 1) + (adminFilter.value === '' ? 0 : 1)
+)
+// 表格/抽屉统一到分钟：秒对判断「什么时候注册/下单」没有帮助
+const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '—')
 const money = (v) => Number(v || 0).toFixed(2)
 const amountText = (v) => (v == null || v === '' ? '—' : '¥' + money(v))
 const countText = (v) => (v == null || v === '' ? '—' : v)
@@ -274,9 +282,6 @@ onBeforeUnmount(() => {
     <header class="page-head">
       <div class="page-head-main">
         <h1 class="page-title">平台<span class="accent-text">用户</span></h1>
-        <p class="page-desc">
-          查看用户资料与消费概览；禁用后该用户无法登录和下单，管理员账号只读。
-        </p>
       </div>
       <p v-if="total" class="page-count" aria-label="用户总数">
         <strong>{{ total }}</strong><span>位用户</span>
@@ -284,23 +289,29 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="filters panel">
-      <el-input v-model="keywordInput" class="f-keyword" placeholder="手机号 / 昵称"
-                clearable @keyup.enter="search" />
+      <div class="filter-row">
+        <el-input v-model="keywordInput" class="f-keyword" placeholder="手机号 / 昵称"
+                  clearable @keyup.enter="search" />
+        <button class="btn-primary filter-btn" @click="search">查询</button>
+        <button class="btn-ghost filter-toggle" :aria-expanded="filtersOpen"
+                aria-controls="user-filter-more" @click="filtersOpen = !filtersOpen">
+          筛选<span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
+        </button>
+        <div class="filter-actions">
+          <button class="btn-text" @click="reset">重置</button>
+          <button class="btn-text" @click="refresh">刷新</button>
+        </div>
+      </div>
 
-      <el-select v-model="status" class="f-status" placeholder="全部状态">
-        <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
-                   :label="s.label" :value="s.value" />
-      </el-select>
-
-      <el-select v-model="adminFilter" class="f-role" placeholder="全部角色">
-        <el-option v-for="r in ROLE_OPTIONS" :key="String(r.value)"
-                   :label="r.label" :value="r.value" />
-      </el-select>
-
-      <div class="filter-actions">
-        <button class="btn-primary" @click="search">查询</button>
-        <button class="btn-ghost" @click="reset">重置</button>
-        <button class="btn-ghost" @click="refresh">刷新</button>
+      <div v-show="filtersOpen" id="user-filter-more" class="filter-row filter-more">
+        <el-select v-model="status" class="f-status" placeholder="全部状态">
+          <el-option v-for="s in STATUS_OPTIONS" :key="String(s.value)"
+                     :label="s.label" :value="s.value" />
+        </el-select>
+        <el-select v-model="adminFilter" class="f-role" placeholder="全部角色">
+          <el-option v-for="r in ROLE_OPTIONS" :key="String(r.value)"
+                     :label="r.label" :value="r.value" />
+        </el-select>
       </div>
     </div>
 
@@ -350,21 +361,21 @@ onBeforeUnmount(() => {
 
       <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" width="80">
-            <template #default="{ row }"><span class="mono">#{{ row.userId }}</span></template>
-          </el-table-column>
-
           <el-table-column label="手机号" width="140">
             <template #default="{ row }"><span class="mono">{{ row.phoneMasked || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="昵称" min-width="140">
+          <el-table-column label="用户" min-width="220">
             <template #default="{ row }">
-              <span class="nickname">{{ row.nickname || '—' }}</span>
+              <div class="user-name">
+                <span class="nickname">{{ row.nickname || '—' }}</span>
+                <span class="user-id dim">#{{ row.userId }}</span>
+                <span v-if="isAdminRow(row)" class="status-pill is-admin">管理员</span>
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="100">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">
                 {{ statusText(row.status) }}
@@ -372,15 +383,8 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="角色" width="110">
-            <template #default="{ row }">
-              <span v-if="isAdminRow(row)" class="status-pill is-admin">管理员</span>
-              <span v-else class="dim">普通用户</span>
-            </template>
-          </el-table-column>
-
-          <el-table-column label="注册时间" width="170">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
+          <el-table-column label="注册时间" width="150">
+            <template #default="{ row }"><span class="time">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
           <el-table-column label="操作" width="150" fixed="right">
@@ -419,7 +423,6 @@ onBeforeUnmount(() => {
               {{ statusText(detail.status) }}
             </span>
             <span v-if="isAdminRow(detail)" class="status-pill is-admin">管理员</span>
-            <span v-else class="dim">普通用户</span>
           </div>
 
           <div class="stat-grid">
@@ -430,18 +433,8 @@ onBeforeUnmount(() => {
           </div>
 
           <el-descriptions :column="1" border>
-            <el-descriptions-item label="用户 ID">#{{ detail.userId }}</el-descriptions-item>
             <el-descriptions-item label="手机号">
               <span class="mono">{{ detail.phone || '—' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="昵称">{{ detail.nickname || '—' }}</el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <span class="status-pill" :class="statusCls(detail.status)">
-                {{ statusText(detail.status) }}
-              </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="角色">
-              {{ isAdminRow(detail) ? '管理员' : '普通用户' }}
             </el-descriptions-item>
             <el-descriptions-item label="注册时间">{{ fmt(detail.createdAt) }}</el-descriptions-item>
           </el-descriptions>
@@ -471,27 +464,21 @@ onBeforeUnmount(() => {
                     </span>
                   </template>
                 </el-table-column>
-                <el-table-column label="支付时间" width="160">
-                  <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
+                <el-table-column label="支付时间" width="140">
+                  <template #default="{ row }"><span class="time">{{ fmt(row.paidAt) }}</span></template>
                 </el-table-column>
               </el-table>
             </div>
-            <div v-else class="recent-empty">
-              <span class="state-mark" aria-hidden="true"></span>
-              <p>暂无最近订单</p>
-            </div>
+            <p v-else class="recent-empty">暂无最近订单</p>
           </section>
 
           <p v-if="actionError" class="action-error">{{ actionError }}</p>
 
           <div class="drawer-actions">
-            <template v-if="!isAdminRow(detail)">
-              <button class="btn-ghost" :class="{ 'is-danger': detail.status !== 1 }"
-                      :disabled="updatingId !== null" @click="toggleStatus(detail)">
-                {{ detail.status === 1 ? '启用用户' : '禁用用户' }}
-              </button>
-              <span class="dim">禁用后该用户无法登录和下单，已有订单不受影响。</span>
-            </template>
+            <button v-if="!isAdminRow(detail)" class="btn-ghost" :class="{ 'is-danger': detail.status !== 1 }"
+                    :disabled="updatingId !== null" @click="toggleStatus(detail)">
+              {{ detail.status === 1 ? '启用用户' : '禁用用户' }}
+            </button>
             <span v-else class="dim">管理员账号不能在这里禁用。</span>
           </div>
         </template>
@@ -523,13 +510,6 @@ onBeforeUnmount(() => {
   line-height: 1.1;
   letter-spacing: -.01em;
 }
-.page-desc {
-  max-width: 760px;
-  margin: 12px 0 0;
-  font-size: 14px;
-  line-height: 1.8;
-  color: var(--ink-mute);
-}
 .page-count {
   display: flex;
   align-items: baseline;
@@ -552,25 +532,62 @@ onBeforeUnmount(() => {
 /* ---------- 筛选 ---------- */
 .filters {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: 12px;
   margin: 24px 0 16px;
   padding: 16px;
 }
-.f-keyword { flex: 0 0 220px; width: 220px; }
-.f-status { flex: 0 0 130px; width: 130px; }
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.f-keyword { flex: 1 1 220px; max-width: 420px; }
+.f-status { flex: 0 0 148px; width: 148px; }
 .f-role { flex: 0 0 150px; width: 150px; }
 .filter-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
-.filters .btn-primary,
-.filters .btn-ghost { padding: 4px 16px; font-size: 14px; }
+.filter-actions .btn-text { font-size: 14px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.filter-btn,
+.filter-toggle { height: 40px; padding: 0 20px; }
+.filter-toggle[aria-expanded="true"] { background: var(--lime); color: var(--ink); }
+.filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 7px;
+  padding: 0 4px;
+  border: 1.5px solid var(--ink);
+  background: var(--lime);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+.filter-toggle[aria-expanded="true"] .filter-count { background: #fff; }
+.filter-more {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
 
 /* ---------- 表格 ---------- */
 .table-wrap { overflow-x: auto; }
@@ -590,6 +607,20 @@ onBeforeUnmount(() => {
   font-size: 15px;
   letter-spacing: .01em;
 }
+.user-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.user-name .nickname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-id { flex: 0 0 auto; }
+.time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-soft); }
 
 /* 窄屏用户卡：昵称/状态、手机号/ID、注册时间压成一列 */
 .user-cell {
@@ -605,15 +636,18 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .user-cell-meta { font-size: 12px; line-height: 1.5; }
+/* 正常＝默认态，不着色；只有异常（禁用）才上黑底白字 */
 .status-pill.is-on {
-  background: var(--lime);
-  color: var(--ink);
-  border-color: var(--ink);
+  padding: 3px 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+  font-weight: 600;
 }
 .status-pill.is-off {
-  color: var(--ink-mute);
-  background: #fff;
-  border-color: var(--line-2);
+  background: var(--ink);
+  color: #fff;
+  border-color: var(--ink);
 }
 .status-pill.is-admin {
   background: var(--ink);
@@ -727,8 +761,16 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.recent-empty { padding: 32px 16px; text-align: center; }
-.recent-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
+/* 空态只留一行安静小字，不再用标记 + 居中占掉半屏 */
+.recent-empty {
+  margin: 0;
+  padding: 20px 0;
+  border: 1px dashed var(--line-2);
+  font-size: 13px;
+  letter-spacing: .02em;
+  text-align: center;
+  color: var(--ink-mute);
+}
 .action-error {
   margin: 16px 0 0;
   padding: 12px 16px;
@@ -754,9 +796,11 @@ onBeforeUnmount(() => {
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .f-keyword, .f-status, .f-role { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-primary, .filter-actions .btn-ghost { flex: 1; }
+  .f-keyword { flex: 1 1 100%; max-width: none; }
+  .f-status, .f-role { flex: 1 1 100%; width: 100%; }
+  .filter-actions { margin-left: 0; }
+  .filter-btn,
+  .filter-toggle { flex: 1 1 0; padding: 0 12px; }
   .page-head { align-items: flex-start; gap: 16px; padding-top: 0; }
   .page-count { padding-left: 0; border-left: 0; }
 }
