@@ -259,7 +259,7 @@ onUnmounted(stopPolling)
         </div>
       </PageState>
 
-      <el-dialog v-model="dialog" title="创建定向发券任务" width="520px" :close-on-click-modal="false">
+      <el-dialog v-model="dialog" title="创建定向发券任务" width="min(520px, 92vw)" :close-on-click-modal="false">
         <el-form label-position="top">
           <el-form-item label="定向券">
             <el-select v-model="form.templateId" placeholder="选择一张定向券" style="width:100%">

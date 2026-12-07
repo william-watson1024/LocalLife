@@ -223,7 +223,7 @@ onMounted(() => {
         </div>
       </PageState>
 
-      <el-dialog v-model="createVisible" title="新增店员" width="460px" :close-on-click-modal="false">
+      <el-dialog v-model="createVisible" title="新增店员" width="min(460px, 92vw)" :close-on-click-modal="false">
         <el-form class="ms-form" label-position="top" @submit.prevent="submitCreate">
           <el-form-item label="姓名">
             <el-input v-model="createForm.name" maxlength="32" show-word-limit
@@ -255,7 +255,7 @@ onMounted(() => {
         </template>
       </el-dialog>
 
-      <el-dialog v-model="resetVisible" title="重置密码" width="420px" :close-on-click-modal="false">
+      <el-dialog v-model="resetVisible" title="重置密码" width="min(420px, 92vw)" :close-on-click-modal="false">
         <p class="ms-reset-target">为「{{ resetTarget?.name }}」设置新密码</p>
         <el-form class="ms-form" label-position="top" @submit.prevent="submitReset">
           <el-form-item label="新密码">

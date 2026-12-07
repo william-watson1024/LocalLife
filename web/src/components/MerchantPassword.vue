@@ -65,7 +65,7 @@ async function submit() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="修改密码" width="420px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" title="修改密码" width="min(420px, 92vw)" :close-on-click-modal="false">
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top"
              @submit.prevent="submit">
       <el-form-item label="原密码" prop="oldPassword">

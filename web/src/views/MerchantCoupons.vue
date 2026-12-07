@@ -257,7 +257,7 @@ onMounted(() => {
         </div>
       </PageState>
 
-      <el-dialog v-model="dialog" title="新建优惠券" width="560px" :close-on-click-modal="false">
+      <el-dialog v-model="dialog" title="新建优惠券" width="min(560px, 92vw)" :close-on-click-modal="false">
         <el-form class="mc-form" label-position="top" @submit.prevent="submit">
           <el-form-item label="券名称">
             <el-input v-model="form.title" maxlength="64" show-word-limit

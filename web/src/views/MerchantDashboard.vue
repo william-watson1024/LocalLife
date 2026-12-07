@@ -195,7 +195,7 @@ onMounted(() => {
                   <td class="md-qty">× {{ r.quantity }}</td>
                   <td class="md-amount">¥{{ money(r.payAmount) }}</td>
                   <td class="md-mono">{{ codeText(r.voucherCode) }}</td>
-                  <td>{{ r.staffName || '—' }}</td>
+                  <td class="md-staff">{{ r.staffName || '—' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -316,6 +316,8 @@ onMounted(() => {
   white-space: nowrap;
 }
 .md-product { min-width: 170px; line-height: 1.6; }
+/* 店员姓名短，窄屏下别被压成一字一行把整行撑高 */
+.md-staff { white-space: nowrap; }
 .md-qty { white-space: nowrap; color: var(--text-2); }
 .md-amount {
   font-family: var(--font-serif);

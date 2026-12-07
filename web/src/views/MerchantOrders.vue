@@ -228,7 +228,7 @@ onMounted(() => {
 
       <el-drawer v-model="drawer" title="订单详情" size="min(460px, 92vw)">
         <div v-loading="detailLoading" style="min-height:120px">
-          <el-descriptions v-if="detail" :column="1" border>
+          <el-descriptions v-if="detail" :column="1" border label-width="88px">
             <el-descriptions-item label="订单号">{{ detail.orderNo }}</el-descriptions-item>
             <el-descriptions-item label="套餐">{{ detail.productTitle }}</el-descriptions-item>
             <el-descriptions-item label="数量">{{ detail.quantity }}</el-descriptions-item>
@@ -359,6 +359,9 @@ onMounted(() => {
 .mo-dim { color: var(--text-3); }
 .mo-more { text-align: center; margin-top: 24px; }
 .mo-detail-amount { font-family: var(--font-serif); font-size: 21px; color: var(--gold-4); }
+/* 抽屉很窄时描述表的标签列会被压成两行（「下单/时间」），锁成单行让值列让位 */
+:deep(.el-descriptions__label) { white-space: nowrap; }
+:deep(.el-descriptions__content) { overflow-wrap: anywhere; }
 
 .mo-items {
   margin-top: 18px;

@@ -225,7 +225,7 @@ onMounted(() => {
         </div>
       </PageState>
 
-      <el-dialog v-model="dialog" :title="dialogTitle" width="560px" :close-on-click-modal="false">
+      <el-dialog v-model="dialog" :title="dialogTitle" width="min(560px, 92vw)" :close-on-click-modal="false">
         <el-form class="mp-form" label-position="top" @submit.prevent="submit">
           <el-form-item label="菜名">
             <el-input v-model="form.title" maxlength="64" show-word-limit
