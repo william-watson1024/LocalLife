@@ -7,12 +7,14 @@ import PageState from '../components/PageState.vue'
 /**
  * 售后工单状态：0 待处理 / 1 处理中 / 2 已解决 / 3 已关闭。
  * 这里只维护工单本身的状态和回复，订单状态、退款状态仍由退款流程负责。
+ * 色阶统一走共享 .status-pill：status-10 荧光绿＝待办，status-20 黑底＝已解决，
+ * status-30 灰字＝已关闭，留白＝处理中。
  */
 const TICKET_STATUS = {
-  0: { text: '待处理', cls: 'is-pending' },
-  1: { text: '处理中', cls: 'is-processing' },
-  2: { text: '已解决', cls: 'is-resolved' },
-  3: { text: '已关闭', cls: 'is-closed' }
+  0: { text: '待处理', cls: 'status-10' },
+  1: { text: '处理中', cls: '' },
+  2: { text: '已解决', cls: 'status-20' },
+  3: { text: '已关闭', cls: 'status-30' }
 }
 
 const TICKET_TYPE = {
@@ -232,15 +234,13 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">售后工单</span>
-      </h1>
-      <p class="hero-sub">
-        查看用户提交的退款问题/其他诉求，更新工单状态并回复用户；这里只处理工单，不会改变订单或退款状态。
+    <header class="page-head">
+      <p class="eyebrow">售后工单<template v-if="total"> · {{ total }} 条</template></p>
+      <h1 class="page-title">平台<span class="accent-text">售后工单</span></h1>
+      <p class="page-sub">
+        查看用户提交的退款问题、其他诉求，更新工单状态并回复用户；这里只处理工单，不会改变订单或退款状态。
       </p>
-    </section>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="status" class="f-status" placeholder="全部状态">
@@ -252,7 +252,7 @@ onMounted(load)
                 placeholder="工单号 / 订单号 / 原因" clearable @keyup.enter="search" />
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -266,7 +266,7 @@ onMounted(load)
     <div v-if="error && !list.length && !loading" class="tickets-error panel">
       <p class="tickets-error-title">售后工单加载失败</p>
       <p class="tickets-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="暂无售后工单">
@@ -294,7 +294,7 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="类型" width="82">
+          <el-table-column label="类型" width="86">
             <template #default="{ row }">
               <span class="type-tag" :class="{ 'is-refund': row.type === 'REFUND' }">
                 {{ typeText(row.type) }}
@@ -308,7 +308,7 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="95">
+          <el-table-column label="状态" width="94">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">
                 {{ statusText(row.status) }}
@@ -316,11 +316,11 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="150">
+          <el-table-column label="创建时间" width="158">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="64" fixed="right">
+          <el-table-column label="操作" width="76" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
@@ -407,7 +407,7 @@ onMounted(load)
             <p v-if="saveError" class="action-error">{{ saveError }}</p>
 
             <div class="process-actions">
-              <button class="btn-gold" :disabled="saving" @click="save">
+              <button class="btn-primary" :disabled="saving" @click="save">
                 {{ saving ? '保存中…' : '保存处理' }}
               </button>
               <span class="dim">只更新工单状态和回复，不会改变订单或退款状态。</span>
@@ -416,7 +416,7 @@ onMounted(load)
         </template>
 
         <div v-else-if="!detailLoading" class="detail-empty">
-          <span>◇</span>
+          <span class="detail-empty-mark" aria-hidden="true"></span>
           <p>暂无工单详情</p>
         </div>
       </div>
@@ -425,94 +425,119 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
 }
-.f-status { flex: 0 0 140px; width: 140px; }
-.f-keyword { flex: 0 0 250px; width: 250px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.f-status { flex: 0 0 148px; width: 148px; }
+.f-keyword { flex: 1 1 250px; max-width: 420px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
-.table-wrap { overflow-x: auto; }
-.table-wrap .btn-ghost { white-space: nowrap; }
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
 .mono {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
-  letter-spacing: .02em;
-  color: var(--text-2);
+  font-size: 13px;
+  color: var(--ink-soft);
   white-space: nowrap;
 }
 .merchant-name {
-  font-family: var(--font-serif);
-  font-size: 14px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
   line-height: 1.5;
-  letter-spacing: .02em;
-}
-.type-tag {
-  font-size: 12px;
-  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.type-tag.is-refund { color: var(--gold-4); }
+.type-tag {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-mute);
+  white-space: nowrap;
+}
+.type-tag.is-refund { color: var(--ink); }
 .reason {
   display: block;
   max-width: 260px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-2);
-}
-.status-pill.is-pending {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .10);
-}
-.status-pill.is-processing {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .05);
-  border-color: rgba(217, 182, 78, .24);
-}
-.status-pill.is-resolved {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .10);
-  border-color: rgba(127, 174, 106, .30);
-}
-.status-pill.is-closed {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  color: var(--ink-soft);
 }
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 8px 16px;
+  border: 1.5px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.tickets-error { padding: 44px 28px; text-align: center; }
-.tickets-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
-}
-.tickets-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.tickets-error { padding: 48px 28px; text-align: center; }
+.tickets-error-title { margin: 0; font-size: 22px; }
+.tickets-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 /* ---------- 详情抽屉 ---------- */
@@ -520,52 +545,60 @@ onMounted(load)
 .drawer-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .ticket-no {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 14px;
-  letter-spacing: .04em;
-  color: var(--text-1);
+  font-size: 15px;
+  color: var(--ink);
   word-break: break-all;
 }
 .detail-block {
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+  margin-top: 20px;
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
+  background: #fff;
 }
 .detail-block h3,
 .process-block h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
+  margin: 0 0 8px;
+  font-size: 16px;
 }
 .reason-full,
 .reply-full {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.8;
-  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--ink-soft);
   white-space: pre-wrap;
   word-break: break-word;
 }
-.reply-full { color: var(--text-1); }
+.reply-full { color: var(--ink); }
 .reply-time {
-  margin: 10px 0 0;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  color: var(--text-3);
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
-.empty-text { margin: 0; font-size: 12.5px; color: var(--text-3); }
+.empty-text { margin: 0; font-size: 14px; color: var(--ink-mute); }
 .process-block {
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 2px solid var(--ink);
+}
+/* 抽屉里的表单控件也用方角黑描边，和筛选区同一种语言 */
+.process-block :deep(.el-input__wrapper),
+.process-block :deep(.el-select__wrapper),
+.process-block :deep(.el-textarea__inner) {
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.process-block :deep(.el-input__wrapper.is-focus),
+.process-block :deep(.el-select__wrapper.is-focused),
+.process-block :deep(.el-textarea__inner:focus) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
 }
 .process-actions {
   display: flex;
@@ -575,23 +608,47 @@ onMounted(load)
   margin-top: 4px;
 }
 .action-error {
-  margin: 0 0 14px;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  border: 1.5px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
 .detail-error { padding: 36px 0; text-align: center; }
-.detail-error p { margin: 0 0 14px; font-size: 12.5px; color: #e6a5a3; }
-.detail-empty { padding: 46px 0; text-align: center; }
-.detail-empty span { font-size: 30px; opacity: .35; }
-.detail-empty p { margin: 12px 0 0; font-size: 11.5px; letter-spacing: .16em; color: var(--text-3); }
+.detail-error p { margin: 0 0 16px; font-size: 14px; color: var(--danger); }
+.detail-empty { padding: 48px 0; text-align: center; }
+.detail-empty-mark {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: 0 auto;
+  border: 1.5px solid var(--ink);
+  transform: rotate(45deg);
+}
+.detail-empty p {
+  margin: 16px 0 0;
+  font-size: 14px;
+  color: var(--ink-mute);
+}
 
 @media (max-width: 900px) {
-  .f-status, .f-keyword { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .f-status, .f-keyword { flex: 1 1 100%; width: 100%; max-width: none; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，工单号被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 </style>

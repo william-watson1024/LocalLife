@@ -47,24 +47,27 @@ function active(path) {
 </script>
 
 <template>
-  <nav ref="nav" class="admin-tabs">
+  <nav ref="nav" class="admin-tabs" aria-label="管理端导航">
     <router-link v-for="tab in visibleTabs" :key="tab.path" :to="tab.path"
-                 class="admin-tab" :class="{ active: active(tab.path) }">
+                 class="admin-tab" :class="{ active: active(tab.path) }"
+                 :aria-current="active(tab.path) ? 'page' : undefined">
       {{ tab.label }}
     </router-link>
   </nav>
 </template>
 
 <style scoped>
-/* 15 个 tab 在窄屏折行会把页头撑到 300px+，改成单行横向滚动（激活项自动滚入视野） */
+/* 黑板上的导航：默认白字细描边，选中荧光绿底黑字。
+   15 个 tab 在窄屏折行会把页头撑到 300px+，保持单行横向滚动（激活项自动滚入视野）。 */
 .admin-tabs {
   display: flex;
   min-width: 0;
   flex: 1 1 100%;
   flex-wrap: nowrap;
-  gap: 6px;
+  align-items: center;
+  gap: 4px;
   margin: 0;
-  padding-bottom: 1px;
+  padding: 4px 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -72,19 +75,34 @@ function active(path) {
 .admin-tabs::-webkit-scrollbar { display: none; }
 .admin-tab {
   flex: 0 0 auto;
-  padding: 7px 14px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, .18);
   border-radius: 999px;
-  font-size: 12px;
-  letter-spacing: .08em;
-  color: var(--text-2);
-  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: rgba(255, 255, 255, .68);
+  text-decoration: none;
   white-space: nowrap;
-  transition: color .2s ease, border-color .2s ease, background .2s ease;
+  transition: color .16s ease, border-color .16s ease, background .16s ease;
 }
-.admin-tab:hover { color: var(--gold-4); border-color: var(--line-2); }
+.admin-tab:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, .55);
+  background: rgba(255, 255, 255, .10);
+}
 .admin-tab.active {
-  color: var(--gold-4);
-  border-color: var(--line-2);
-  background: rgba(201, 162, 39, .08);
+  color: var(--ink);
+  border-color: var(--lime);
+  background: var(--lime);
+  font-weight: 800;
+}
+.admin-tabs :focus-visible { outline-color: var(--lime); }
+
+/* 1024–1180 收窄内边距，让 15 个 tab 仍能一屏放完，不靠横向滚动 */
+@media (max-width: 1180px) {
+  .admin-tabs { gap: 4px; }
+  .admin-tab { padding: 8px 8px; }
 }
 </style>

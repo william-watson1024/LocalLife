@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '../api'
 import PageState from '../components/PageState.vue'
@@ -58,6 +58,13 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const actionError = ref('')
 let detailSeq = 0
+
+// 窄屏把 ID/手机号/昵称/状态压成一列，避免固定操作列把昵称和状态挡掉
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
 
 const isAdminRow = (u) => u?.isAdmin === true || u?.isAdmin === 1
 const displayName = (u) => u?.nickname || u?.phoneMasked || (u?.userId != null ? '用户 #' + u.userId : '用户')
@@ -248,20 +255,33 @@ const statItems = computed(() => {
   ]
 })
 
-onMounted(load)
+onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
+  load()
+})
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">用户</span>
-      </h1>
-      <p class="hero-sub">
-        查看用户资料与消费概览；禁用后该用户无法登录和下单，管理员账号只读。
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-title">平台<span class="accent-text">用户</span></h1>
+        <p class="page-desc">
+          查看用户资料与消费概览；禁用后该用户无法登录和下单，管理员账号只读。
+        </p>
+      </div>
+      <p v-if="total" class="page-count" aria-label="用户总数">
+        <strong>{{ total }}</strong><span>位用户</span>
       </p>
-    </section>
+    </header>
 
     <div class="filters panel">
       <el-input v-model="keywordInput" class="f-keyword" placeholder="手机号 / 昵称"
@@ -278,7 +298,7 @@ onMounted(load)
       </el-select>
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -290,13 +310,45 @@ onMounted(load)
     </p>
 
     <div v-if="error && !list.length && !loading" class="users-error panel">
+      <span class="state-mark" aria-hidden="true"></span>
       <p class="users-error-title">用户加载失败</p>
       <p class="users-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的用户">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="用户" min-width="0">
+            <template #default="{ row }">
+              <div class="user-cell">
+                <span class="user-cell-head">
+                  <span class="nickname">{{ displayName(row) }}</span>
+                  <span class="status-pill" :class="statusCls(row.status)">
+                    {{ statusText(row.status) }}
+                  </span>
+                  <span v-if="isAdminRow(row)" class="status-pill is-admin">管理员</span>
+                </span>
+                <span class="user-cell-meta dim">{{ row.phoneMasked || '—' }} · #{{ row.userId }}</span>
+                <span class="user-cell-meta dim">注册 {{ fmt(row.createdAt) }}</span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="124">
+            <template #default="{ row }">
+              <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button v-if="!isAdminRow(row)" class="btn-text"
+                      :class="{ danger: row.status !== 1 }"
+                      :disabled="updatingId !== null" @click="toggleStatus(row)">
+                {{ row.status === 1 ? '启用' : '禁用' }}
+              </button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
           <el-table-column label="ID" width="80">
             <template #default="{ row }"><span class="mono">#{{ row.userId }}</span></template>
@@ -353,7 +405,7 @@ onMounted(load)
     </div>
 
     <el-drawer v-model="drawer" :title="activeUserId ? '用户详情 · #' + activeUserId : '用户详情'"
-               size="min(720px, 94vw)" @closed="closeDetail">
+               size="min(720px, 94vw)" class="admin-user-drawer" @closed="closeDetail">
       <div v-loading="detailLoading" class="drawer-body">
         <div v-if="detailError" class="detail-error">
           <p>{{ detailError }}</p>
@@ -409,10 +461,10 @@ onMounted(load)
                     <span class="recent-product">{{ row.productTitle || '—' }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="实付" width="85">
+                <el-table-column label="实付" width="90" align="right">
                   <template #default="{ row }"><span class="amount">{{ amountText(row.payAmount) }}</span></template>
                 </el-table-column>
-                <el-table-column label="状态" width="85">
+                <el-table-column label="状态" width="88">
                   <template #default="{ row }">
                     <span class="status-pill" :class="orderStatusCls(row.orderStatus)">
                       {{ orderStatusText(row.orderStatus) }}
@@ -425,7 +477,7 @@ onMounted(load)
               </el-table>
             </div>
             <div v-else class="recent-empty">
-              <span>◇</span>
+              <span class="state-mark" aria-hidden="true"></span>
               <p>暂无最近订单</p>
             </div>
           </section>
@@ -445,7 +497,7 @@ onMounted(load)
         </template>
 
         <div v-else-if="!detailLoading" class="detail-empty">
-          <span>◇</span>
+          <span class="state-mark" aria-hidden="true"></span>
           <p>暂无用户详情</p>
         </div>
       </div>
@@ -454,14 +506,57 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+/* ---------- 页头 ---------- */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 8px 0 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-head-main { min-width: 0; }
+.page-title {
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -.01em;
+}
+.page-desc {
+  max-width: 760px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+.page-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  border-left: 2px solid var(--ink);
+  white-space: nowrap;
+}
+.page-count strong {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.page-count span { font-size: 13px; color: var(--ink-mute); }
+
+/* ---------- 筛选 ---------- */
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  gap: 12px;
+  margin: 24px 0 16px;
+  padding: 16px;
 }
 .f-keyword { flex: 0 0 220px; width: 220px; }
 .f-status { flex: 0 0 130px; width: 130px; }
@@ -469,65 +564,92 @@ onMounted(load)
 .filter-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filters .btn-primary,
+.filters .btn-ghost { padding: 4px 16px; font-size: 14px; }
+
+/* ---------- 表格 ---------- */
 .table-wrap { overflow-x: auto; }
 .table-wrap .btn-ghost { white-space: nowrap; }
-.table-wrap .btn-ghost + .btn-ghost { margin-left: 8px; }
+.table-wrap .btn-text + .btn-text { margin-left: 8px; }
+.table-wrap .btn-text.danger { color: var(--danger); }
+.table-wrap .btn-text[disabled] { opacity: .4; cursor: not-allowed; }
 .mono {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+  color: var(--ink-soft);
   white-space: nowrap;
 }
 .nickname {
-  font-family: var(--font-serif);
-  font-size: 14px;
-  letter-spacing: .02em;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: .01em;
 }
+
+/* 窄屏用户卡：昵称/状态、手机号/ID、注册时间压成一列 */
+.user-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+.user-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.user-cell-meta { font-size: 12px; line-height: 1.5; }
 .status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
+  background: var(--lime);
+  color: var(--ink);
+  border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  color: var(--ink-mute);
+  background: #fff;
+  border-color: var(--line-2);
 }
 .status-pill.is-admin {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .08);
-  border-color: rgba(217, 182, 78, .28);
+  background: var(--ink);
+  color: var(--lime);
+  border-color: var(--ink);
 }
-.btn-ghost.is-danger { color: var(--danger); border-color: rgba(217, 83, 79, .35); }
-.btn-ghost.is-danger:hover { background: rgba(217, 83, 79, .08); border-color: var(--danger); }
+.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
+.btn-ghost.is-danger:hover { background: var(--danger); color: #fff; }
 .btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+
+/* ---------- 状态 / 错误 ---------- */
+.state-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink);
+  background: var(--lime);
+}
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
 }
-.users-error { padding: 44px 28px; text-align: center; }
-.users-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
-}
-.users-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.users-error { padding: 48px 24px; text-align: center; }
+.users-error-title { margin: 20px 0 0; font-size: 20px; letter-spacing: .02em; }
+.users-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 /* ---------- 详情抽屉 ---------- */
@@ -535,51 +657,64 @@ onMounted(load)
 .drawer-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .drawer-name {
-  font-family: var(--font-serif);
-  font-size: 22px;
-  letter-spacing: .04em;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: .01em;
 }
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 0 18px;
+  gap: 12px;
+  margin: 0 0 24px;
 }
 .stat-cell {
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .02);
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  background: #fff;
 }
 .stat-label {
   display: block;
-  font-size: 10.5px;
-  letter-spacing: .1em;
-  color: var(--text-3);
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: var(--ink-mute);
   white-space: nowrap;
 }
 .stat-value {
   display: block;
   margin-top: 8px;
-  font-family: var(--font-serif);
-  font-size: 22px;
+  font-family: var(--font-sans);
+  font-size: 28px;
+  font-weight: 800;
   line-height: 1.1;
-  color: var(--gold-4);
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
-.recent-block { margin-top: 20px; }
-.recent-block h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
+.drawer-body :deep(.el-descriptions__label) {
+  width: 96px;
+  color: var(--ink-mute) !important;
   font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
 }
-.recent-table { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.drawer-body :deep(.el-descriptions__content) {
+  color: var(--ink) !important;
+  font-size: 14px;
+}
+.drawer-body :deep(.el-descriptions__cell) { border-color: var(--line) !important; }
+
+.recent-block { margin-top: 24px; }
+.recent-block h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: .02em;
+}
+.recent-table { border: 2px solid var(--ink); overflow: hidden; }
 .recent-product {
   display: block;
   max-width: 180px;
@@ -587,40 +722,64 @@ onMounted(load)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.amount { font-family: var(--font-serif); color: var(--gold-4); white-space: nowrap; }
-.recent-empty { padding: 26px 0; text-align: center; }
-.recent-empty span { font-size: 24px; opacity: .35; }
-.recent-empty p { margin: 8px 0 0; font-size: 11.5px; letter-spacing: .14em; color: var(--text-3); }
+.amount {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recent-empty { padding: 32px 16px; text-align: center; }
+.recent-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
 .action-error {
-  margin: 14px 0 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
 }
 .drawer-actions {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-top: 20px;
+  margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--ink);
 }
-.detail-error { padding: 36px 0; text-align: center; }
-.detail-error p { margin: 0 0 14px; font-size: 12.5px; color: #e6a5a3; }
-.detail-empty { padding: 46px 0; text-align: center; }
-.detail-empty span { font-size: 30px; opacity: .35; }
-.detail-empty p { margin: 12px 0 0; font-size: 11.5px; letter-spacing: .16em; color: var(--text-3); }
+.detail-error { padding: 40px 0; text-align: center; }
+.detail-error p { margin: 0 0 16px; font-size: 14px; color: var(--danger); }
+.detail-empty { padding: 48px 0; text-align: center; }
+.detail-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
 
+/* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
   .f-keyword, .f-status, .f-role { flex: 1 1 100%; width: 100%; }
   .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .filter-actions .btn-primary, .filter-actions .btn-ghost { flex: 1; }
+  .page-head { align-items: flex-start; gap: 16px; padding-top: 0; }
+  .page-count { padding-left: 0; border-left: 0; }
 }
 @media (max-width: 560px) {
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+</style>
+
+<!-- 抽屉被 teleport 到 body，根节点样式不能走 scoped -->
+<style>
+.admin-user-drawer { background: #fff; }
+.admin-user-drawer .el-drawer__header {
+  margin: 0;
+  padding: 20px 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.admin-user-drawer .el-drawer__title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.admin-user-drawer .el-drawer__close-btn,
+.admin-user-drawer .el-drawer__headerbtn { color: var(--ink); }
+.admin-user-drawer .el-drawer__body { padding: 24px; }
 </style>

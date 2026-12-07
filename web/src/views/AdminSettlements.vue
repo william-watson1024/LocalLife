@@ -10,9 +10,11 @@ const STATUS_OPTIONS = [
   { value: 1, label: '已打款' }
 ]
 
+// 状态色阶统一走共享 .status-pill：status-10 荧光绿＝需要处理，
+// status-30 灰字＝已结束。
 const STATUS = {
   0: { text: '待打款', cls: 'status-10' },
-  1: { text: '已打款', cls: 'status-20' }
+  1: { text: '已打款', cls: 'status-30' }
 }
 
 const merchantId = ref('')
@@ -52,6 +54,8 @@ const generating = ref(false)
 const money = (v) => Number(v || 0).toFixed(2)
 const dayText = (v) => (v ? String(v).slice(0, 10) : '—')
 const fmt = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '—')
+/** 状态格里的打款时间只留「月-日 时:分」，完整时间放 title */
+const paidShort = (t) => (t ? String(t).replace('T', ' ').slice(5, 16) : '')
 
 const selectedTotal = computed(() => selectedRows.value.reduce(
   (sum, row) => sum + Number(row.netAmount || 0),
@@ -435,15 +439,13 @@ onUnmounted(() => {
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">结算</span>
-      </h1>
-      <p class="hero-sub">
+    <header class="page-head">
+      <p class="eyebrow">结算账单<template v-if="total"> · {{ total }} 笔</template></p>
+      <h1 class="page-title">平台<span class="accent-text">结算</span></h1>
+      <p class="page-sub">
         按核销日归集的商家结算账单；这里只记录账单与打款状态，不做真实分账或资金划转。
       </p>
-    </section>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="merchantId" class="f-merchant" filterable remote clearable
@@ -458,8 +460,10 @@ onUnmounted(() => {
                    :label="s.label" :value="s.value" />
       </el-select>
 
-      <el-date-picker v-model="periodDate" class="f-date" type="date"
-                      value-format="YYYY-MM-DD" placeholder="结算日" clearable />
+      <div class="f-date">
+        <el-date-picker v-model="periodDate" type="date" style="width:100%"
+                        value-format="YYYY-MM-DD" placeholder="结算日" clearable />
+      </div>
 
       <div class="filter-actions">
         <span v-if="exporting" class="export-status" role="status" aria-live="polite">
@@ -474,7 +478,7 @@ onUnmounted(() => {
           {{ exporting ? '导出中…' : '导出' }}
         </button>
         <button class="btn-ghost" @click="openGenerate">补生成账单</button>
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -486,7 +490,7 @@ onUnmounted(() => {
           已选 <strong>{{ selectedRows.length }}</strong> 条待打款
           <template v-if="selectedRows.length"> · 合计应结 ¥{{ money(selectedTotal) }}</template>
         </span>
-        <button class="btn-ghost btn-sm" :disabled="batchPaying || payingId !== null"
+        <button class="btn-ghost" :disabled="batchPaying || payingId !== null"
                 @click="payBatch">
           {{ batchPaying ? '批量打款中…' : '批量打款' + (selectedRows.length ? `（${selectedRows.length}）` : '') }}
         </button>
@@ -497,49 +501,51 @@ onUnmounted(() => {
                   @selection-change="onSelectionChange">
           <el-table-column type="selection" width="46" :selectable="canSelect" />
 
-          <el-table-column label="商家" min-width="160">
+          <el-table-column label="商家" min-width="150">
             <template #default="{ row }">
               <div class="merchant-name">{{ merchantText(row) }}</div>
               <div class="dim">#{{ row.merchantId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="结算日" width="110">
+          <el-table-column label="结算日" width="96">
             <template #default="{ row }">{{ dayText(row.periodDate) }}</template>
           </el-table-column>
 
-          <el-table-column label="核销笔数" width="100">
+          <el-table-column label="核销笔数" width="86" align="right">
             <template #default="{ row }">{{ row.orderCount }} 笔</template>
           </el-table-column>
 
-          <el-table-column label="核销金额" width="110">
+          <el-table-column label="核销金额" width="100" align="right">
             <template #default="{ row }"><span class="amount">¥{{ money(row.grossAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="佣金" min-width="110">
+          <el-table-column label="佣金" min-width="96" align="right">
             <template #default="{ row }">
               <div>{{ percent(row.commissionRate) }}</div>
               <div class="dim">−¥{{ money(row.commissionAmount) }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="应结金额" width="110">
+          <el-table-column label="应结金额" width="100" align="right">
             <template #default="{ row }"><span class="amount">¥{{ money(row.netAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <!-- 打款时间并进状态格：单独一列会把 1024 档的表格撑出横向滚动 -->
+          <el-table-column label="状态" width="112">
             <template #default="{ row }">
-              <span class="status-pill" :class="STATUS[row.status]?.cls">
-                {{ STATUS[row.status]?.text || row.status }}
-              </span>
+              <div class="status-cell">
+                <span class="status-pill" :class="STATUS[row.status]?.cls">
+                  {{ STATUS[row.status]?.text || row.status }}
+                </span>
+                <span v-if="row.paidAt" class="paid-date" :title="fmt(row.paidAt)">
+                  {{ paidShort(row.paidAt) }}
+                </span>
+              </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="打款时间" width="170">
-            <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
-          </el-table-column>
-
-          <el-table-column label="操作" width="110" fixed="right">
+          <el-table-column label="操作" width="124" fixed="right">
             <template #default="{ row }">
               <button v-if="row.status === 0" class="btn-ghost btn-sm"
                       :disabled="payingId !== null || batchPaying" @click="pay(row)">标记已打款</button>
@@ -566,7 +572,7 @@ onUnmounted(() => {
       <template #footer>
         <div class="gen-actions">
           <button class="btn-ghost" :disabled="generating" @click="generateVisible = false">取消</button>
-          <button class="btn-gold" :disabled="!generateDate || generating" @click="generate">
+          <button class="btn-primary" :disabled="!generateDate || generating" @click="generate">
             {{ generating ? '生成中…' : '开始生成' }}
           </button>
         </div>
@@ -576,39 +582,70 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
 }
 .f-merchant { flex: 0 0 240px; width: 240px; }
-.f-status { flex: 0 0 140px; width: 140px; }
-.f-date { flex: 0 0 170px; width: 170px; }
+.f-status { flex: 0 0 148px; width: 148px; }
+.f-date { flex: 0 0 172px; width: 172px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 16px; }
+
 .export-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
-  font-size: 12px;
-  letter-spacing: .04em;
-  color: var(--text-3);
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 .export-status-error { color: var(--danger); }
 .export-error-text {
-  max-width: 260px;
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -619,68 +656,104 @@ onUnmounted(() => {
   border: 0;
   background: none;
   font: inherit;
-  letter-spacing: .04em;
-  color: var(--gold-4);
+  font-weight: 700;
+  color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.export-retry:hover { color: var(--gold-3); }
+.export-retry:hover { background: var(--lime); }
+/* 画成方块而不是圆环：页面里除胶囊外不留圆角 */
 .export-spinner {
   flex: 0 0 auto;
-  width: 12px;
-  height: 12px;
-  border: 1px solid rgba(240, 217, 139, .28);
-  border-top-color: var(--gold-4);
-  border-radius: 50%;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ink);
+  border-top-color: var(--lime);
   animation: export-spin .8s linear infinite;
 }
 @keyframes export-spin { to { transform: rotate(360deg); } }
+
 .table-wrap { overflow: hidden; }
-.table-wrap .btn-ghost { white-space: nowrap; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
 .list-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .selection-hint {
-  font-size: 12px;
-  letter-spacing: .04em;
-  color: var(--text-3);
+  font-size: 14px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
 }
-.selection-hint strong { color: var(--gold-4); font-weight: 600; }
+.selection-hint strong { color: var(--ink); font-weight: 800; }
 .filter-actions .btn-ghost[disabled],
-.list-toolbar .btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.list-toolbar .btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 .merchant-name {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 15px;
-  letter-spacing: .02em;
+  font-weight: 700;
 }
-.amount { font-family: var(--font-serif); color: var(--gold-4); }
+.status-cell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.paid-date {
+  font-size: 13px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.amount {
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .gen-tip {
   margin: 0 0 16px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-2);
+  color: var(--ink-soft);
 }
-.gen-actions { display: flex; justify-content: flex-end; gap: 10px; }
-.gen-actions .btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.gen-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.gen-actions .btn-ghost[disabled],
+.gen-actions .btn-primary[disabled] { opacity: .35; cursor: not-allowed; }
+
 @media (max-width: 760px) {
   .f-merchant, .f-status, .f-date { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  /* 5 个按钮挤在一行会被压成竖排文字（「补生成账单」），改成两列铺满 */
   .filter-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+    margin-left: 0;
+    width: 100%;
   }
-  .filter-actions .btn-gold,
-  .filter-actions .btn-ghost { width: 100%; padding-left: 8px; padding-right: 8px; }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
   .filter-actions > .btn-ghost:last-child { grid-column: 1 / -1; }
   .export-status { grid-column: 1 / -1; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，商家名被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 </style>

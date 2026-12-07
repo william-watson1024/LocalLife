@@ -95,15 +95,13 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        账号<span class="gold-text">设置</span>
-      </h1>
-      <p class="hero-sub">
+    <header class="page-head">
+      <p class="eyebrow">账号</p>
+      <h1 class="page-title">账号<span class="accent-text">设置</span></h1>
+      <p class="page-sub">
         管理端登录态与用户端独立。这里可以查看当前管理员身份、修改登录密码或退出管理端。
       </p>
-    </section>
+    </header>
 
     <div class="profile-grid">
       <section v-loading="loading" class="panel profile-card">
@@ -158,7 +156,7 @@ onMounted(load)
 
         <p v-if="errorText" class="inline-error">{{ errorText }}</p>
 
-        <button class="btn-gold profile-submit" :disabled="saving" @click="submit">
+        <button class="btn-primary profile-submit" :disabled="saving" @click="submit">
           {{ saving ? '保存中…' : '保存新密码' }}
         </button>
       </section>
@@ -175,67 +173,84 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
 .profile-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 18px;
+  gap: 24px;
   align-items: start;
 }
-.profile-card { padding: 22px 24px; }
+.profile-card { padding: 24px; }
 .card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .profile-card h2,
 .logout-card h2 {
-  margin: 0 0 14px;
-  font-size: 18px;
-  letter-spacing: .08em;
+  margin: 0 0 16px;
+  font-size: 22px;
+  letter-spacing: .01em;
 }
 .card-head h2 { margin: 0; }
 .card-sub {
   margin: 0 0 16px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-3);
+  color: var(--ink-mute);
 }
 .mono {
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+  color: var(--ink-soft);
 }
 .role-tag {
-  padding: 2px 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: rgba(201, 162, 39, .08);
-  color: var(--gold-4);
-  font-size: 11px;
-  letter-spacing: .08em;
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1.5px solid var(--ink);
+  background: var(--ink);
+  color: var(--lime);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
 .profile-submit { width: 100%; padding: 12px 22px; }
 .inline-error {
-  margin: 0 0 14px;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  color: #e6a5a3;
-  font-size: 12px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  color: var(--danger);
+  font-size: 14px;
   line-height: 1.6;
 }
 .logout-card {
-  margin-top: 18px;
+  margin-top: 24px;
   padding: 20px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 24px;
 }
 .logout-card h2 { margin-bottom: 6px; }
 .logout-card .card-sub { margin: 0; }

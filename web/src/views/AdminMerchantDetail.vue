@@ -8,15 +8,17 @@ import PageState from '../components/PageState.vue'
 const route = useRoute()
 const router = useRouter()
 
+// 状态色阶统一走共享 .status-pill：status-10 荧光绿＝需注意，
+// status-20 黑底＝强提示，status-30 灰字＝已结束，留空＝中性正常态。
 const PLATFORM_STATUS = {
-  0: { text: '已停用', cls: 'is-off' },
-  1: { text: '正常', cls: 'is-on' }
+  0: { text: '已停用', cls: 'status-20' },
+  1: { text: '正常', cls: '' }
 }
 
 const OPEN_STATUS = {
-  0: { text: '待开业', cls: 'is-pending' },
-  1: { text: '营业中', cls: 'is-on' },
-  2: { text: '停业', cls: 'is-closed' }
+  0: { text: '待开业', cls: 'status-10' },
+  1: { text: '营业中', cls: '' },
+  2: { text: '停业', cls: 'status-30' }
 }
 
 const detail = ref(null)
@@ -78,7 +80,7 @@ const statItems = computed(() => {
     { label: '券模板', value: countText(d.couponTemplateCount) },
     { label: '已支付订单', value: countText(d.paidOrderCount) },
     { label: '已核销订单', value: countText(d.verifiedOrderCount) },
-    { label: 'GMV', value: moneyText(d.gmv), money: true },
+    { label: '成交额', value: moneyText(d.gmv), money: true },
     {
       label: '待打款',
       value: moneyText(d.pendingSettlementAmount),
@@ -204,15 +206,18 @@ onMounted(() => loadDetail())
 
 <template>
   <div class="page">
-    <div class="head-actions">
-      <button class="btn-ghost btn-sm" @click="back">← 返回商家列表</button>
-      <button class="btn-ghost btn-sm" :disabled="loading" @click="refresh">刷新</button>
+    <div class="head-top">
+      <p class="eyebrow">商家 #{{ route.params.id }}</p>
+      <div class="head-actions">
+        <button class="btn-ghost" @click="back">← 返回商家列表</button>
+        <button class="btn-ghost" :disabled="loading" @click="refresh">刷新</button>
+      </div>
     </div>
 
     <div v-if="error && !loading && !detail" class="load-error panel">
       <p class="load-error-title">商家加载失败</p>
       <p class="load-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="loadDetail()">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="loadDetail()">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!detail" empty-text="商家不存在或已删除">
@@ -223,8 +228,8 @@ onMounted(() => loadDetail())
         </p>
 
         <section class="merchant-head panel">
-          <p class="eyebrow">Merchant #{{ detail.id }}</p>
           <h1 class="merchant-title">{{ detail.name }}</h1>
+          <p class="merchant-address">{{ detail.address || '—' }}</p>
 
           <div class="head-pills">
             <span class="status-pill" :class="platformStatus.cls">{{ platformStatus.text }}</span>
@@ -234,10 +239,6 @@ onMounted(() => loadDetail())
           </div>
 
           <dl class="head-meta">
-            <div>
-              <dt>地址</dt>
-              <dd>{{ detail.address || '—' }}</dd>
-            </div>
             <div>
               <dt>电话</dt>
               <dd>{{ detail.phone || '—' }}</dd>
@@ -249,6 +250,10 @@ onMounted(() => loadDetail())
             <div>
               <dt>入驻时间</dt>
               <dd>{{ fmt(detail.createdAt) }}</dd>
+            </div>
+            <div>
+              <dt>商家 ID</dt>
+              <dd>#{{ detail.id }}</dd>
             </div>
           </dl>
         </section>
@@ -298,7 +303,7 @@ onMounted(() => loadDetail())
               </div>
             </div>
             <div class="rate-actions">
-              <button class="btn-gold btn-sm" :disabled="saving || ratePercent === null"
+              <button class="btn-primary btn-sm" :disabled="saving || ratePercent === null"
                       @click="saveCommission">
                 {{ saving ? '保存中…' : '保存佣金率' }}
               </button>
@@ -320,57 +325,62 @@ onMounted(() => loadDetail())
 </template>
 
 <style scoped>
-.head-actions {
+.head-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
-.head-actions .btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.head-actions .btn-ghost { padding: 8px 16px; }
+.head-actions .btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 
-.load-error { padding: 44px 28px; text-align: center; }
-.load-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
-}
-.load-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.load-error { padding: 48px 28px; text-align: center; }
+.load-error-title { margin: 0; font-size: 22px; }
+.load-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 8px 16px;
+  border: 1.5px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
 
-.merchant-head { padding: 26px 28px; }
+.merchant-head { padding: 28px; }
 .merchant-title {
-  margin: 12px 0 16px;
-  font-size: clamp(26px, 3.6vw, 40px);
-  line-height: 1.2;
-  letter-spacing: .04em;
+  margin: 0;
+  font-size: clamp(30px, 3.8vw, 44px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.merchant-address {
+  margin: 8px 0 0;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--ink-mute);
 }
 .head-pills {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
+  margin-top: 16px;
 }
 .head-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 28px;
-  margin: 0;
+  gap: 8px 32px;
+  margin: 24px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
 }
 .head-meta div {
   display: flex;
@@ -379,89 +389,60 @@ onMounted(() => loadDetail())
   min-width: 0;
 }
 .head-meta dt {
-  flex: 0 0 64px;
-  font-size: 10.5px;
-  letter-spacing: .12em;
-  color: var(--text-3);
+  flex: 0 0 72px;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 .head-meta dd {
   margin: 0;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: var(--text-2);
+  color: var(--ink);
   word-break: break-word;
-}
-
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
-}
-.status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
-}
-.status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.status-pill.is-pending {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .08);
-  border-color: rgba(217, 182, 78, .28);
-}
-.status-pill.is-closed {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  font-variant-numeric: tabular-nums;
 }
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  margin-top: 20px;
+  border: 2px solid var(--ink);
+  background: #fff;
 }
 .stat-cell {
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .02);
+  padding: 16px 20px;
+  background: #fff;
+  box-shadow: inset -1px -1px 0 var(--line);
 }
 .stat-label {
   display: block;
-  font-size: 10.5px;
-  letter-spacing: .12em;
-  color: var(--text-3);
+  font-size: 13px;
+  color: var(--ink-mute);
   white-space: nowrap;
 }
 .stat-value {
   display: block;
   margin-top: 8px;
-  font-family: var(--font-serif);
-  font-size: 22px;
+  font-size: 24px;
+  font-weight: 800;
   line-height: 1.15;
-  color: var(--gold-4);
+  letter-spacing: -.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
   word-break: break-all;
 }
-.stat-value.is-money { font-size: 20px; }
+.stat-value.is-money { font-size: 22px; }
 .stat-note {
   display: block;
-  margin-top: 5px;
-  font-size: 11px;
-  color: var(--text-3);
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 
 .commission {
   margin-top: 24px;
-  padding: 22px 24px;
+  padding: 24px;
 }
 .commission-head {
   display: flex;
@@ -470,44 +451,41 @@ onMounted(() => loadDetail())
   gap: 16px;
   flex-wrap: wrap;
 }
-.commission-title { margin: 0; font-size: 17px; letter-spacing: .04em; }
+.commission-title { margin: 0; font-size: 22px; }
 .commission-sub {
-  margin: 7px 0 0;
-  font-size: 12px;
+  margin: 8px 0 0;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-3);
+  color: var(--ink-mute);
 }
 .rate-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
+  gap: 1px;
+  margin-top: 20px;
+  border: 1.5px solid var(--line-2);
+  background: var(--line);
 }
-.rate-cell {
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .02);
-}
+.rate-cell { padding: 16px 20px; background: #fff; }
 .rate-label {
   display: block;
-  font-size: 10.5px;
-  letter-spacing: .12em;
-  color: var(--text-3);
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 .rate-value {
   display: block;
   margin-top: 8px;
-  font-family: var(--font-serif);
-  font-size: 24px;
+  font-size: 26px;
+  font-weight: 800;
   line-height: 1.1;
-  color: var(--text-1);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 .rate-hint {
   display: block;
-  margin-top: 5px;
-  font-size: 11px;
-  color: var(--text-3);
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 
 .rate-editor {
@@ -516,38 +494,48 @@ onMounted(() => loadDetail())
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  margin-top: 20px;
-  padding-top: 18px;
+  margin-top: 24px;
+  padding-top: 20px;
   border-top: 1px solid var(--line);
 }
 .rate-field { display: flex; flex-direction: column; gap: 8px; }
 .rate-editor-label {
-  font-size: 10.5px;
-  letter-spacing: .12em;
-  color: var(--text-3);
+  font-size: 13px;
+  color: var(--ink-mute);
 }
 .rate-control { display: flex; align-items: center; gap: 8px; }
 /* 160px 装不下「跟随全局（10%）」这个占位文案，会被 +/− 按钮压住 */
-.rate-input { width: 210px; }
-.rate-unit { font-size: 13px; color: var(--text-2); }
-.rate-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rate-input { width: 208px; }
+.rate-control :deep(.el-input__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.rate-control :deep(.el-input__wrapper.is-focus) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.rate-unit { font-size: 14px; color: var(--ink-mute); }
+.rate-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rate-actions .btn-sm { padding: 8px 16px; font-size: 14px; }
 .rate-actions .btn-ghost[disabled],
-.rate-actions .btn-gold[disabled] { opacity: .4; cursor: not-allowed; }
+.rate-actions .btn-primary[disabled] { opacity: .35; cursor: not-allowed; }
 .rate-tip {
   margin: 16px 0 0;
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.8;
-  color: var(--text-3);
+  color: var(--ink-mute);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 760px) {
+  .merchant-head { padding: 20px; }
   .head-meta { grid-template-columns: 1fr; }
-  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 620px) {
-  .stat-grid { grid-template-columns: 1fr; }
   .rate-grid { grid-template-columns: 1fr; }
   .rate-editor { flex-direction: column; align-items: stretch; }
-  .rate-actions .btn-gold, .rate-actions .btn-ghost { flex: 1; }
+  .rate-actions .btn-primary,
+  .rate-actions .btn-ghost { flex: 1; }
+  .head-top { align-items: stretch; }
+  .head-actions { width: 100%; }
+  .head-actions .btn-ghost { flex: 1; padding: 8px; white-space: nowrap; }
 }
 </style>

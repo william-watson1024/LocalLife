@@ -21,62 +21,65 @@ function logout() {
   <header class="admin-header">
     <div class="admin-header-inner">
       <router-link to="/admin/dashboard" class="brand admin-brand">
-        <span class="brand-mark"></span>
+        <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-name">本地生活</span>
-        <span class="admin-brand-sep">·</span>
         <span class="admin-brand-tag">管理端</span>
       </router-link>
-
-      <AdminTabs />
 
       <div class="admin-header-user">
         <span class="admin-user-name">{{ displayName }}</span>
         <span class="admin-role-tag">{{ roleText }}</span>
         <router-link to="/admin/profile" class="admin-user-link">修改密码</router-link>
-        <button type="button" class="btn-ghost admin-logout" @click="logout">退出</button>
+        <button type="button" class="admin-logout" @click="logout">退出</button>
       </div>
+
+      <AdminTabs />
     </div>
   </header>
 </template>
 
 <style scoped>
+/* 与 C 端导航同一语言：整条黑板 + 荧光绿选中 pill。
+   黑底上的焦点环也必须是荧光绿，否则全局黑描边会消失。 */
 .admin-header {
   position: sticky;
   top: 0;
   z-index: 100;
-  backdrop-filter: blur(18px) saturate(140%);
-  background: rgba(5, 5, 6, .82);
-  border-bottom: 1px solid var(--line);
+  background: var(--ink);
+  border-bottom: 2px solid var(--ink);
+  color: #fff;
 }
 
 .admin-header-inner {
   /* 与 .page 的 1180px 内容栏对齐，页头品牌和页面标题在同一条竖线上 */
   max-width: 1180px;
   margin: 0 auto;
-  min-height: 64px;
-  padding: 8px 24px;
+  padding: 16px 24px 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 8px 24px;
 }
 
-/* 管理端 tab 已有 15 个，单行会挤掉右侧管理员/退出；tab 独占第二行并允许换行。 */
+/* 管理端 tab 有 15 个，单行会挤掉右侧管理员/退出；tab 独占第二行并横向滚动。 */
 .admin-tabs {
   order: 3;
   flex: 1 1 100%;
+  min-width: 0;
 }
 
-.admin-brand { flex: 0 0 auto; order: 1; }
-.admin-brand-sep { color: var(--text-3); font-size: 13px; }
+.admin-brand { order: 1; flex: 0 0 auto; gap: 8px; color: #fff; }
+.admin-brand .brand-name { font-size: 20px; color: #fff; }
 .admin-brand-tag {
-  padding: 2px 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: rgba(201, 162, 39, .08);
-  color: var(--gold-4);
-  font-size: 10px;
-  letter-spacing: .2em;
+  margin-left: 4px;
+  padding: 4px 8px;
+  border: 1px solid rgba(255, 255, 255, .38);
+  border-radius: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+  letter-spacing: .08em;
+  color: rgba(255, 255, 255, .72);
   white-space: nowrap;
 }
 
@@ -86,40 +89,66 @@ function logout() {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 16px;
   white-space: nowrap;
 }
 .admin-user-name {
-  font-size: 12px;
-  letter-spacing: .06em;
-  color: var(--text-2);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, .82);
 }
 .admin-role-tag {
-  padding: 2px 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  background: rgba(201, 162, 39, .08);
-  color: var(--gold-4);
-  font-size: 10px;
-  letter-spacing: .1em;
+  padding: 4px 8px;
+  border: 1px solid rgba(217, 255, 74, .52);
+  border-radius: 0;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.6;
+  letter-spacing: .06em;
+  color: var(--lime);
 }
 .admin-user-link {
-  font-size: 12px;
-  letter-spacing: .06em;
-  color: var(--text-3);
+  font-size: 13px;
+  color: rgba(255, 255, 255, .62);
   text-decoration: none;
-  transition: color .2s ease;
+  transition: color .16s ease;
 }
-.admin-user-link:hover { color: var(--gold-4); }
-.admin-logout { padding: 7px 16px; }
+.admin-user-link:hover { color: var(--lime); }
+.admin-logout {
+  padding: 8px 16px;
+  border: 2px solid rgba(255, 255, 255, .82);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: #fff;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.admin-logout:hover {
+  border-color: var(--lime);
+  background: var(--lime);
+  color: var(--ink);
+}
+.admin-header :focus-visible { outline-color: var(--lime); }
 
-@media (max-width: 860px) {
-  .admin-header-inner {
-    flex-wrap: wrap;
-    gap: 10px 16px;
-    padding: 10px 16px;
-  }
-  .admin-header-user { margin-left: auto; }
-  .admin-user-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  .admin-header-inner { padding: 12px 16px 8px; gap: 8px 16px; }
+  .admin-brand .brand-name { font-size: 18px; }
+  .admin-role-tag,
+  .admin-user-link { display: none; }
+  .admin-user-name { max-width: 104px; }
+  .admin-header-user { gap: 12px; }
+}
+
+@media (max-width: 420px) {
+  .admin-brand-tag { display: none; }
+  .admin-user-name { max-width: 88px; }
+  .admin-logout { padding: 8px 12px; }
 }
 </style>

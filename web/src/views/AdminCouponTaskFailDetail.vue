@@ -162,7 +162,7 @@ onMounted(() => {
       <template v-if="detail">
         <section class="task-head panel">
           <div>
-            <p class="eyebrow">Task {{ detail.task.taskNo }}</p>
+            <p class="eyebrow">任务号 {{ detail.task.taskNo }}</p>
             <h1 class="task-title">{{ detail.task.title }}</h1>
             <p class="dim">{{ detail.merchantName }} · {{ detail.templateTitle }}</p>
           </div>
@@ -202,9 +202,9 @@ onMounted(() => {
             </h2>
             <div class="fail-actions">
               <div class="chips">
-                <span v-for="s in FAIL_STATUS_OPTIONS" :key="String(s.value)" class="chip"
-                      :class="{ 'chip-plain': failureStatus !== s.value }"
-                      style="cursor:pointer" @click="pickStatus(s.value)">{{ s.label }}</span>
+                <button v-for="s in FAIL_STATUS_OPTIONS" :key="String(s.value)" type="button" class="chip"
+                        :class="{ 'chip-plain': failureStatus !== s.value }"
+                        @click="pickStatus(s.value)">{{ s.label }}</button>
               </div>
               <button class="btn-ghost btn-sm" @click="exportFailures">导出失败名单</button>
             </div>
@@ -217,7 +217,7 @@ onMounted(() => {
           <PageState :loading="failureLoading && !failures.length" :empty="!failures.length" :empty-text="emptyText">
             <div class="fail-wrap panel" v-loading="failureLoading"
                  element-loading-text="加载中…"
-                 element-loading-background="rgba(5, 5, 6, .55)">
+                 element-loading-background="rgba(255, 255, 255, .72)">
               <el-table :data="failures" style="width:100%">
                 <el-table-column label="行号" width="80">
                   <template #default="{ row }"><span class="dim">{{ row.rowNo }}</span></template>
@@ -239,7 +239,7 @@ onMounted(() => {
                 <el-table-column label="状态" width="100">
                   <template #default="{ row }">
                     <span v-if="row.reasonCode === 'INVALID_USER_ID'" class="dim">格式错误</span>
-                    <span v-else :class="row.status === 1 ? 'ok' : 'bad'">
+                    <span v-else class="status-pill" :class="row.status === 1 ? 'is-done' : 'is-open'">
                       {{ row.status === 1 ? '已解决' : '待处理' }}
                     </span>
                   </template>
@@ -281,83 +281,163 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.back { margin-bottom: 16px; }
+.back { margin-bottom: 20px; }
 .task-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
+  gap: 20px;
   padding: 24px;
 }
 .task-title {
-  margin: 8px 0;
-  font-size: clamp(22px, 3vw, 30px);
-  line-height: 1.3;
+  margin: 10px 0 8px;
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.25;
 }
+.task-head .dim { font-size: 13px; }
 .info { padding: 20px 24px; margin-top: 16px; }
 .info-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px 24px;
 }
+.info-grid > div {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
 .info-grid span {
   display: block;
-  margin-bottom: 4px;
-  font-size: 10.5px;
-  letter-spacing: .12em;
-  color: var(--text-3);
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .02em;
+  color: var(--ink-mute);
 }
 .error-box {
   margin-top: 16px;
-  padding: 14px 20px;
-  border: 1px solid rgba(217, 83, 79, .3);
-  border-radius: var(--r-md);
-  background: rgba(217, 83, 79, .08);
+  padding: 16px 20px;
+  border: 2px solid var(--danger);
+  background: #fff;
 }
 .error-label {
-  font-size: 10.5px;
-  letter-spacing: .14em;
-  color: #d98a8a;
+  display: inline-block;
+  padding: 2px 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
 }
-.error-box p { margin: 7px 0 0; font-size: 13px; line-height: 1.7; }
-.fail-section { margin-top: 30px; }
+.error-box p {
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--danger);
+}
+.fail-section { margin-top: 32px; }
 .fail-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 14px;
 }
-.fail-title { margin: 0; font-size: 16px; }
-.fail-title .dim { margin-left: 6px; font-size: 11.5px; }
+.fail-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 1.3;
+}
+.fail-title .dim { margin-left: 8px; font-size: 13px; font-family: var(--font-sans); }
 .fail-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.chips { display: flex; gap: 8px; }
-.fail-note { margin: -4px 0 12px; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chips .chip {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+.chips .chip.chip-plain { background: transparent; }
+.fail-note {
+  margin: -4px 0 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-mute);
+}
 .fail-wrap { overflow: hidden; }
+.fail-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.fail-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.fail-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
 .pill {
   display: inline-flex;
   align-items: center;
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .02em;
   white-space: nowrap;
 }
-.pill-2, .pill-5 { color: #d98a8a; background: rgba(217, 83, 79, .1); }
-.pill-4 { color: #d9b64e; background: rgba(217, 182, 78, .08); }
-.pill-3 { color: #7fc99a; background: rgba(127, 201, 154, .08); }
-.pill-6, .pill-0, .pill-1, .pill-7 { color: var(--text-3); background: rgba(255, 255, 255, .03); }
-.ok { color: #7fc99a; }
-.bad { color: #d98a8a; }
+.pill-2,
+.pill-5 {
+  color: var(--danger);
+  background: #fff;
+  border-color: var(--danger);
+}
+.pill-4 {
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
+}
+.pill-3 {
+  color: var(--lime);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+.pill-6,
+.pill-0,
+.pill-1,
+.pill-7 {
+  color: var(--ink-mute);
+  background: var(--ink-4);
+  border-color: var(--line-2);
+}
+.status-pill.is-done {
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
+}
+.status-pill.is-open {
+  color: var(--ink);
+  background: #fff;
+  border-color: var(--ink);
+}
 .cursor-pager {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 12px;
   margin-top: 16px;
   flex-wrap: wrap;
+}
+.cursor-pager .dim { font-size: 13px; }
+.cursor-pager .btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
+
+@media (max-width: 900px) {
+  .fail-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 @media (max-width: 760px) {
   .info-grid { grid-template-columns: 1fr 1fr; }

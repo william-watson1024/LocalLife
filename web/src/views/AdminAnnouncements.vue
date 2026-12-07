@@ -154,8 +154,8 @@ async function changeStatus(row, target) {
   try {
     await ElMessageBox.confirm(
       target === 1
-        ? `发布后「${row.title}」会展示在 C 端公告栏，发布时间由后端记录。确定发布？`
-        : `下线后「${row.title}」将不再展示在 C 端，之后可以重新发布。确定下线？`,
+        ? `发布后「${row.title}」会展示在用户端首页公告栏，发布时间由后端记录。确定发布？`
+        : `下线后「${row.title}」将不再展示在用户端，之后可以重新发布。确定下线？`,
       action + '公告',
       { confirmButtonText: '确定' + action, cancelButtonText: '再想想', type: 'warning' }
     )
@@ -194,19 +194,17 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <div class="head-copy">
-        <p class="eyebrow">Admin</p>
-        <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-          平台<span class="gold-text">公告</span>
-        </h1>
-        <p class="hero-sub">
-          发布面向 C 端用户的平台公告；发布后展示在首页公告栏，下线后立即撤下。
+    <header class="page-head">
+      <div class="page-head-main">
+        <p class="eyebrow">公告运营</p>
+        <h1 class="page-title">平台<span class="accent-text">公告</span></h1>
+        <p class="page-sub">
+          发布面向用户的平台公告，发布后展示在首页公告栏，下线后立即撤下。
           支持先存草稿，确认内容后再发布。
         </p>
       </div>
-      <button class="btn-gold create-btn" @click="openCreate">新增公告</button>
-    </section>
+      <button class="btn-primary page-head-action" @click="openCreate">新增公告</button>
+    </header>
 
     <p v-if="error && list.length" class="error-bar">
       <span>{{ error }}（列表为上一次结果）</span>
@@ -216,7 +214,7 @@ onMounted(load)
     <div v-if="error && !list.length && !loading" class="announcements-error panel">
       <p class="announcements-error-title">公告加载失败</p>
       <p class="announcements-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台公告，新增一条开始">
@@ -242,13 +240,13 @@ onMounted(load)
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="210" fixed="right">
+          <el-table-column label="操作" width="230" fixed="right">
             <template #default="{ row }">
-              <button class="btn-text" @click="openPreview(row)">预览</button>
-              <button class="btn-text" @click="openEdit(row)">编辑</button>
-              <button v-if="Number(row.status) !== 1" class="btn-text"
+              <button class="btn-ghost btn-sm" @click="openPreview(row)">预览</button>
+              <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+              <button v-if="Number(row.status) !== 1" class="btn-ghost btn-sm"
                       :disabled="updatingId !== null" @click="changeStatus(row, 1)">发布</button>
-              <button v-else class="btn-text danger"
+              <button v-else class="btn-ghost btn-sm is-danger"
                       :disabled="updatingId !== null" @click="changeStatus(row, 2)">下线</button>
             </template>
           </el-table-column>
@@ -264,7 +262,7 @@ onMounted(load)
     </div>
 
     <!-- 新增 / 编辑公告 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(640px, 94vw)"
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(640px, 92vw)"
                :close-on-click-modal="false">
       <el-form class="announce-form" label-position="top" @submit.prevent="submit">
         <el-form-item label="公告标题">
@@ -285,7 +283,7 @@ onMounted(load)
         </el-form-item>
 
         <p class="form-tip">
-          草稿不会展示；选择「已发布」保存后由后端写入发布时间，并立即展示在 C 端首页公告栏。
+          草稿不会展示；选择「已发布」保存后由后端写入发布时间，并立即展示在首页公告栏。
         </p>
       </el-form>
 
@@ -294,14 +292,14 @@ onMounted(load)
       <template #footer>
         <div class="dialog-actions">
           <button class="btn-ghost" :disabled="submitting" @click="dialogVisible = false">取消</button>
-          <button class="btn-gold" :disabled="submitting" @click="submit">
+          <button class="btn-primary" :disabled="submitting" @click="submit">
             {{ submitting ? '保存中…' : (editing ? '保存修改' : '创建公告') }}
           </button>
         </div>
       </template>
     </el-dialog>
 
-    <!-- 预览：按 C 端公告条展开后的阅读形态展示 -->
+    <!-- 预览：按用户端公告条展开后的阅读形态展示 -->
     <el-drawer v-model="previewVisible" title="公告预览" size="min(560px, 92vw)"
                @closed="closePreview">
       <div v-if="previewItem" class="preview-body">
@@ -320,7 +318,7 @@ onMounted(load)
         <p class="preview-content">{{ previewItem.content }}</p>
 
         <p class="form-tip">
-          这是公告在 C 端首页点开后的阅读形态；只有「已发布」的公告会真正展示。
+          这是公告在首页点开后的阅读形态；只有「已发布」的公告会真正展示。
         </p>
       </div>
     </el-drawer>
@@ -328,85 +326,118 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head {
+.page-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px;
+  gap: 24px;
   flex-wrap: wrap;
-  padding: 10px 0 22px;
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
 }
-.head-copy { min-width: 0; }
-.create-btn { margin-bottom: 4px; }
-.table-wrap { overflow-x: auto; }
-.announcement-title {
-  font-family: var(--font-serif);
-  font-size: 15px;
+.page-head-main { min-width: 0; flex: 1 1 420px; }
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+.page-head-action { margin-bottom: 4px; }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
   letter-spacing: .02em;
-  word-break: break-all;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 3px 10px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 4px; }
+.announcement-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  word-break: break-word;
 }
 .status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  color: var(--ink-mute);
+  background: var(--ink-4);
+  border-color: var(--line-2);
 }
 .status-pill.is-draft {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .08);
-  border-color: rgba(217, 182, 78, .35);
+  color: var(--ink);
+  background: #fff;
+  border-color: var(--ink);
 }
-.btn-text.danger:hover { color: var(--danger); }
-.btn-text[disabled] { opacity: .35; cursor: not-allowed; }
-.btn-text[disabled]:hover { color: var(--text-3); }
+.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
+.btn-ghost.is-danger:hover { color: #fff; background: var(--danger); }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
+.btn-ghost[disabled]:hover { background: transparent; color: var(--ink-mute); }
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.announcements-error { padding: 44px 28px; text-align: center; }
+.announcements-error { padding: 48px 24px; text-align: center; }
 .announcements-error-title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: .02em;
 }
-.announcements-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.announcements-error-text { margin: 12px 0 24px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .announce-form :deep(.el-textarea__inner) {
-  border-radius: var(--r-md);
   padding: 14px 16px;
   line-height: 1.9;
 }
 .form-tip {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-3);
+  color: var(--ink-mute);
 }
 .dialog-error {
   margin: 14px 0 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  padding: 10px 14px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 12px; }
 
+/* ---------- 预览抽屉 ---------- */
 .preview-body { min-height: 200px; }
 .preview-head {
   display: flex;
@@ -416,32 +447,38 @@ onMounted(load)
 }
 .preview-title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 24px;
+  font-size: 26px;
   line-height: 1.4;
-  letter-spacing: .03em;
+  letter-spacing: .01em;
   word-break: break-word;
 }
 .preview-meta {
   margin: 12px 0 0;
-  font-size: 12px;
-  color: var(--text-2);
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
 }
 .preview-content {
-  margin: 22px 0 0;
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .015);
-  font-size: 13.5px;
+  margin: 24px 0 0;
+  padding: 20px;
+  border: 2px solid var(--ink);
+  background: var(--ink-3);
+  font-size: 14px;
   line-height: 2;
-  color: var(--text-1);
+  color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
+/* 窄屏下操作列不再吸边，否则固定列会盖住大半张表 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
 @media (max-width: 640px) {
-  .head { align-items: flex-start; }
-  .create-btn { width: 100%; }
+  .page-head { align-items: flex-start; }
+  .page-head-action { width: 100%; }
 }
 </style>

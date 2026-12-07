@@ -150,13 +150,11 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        发券<span class="gold-text">失败</span>
-      </h1>
-      <p class="hero-sub">全平台定向发券的失败任务；点进任务看失败明细。</p>
-    </section>
+    <header class="page-head">
+      <p class="eyebrow">发券监控</p>
+      <h1 class="page-title">发券<span class="accent-text">失败</span></h1>
+      <p class="page-sub">全平台定向发券的失败任务，点进任务查看失败明细与处理进度。</p>
+    </header>
 
     <div class="kpi-row">
       <div class="kpi panel">
@@ -198,7 +196,7 @@ onMounted(() => {
                 clearable @keyup.enter="search" />
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -262,77 +260,177 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .kpi-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: 16px;
+  margin-bottom: 20px;
 }
-.kpi { padding: 18px 20px; }
+.kpi { padding: 20px 24px; }
 .kpi-label {
   display: block;
-  font-size: 10.5px;
-  letter-spacing: .16em;
-  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--ink-mute);
 }
 .kpi-value {
-  display: block;
+  display: inline-block;
   margin-top: 10px;
-  font-family: var(--font-serif);
+  padding: 2px 10px;
+  font-family: var(--font-sans);
   font-size: 30px;
-  line-height: 1;
-  color: var(--gold-4);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  background: var(--lime);
+  font-variant-numeric: tabular-nums;
 }
 .kpi-hint {
   display: block;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--text-3);
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-mute);
 }
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
 }
-.f-merchant { flex: 0 0 180px; width: 180px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.f-merchant { flex: 0 0 170px; width: 170px; }
 .f-status { flex: 0 0 130px; width: 130px; }
-.f-date { flex: 0 0 290px; width: 290px; min-width: 0; }
+.f-date { flex: 0 0 280px; width: 280px; min-width: 0; }
 .f-date :deep(.el-date-editor) { width: 100%; }
-.f-keyword { flex: 0 0 170px; width: 170px; }
+.f-keyword { flex: 1 1 160px; max-width: 220px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
-  flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
 .table-wrap { overflow: hidden; }
-.table-wrap .btn-ghost { white-space: nowrap; }
-.task-name { margin-bottom: 5px; font-size: 14px; line-height: 1.5; }
-.task-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reason { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.task-name {
+  margin-bottom: 4px;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.task-meta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.reason {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
 .pill {
   display: inline-flex;
   align-items: center;
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  white-space: nowrap;
 }
-.pill-2 { color: #d98a8a; background: rgba(217, 83, 79, .08); }
-.pill-4 { color: #d9b64e; background: rgba(217, 182, 78, .08); }
-.pill-5 { color: #d98a8a; background: rgba(217, 83, 79, .12); }
+.pill-2 {
+  color: var(--ink-mute);
+  background: var(--ink-4);
+  border-color: var(--line-2);
+}
+.pill-4 {
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
+}
+.pill-5 {
+  color: var(--danger);
+  background: #fff;
+  border-color: var(--danger);
+}
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+/* 窄屏下操作列不再吸边，否则固定列会盖住大半张表 */
 @media (max-width: 900px) {
-  .f-merchant, .f-status, .f-date, .f-keyword { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
+  .f-merchant,
+  .f-status,
+  .f-date,
+  .f-keyword { flex: 1 1 100%; width: 100%; max-width: none; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
 }
 @media (max-width: 760px) {
   .kpi-row { grid-template-columns: 1fr; }

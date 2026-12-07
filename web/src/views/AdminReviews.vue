@@ -4,10 +4,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, api } from '../api'
 import PageState from '../components/PageState.vue'
 
-/** 评价状态：0 显示、1 隐藏；隐藏后商家评分由后端按剩余可见评价重算。 */
+/** 评价状态：0 显示、1 隐藏；隐藏后商家评分由后端按剩余可见评价重算。
+ *  色阶统一走共享 .status-pill：显示留白，隐藏用 status-30 灰字弱化。 */
 const REVIEW_STATUS = {
-  0: { text: '显示', cls: 'is-on' },
-  1: { text: '隐藏', cls: 'is-hidden' }
+  0: { text: '显示', cls: '' },
+  1: { text: '隐藏', cls: 'status-30' }
 }
 
 const STATUS_OPTIONS = [
@@ -247,15 +248,13 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">评价</span>
-      </h1>
-      <p class="hero-sub">
+    <header class="page-head">
+      <p class="eyebrow">评价记录<template v-if="total"> · {{ total }} 条</template></p>
+      <h1 class="page-title">平台<span class="accent-text">评价</span></h1>
+      <p class="page-sub">
         按商家、评分、状态和关键词筛选评价；隐藏违规内容或恢复展示，商家评分由后端重算。
       </p>
-    </section>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="merchantId" class="f-merchant" filterable remote clearable
@@ -279,7 +278,7 @@ onMounted(() => {
                 clearable @keyup.enter="search" />
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -293,17 +292,17 @@ onMounted(() => {
     <div v-if="error && !list.length && !loading" class="reviews-error panel">
       <p class="reviews-error-title">评价加载失败</p>
       <p class="reviews-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的评价">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" width="70">
+          <el-table-column label="ID" width="68">
             <template #default="{ row }"><span class="mono">#{{ row.id }}</span></template>
           </el-table-column>
 
-          <el-table-column label="用户" min-width="120">
+          <el-table-column label="用户" min-width="118">
             <template #default="{ row }">
               <div class="user-name">{{ row.userNickname || '—' }}</div>
               <div class="dim">#{{ row.userId }}</div>
@@ -317,14 +316,14 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="商品" min-width="120">
+          <el-table-column label="商品" min-width="118">
             <template #default="{ row }">
               <div class="product-name">{{ row.productTitle || '—' }}</div>
               <div class="dim">#{{ row.productId }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="评分" width="105">
+          <el-table-column label="评分" width="104">
             <template #default="{ row }">
               <div class="rating-cell">
                 <span class="stars">
@@ -335,7 +334,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="内容" min-width="220">
+          <el-table-column label="内容" min-width="214">
             <template #default="{ row }">
               <template v-if="row.content">
                 <div class="review-content" :class="{ expanded: isExpanded(row) }">
@@ -350,7 +349,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="80">
+          <el-table-column label="状态" width="78">
             <template #default="{ row }">
               <span class="status-pill" :class="statusCls(row.status)">
                 {{ statusText(row.status) }}
@@ -358,17 +357,17 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="时间" width="160">
+          <el-table-column label="时间" width="158">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="148" fixed="right">
             <template #default="{ row }">
-              <button class="btn-text" :class="{ danger: row.status !== 1 }"
+              <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status !== 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '恢复' : '隐藏' }}
               </button>
-              <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
           </el-table-column>
         </el-table>
@@ -437,7 +436,7 @@ onMounted(() => {
       </div>
 
       <div v-else class="detail-empty">
-        <span>◇</span>
+        <span class="detail-empty-mark" aria-hidden="true"></span>
         <p>暂无评价详情</p>
       </div>
     </el-drawer>
@@ -445,39 +444,89 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
 }
 .f-merchant { flex: 0 0 240px; width: 240px; }
-.f-rating { flex: 0 0 130px; width: 130px; }
-.f-status { flex: 0 0 120px; width: 120px; }
-.f-keyword { flex: 0 0 200px; width: 200px; }
+.f-rating { flex: 0 0 136px; width: 136px; }
+.f-status { flex: 0 0 124px; width: 124px; }
+.f-keyword { flex: 1 1 200px; max-width: 320px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
-.table-wrap { overflow-x: auto; }
-.table-wrap .btn-ghost { white-space: nowrap; }
-.table-wrap .btn-ghost + .btn-ghost { margin-left: 8px; }
-.mono {
-  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
   white-space: nowrap;
 }
-.user-name { font-size: 13px; }
-.merchant-name { font-family: var(--font-serif); font-size: 14px; letter-spacing: .02em; }
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
+.mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.user-name { font-size: 14px; }
+.merchant-name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+}
 .product-name {
   display: block;
   max-width: 190px;
@@ -485,66 +534,57 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rating-cell { display: flex; align-items: center; gap: 7px; }
-.stars { white-space: nowrap; letter-spacing: .5px; font-size: 12px; }
-.stars-on { color: var(--gold-4); }
+.rating-cell { display: flex; align-items: center; gap: 6px; }
+.stars { white-space: nowrap; letter-spacing: .5px; font-size: 13px; }
+.stars-on { color: var(--ink); }
 .stars-off { color: var(--line-2); }
-.rating-num { color: var(--text-2); font-family: var(--font-serif); font-size: 13px; }
+.rating-num {
+  color: var(--ink-mute);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
 .review-content {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.7;
-  font-size: 12.5px;
-  color: var(--text-2);
+  line-height: 1.75;
+  font-size: 14px;
+  color: var(--ink-soft);
   white-space: pre-wrap;
   word-break: break-word;
 }
 .review-content.expanded {
   display: block;
   overflow: visible;
-  color: var(--text-1);
+  color: var(--ink);
 }
 .content-toggle {
   padding: 2px 0 0;
-  font-size: 11.5px;
-  color: var(--gold-4);
+  font-size: 14px;
+  color: var(--ink);
 }
-.status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
-}
-.status-pill.is-hidden {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.btn-ghost.is-danger { color: var(--danger); border-color: rgba(217, 83, 79, .35); }
-.btn-ghost.is-danger:hover { background: rgba(217, 83, 79, .08); border-color: var(--danger); }
-.btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.content-toggle:hover { box-shadow: inset 0 -2px 0 var(--lime); }
+.btn-ghost.is-danger,
+.btn-text.is-danger { color: var(--danger); }
+.btn-ghost.is-danger { border-color: var(--danger); }
+.btn-ghost.is-danger:hover { background: var(--danger); color: #fff; }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 8px 16px;
+  border: 1.5px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.reviews-error { padding: 44px 28px; text-align: center; }
-.reviews-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
-}
-.reviews-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.reviews-error { padding: 48px 28px; text-align: center; }
+.reviews-error-title { margin: 0; font-size: 22px; }
+.reviews-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 /* ---------- 详情抽屉 ---------- */
@@ -552,42 +592,37 @@ onMounted(() => {
 .drawer-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
-.drawer-name { font-family: var(--font-serif); font-size: 22px; letter-spacing: .04em; }
+.drawer-name { font-size: 24px; }
 .content-block {
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .015);
+  margin-top: 20px;
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
+  background: #fff;
 }
 .content-block h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
+  margin: 0 0 8px;
+  font-size: 16px;
 }
 .content-full {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.9;
-  color: var(--text-1);
+  color: var(--ink);
   white-space: pre-wrap;
   word-break: break-word;
 }
-.content-full.is-empty { color: var(--text-3); }
+.content-full.is-empty { color: var(--ink-mute); }
 .action-error {
   margin: 16px 0 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  padding: 8px 12px;
+  border: 1.5px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
 .drawer-actions {
   display: flex;
@@ -598,13 +633,38 @@ onMounted(() => {
   padding-top: 16px;
   border-top: 1px solid var(--line);
 }
-.detail-empty { padding: 46px 0; text-align: center; }
-.detail-empty span { font-size: 30px; opacity: .35; }
-.detail-empty p { margin: 12px 0 0; font-size: 11.5px; letter-spacing: .16em; color: var(--text-3); }
+.detail-empty { padding: 48px 0; text-align: center; }
+.detail-empty-mark {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin: 0 auto;
+  border: 1.5px solid var(--ink);
+  transform: rotate(45deg);
+}
+.detail-empty p {
+  margin: 16px 0 0;
+  font-size: 14px;
+  color: var(--ink-mute);
+}
 
 @media (max-width: 900px) {
-  .f-merchant, .f-rating, .f-status, .f-keyword { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .f-merchant, .f-rating, .f-status, .f-keyword { flex: 1 1 100%; width: 100%; max-width: none; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，内容被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 </style>

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '../api'
@@ -77,6 +77,13 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const activeOrderNo = ref('')
 let detailSeq = 0
+
+// 手机/窄平板上 10 列横向滚动会把金额和状态藏起来：换成单列订单卡 + 详情按钮
+const narrow = ref(false)
+let narrowQuery = null
+function syncNarrow(event) {
+  narrow.value = event.matches
+}
 
 const money = (v) => Number(v || 0).toFixed(2)
 const amountText = (v) => (v == null || v === '' ? '—' : '¥' + money(v))
@@ -261,6 +268,11 @@ function retryDetail() {
 }
 
 onMounted(() => {
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    narrowQuery = window.matchMedia('(max-width: 820px)')
+    narrow.value = narrowQuery.matches
+    narrowQuery.addEventListener('change', syncNarrow)
+  }
   const initial = routeKeyword()
   if (initial) {
     keywordInput.value = initial
@@ -269,20 +281,26 @@ onMounted(() => {
   searchMerchants('')
   load()
 })
+
+onBeforeUnmount(() => {
+  narrowQuery?.removeEventListener('change', syncNarrow)
+})
 </script>
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">订单</span>
-      </h1>
-      <p class="hero-sub">
-        全状态订单只读查询：待支付、待核销、已取消、已超时、异常、已核销、退款中与已退款都能查到；
-        按商家、状态、支付时间和关键词定位订单，点「详情」查看金额构成与菜品明细。
+    <header class="page-head">
+      <div class="page-head-main">
+        <h1 class="page-title">平台<span class="accent-text">订单</span></h1>
+        <p class="page-desc">
+          全状态订单只读查询：待支付、待核销、已取消、已超时、异常、已核销、退款中与已退款都能查到。
+          按商家、状态、支付时间和关键词定位订单，点「详情」查看金额构成与菜品明细。
+        </p>
+      </div>
+      <p v-if="total" class="page-count" aria-label="订单总数">
+        <strong>{{ total }}</strong><span>笔订单</span>
       </p>
-    </section>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="merchantId" class="f-merchant" filterable remote clearable allow-create
@@ -313,7 +331,7 @@ onMounted(() => {
                 clearable @keyup.enter="search" />
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -325,13 +343,47 @@ onMounted(() => {
     </p>
 
     <div v-if="error && !list.length && !loading" class="orders-error panel">
+      <span class="state-mark" aria-hidden="true"></span>
       <p class="orders-error-title">订单加载失败</p>
       <p class="orders-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="没有符合条件的订单">
-      <div class="table-wrap panel">
+      <div v-if="narrow" class="table-wrap panel">
+        <el-table :data="list" style="width:100%">
+          <el-table-column label="订单" min-width="0">
+            <template #default="{ row }">
+              <div class="order-cell">
+                <span class="order-cell-no mono" :title="row.orderNo">{{ row.orderNo }}</span>
+                <span class="order-cell-merchant">
+                  {{ row.merchantName || '—' }}<span class="dim"> · #{{ row.merchantId }}</span>
+                </span>
+                <span class="order-cell-meta">
+                  <span class="amount">¥{{ money(row.payAmount) }}</span>
+                  <span class="status-pill" :class="orderStatusCls(row.orderStatus)">
+                    {{ orderStatusText(row.orderStatus) }}
+                  </span>
+                  <span v-if="row.refundStatus != null" class="dim">
+                    退款 {{ refundStatusText(row.refundStatus) }}
+                  </span>
+                </span>
+                <span class="order-cell-sub dim">
+                  {{ row.userNickname || '—' }} · {{ fmt(row.paidAt) }}
+                </span>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="80">
+            <template #default="{ row }">
+              <button class="btn-text" @click="openDetail(row)">详情</button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else class="table-wrap panel">
         <el-table :data="list" style="width:100%">
           <el-table-column label="订单号" min-width="144">
             <template #default="{ row }">
@@ -359,11 +411,11 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="数量" width="58">
+          <el-table-column label="数量" width="64" align="right">
             <template #default="{ row }"><span class="dim">× {{ row.quantity ?? '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="实付" width="84">
+          <el-table-column label="实付" width="92" align="right">
             <template #default="{ row }">
               <span class="amount">¥{{ money(row.payAmount) }}</span>
             </template>
@@ -391,7 +443,7 @@ onMounted(() => {
             <template #default="{ row }"><span class="dim">{{ fmt(row.paidAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="92" fixed="right">
+          <el-table-column label="操作" width="88" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
             </template>
@@ -407,7 +459,8 @@ onMounted(() => {
                      @current-change="onPage" @size-change="onSize" />
     </div>
 
-    <el-drawer v-model="drawer" title="订单详情" size="min(500px, 92vw)">
+    <el-drawer v-model="drawer" title="订单详情" size="min(500px, 92vw)"
+               class="admin-order-drawer">
       <div v-loading="detailLoading" class="drawer-body">
         <div v-if="detailError" class="detail-error">
           <p>{{ detailError }}</p>
@@ -489,7 +542,7 @@ onMounted(() => {
         </template>
 
         <div v-else-if="!detailLoading" class="detail-empty">
-          <span>◇</span>
+          <span class="state-mark" aria-hidden="true"></span>
           <p>暂无订单详情</p>
         </div>
       </div>
@@ -498,14 +551,57 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+/* ---------- 页头 ---------- */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 8px 0 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-head-main { min-width: 0; }
+.page-title {
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -.01em;
+}
+.page-desc {
+  max-width: 820px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+.page-count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  border-left: 2px solid var(--ink);
+  white-space: nowrap;
+}
+.page-count strong {
+  font-family: var(--font-sans);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+}
+.page-count span { font-size: 13px; color: var(--ink-mute); }
+
+/* ---------- 筛选 ---------- */
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  gap: 12px;
+  margin: 24px 0 16px;
+  padding: 16px;
 }
 .f-merchant { flex: 0 0 220px; width: 220px; }
 .f-status { flex: 0 0 135px; width: 135px; }
@@ -515,29 +611,33 @@ onMounted(() => {
 .filter-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filters .btn-primary,
+.filters .btn-ghost { padding: 4px 16px; font-size: 14px; }
+
+/* ---------- 表格 ---------- */
 .table-wrap { overflow-x: auto; }
 .table-wrap .btn-ghost { white-space: nowrap; }
 .table-wrap :deep(.status-pill) { white-space: nowrap; }
 .mono {
   display: block;
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+  color: var(--ink-soft);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .merchant-name {
-  font-family: var(--font-serif);
+  font-family: var(--font-display);
   font-size: 14px;
   line-height: 1.5;
-  letter-spacing: .02em;
+  letter-spacing: .01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -549,85 +649,127 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.amount { font-family: var(--font-serif); color: var(--gold-4); }
+.amount {
+  display: block;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+/* 窄屏订单卡：订单号、商家、金额/状态、用户/时间压成一列 */
+.order-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0;
+}
+.order-cell-no { font-size: 12px; line-height: 1.4; }
+.order-cell-merchant { font-size: 13px; line-height: 1.5; color: var(--ink-soft); }
+.order-cell-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.order-cell-meta .amount { display: inline; font-size: 15px; }
+.order-cell-sub { font-size: 12px; line-height: 1.4; }
+
+/* ---------- 状态 / 错误 ---------- */
+.state-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink);
+  background: var(--lime);
+}
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
 }
-.orders-error { padding: 44px 28px; text-align: center; }
-.orders-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
-}
-.orders-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.orders-error { padding: 48px 24px; text-align: center; }
+.orders-error-title { margin: 20px 0 0; font-size: 20px; letter-spacing: .02em; }
+.orders-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 
 /* ---------- 详情抽屉 ---------- */
-.drawer-body { min-height: 160px; }
+.drawer-body { min-height: 200px; }
 .amount-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
+  gap: 12px;
+  margin-bottom: 24px;
 }
 .amount-cell {
-  padding: 13px 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, .02);
+  min-width: 0;
+  padding: 16px;
+  border: 2px solid var(--ink);
+  background: #fff;
 }
-.amount-cell.is-pay {
-  border-color: var(--line-2);
-  background: rgba(201, 162, 39, .05);
-}
+.amount-cell.is-pay { background: var(--ink); border-color: var(--ink); }
 .amount-label {
   display: block;
-  font-size: 10.5px;
-  letter-spacing: .14em;
-  color: var(--text-3);
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: var(--ink-mute);
 }
+.amount-cell.is-pay .amount-label { color: rgba(255, 255, 255, .62); }
 .amount-value {
   display: block;
   margin-top: 8px;
-  font-family: var(--font-serif);
-  font-size: 18px;
-  line-height: 1.2;
-  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.amount-cell.is-pay .amount-value { color: var(--gold-4); font-size: 21px; }
+.amount-cell.is-pay .amount-value { color: var(--lime); }
+
+.drawer-body :deep(.el-descriptions__label) {
+  width: 96px;
+  color: var(--ink-mute) !important;
+  font-weight: 600;
+}
+.drawer-body :deep(.el-descriptions__content) {
+  color: var(--ink) !important;
+  font-size: 14px;
+}
+.drawer-body :deep(.el-descriptions__cell) { border-color: var(--line) !important; }
 
 .detail-items {
-  margin-top: 18px;
-  padding: 16px 18px;
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+  margin-top: 24px;
+  padding: 16px 20px;
+  border: 2px solid var(--ink);
 }
 .detail-items h3 {
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .12em;
-  color: var(--text-2);
+  margin: 0 0 12px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: .02em;
 }
 .detail-items ul { list-style: none; margin: 0; padding: 0; }
 .detail-items li {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, .05);
-  font-size: 12.5px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
 }
 .detail-items li:last-child { border-bottom: none; }
 .item-main {
@@ -638,27 +780,51 @@ onMounted(() => {
   min-width: 0;
   flex: 1;
 }
-.item-name { color: var(--text-1); line-height: 1.6; word-break: break-word; }
-.item-note { color: var(--text-3); font-size: 11px; }
-.item-qty { color: var(--text-2); white-space: nowrap; }
+.item-name { color: var(--ink); line-height: 1.6; word-break: break-word; }
+.item-note { color: var(--ink-mute); font-size: 12px; }
+.item-qty { color: var(--ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .item-amount {
-  min-width: 76px;
+  min-width: 80px;
   text-align: right;
-  color: var(--gold-4);
-  font-family: var(--font-serif);
-  font-size: 14px;
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.detail-error { padding: 36px 0; text-align: center; }
-.detail-error p { margin: 0 0 14px; font-size: 12.5px; color: #e6a5a3; }
-.detail-empty { padding: 46px 0; text-align: center; }
-.detail-empty span { font-size: 30px; opacity: .35; }
-.detail-empty p { margin: 12px 0 0; font-size: 11.5px; letter-spacing: .16em; color: var(--text-3); }
+.detail-error { padding: 40px 0; text-align: center; }
+.detail-error p { margin: 0 0 16px; font-size: 14px; color: var(--danger); }
+.detail-empty { padding: 48px 0; text-align: center; }
+.detail-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
 
+/* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
   .f-merchant, .f-status, .f-date, .f-keyword { flex: 1 1 100%; width: 100%; }
   .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .filter-actions .btn-primary, .filter-actions .btn-ghost { flex: 1; }
+  .page-head { align-items: flex-start; gap: 16px; padding-top: 0; }
+  .page-count { padding-left: 0; border-left: 0; }
 }
+@media (max-width: 560px) {
+  .amount-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<!-- 抽屉被 teleport 到 body，根节点样式不能走 scoped -->
+<style>
+.admin-order-drawer { background: #fff; }
+.admin-order-drawer .el-drawer__header {
+  margin: 0;
+  padding: 20px 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.admin-order-drawer .el-drawer__title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.admin-order-drawer .el-drawer__close-btn,
+.admin-order-drawer .el-drawer__headerbtn { color: var(--ink); }
+.admin-order-drawer .el-drawer__body { padding: 24px; }
 </style>

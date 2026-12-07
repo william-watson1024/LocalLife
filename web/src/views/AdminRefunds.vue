@@ -90,64 +90,63 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section style="padding:40px 0 26px">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        退款<span class="gold-text">处理</span>
-      </h1>
-      <p class="hero-sub">
+    <header class="page-head">
+      <p class="eyebrow">退款单<template v-if="total"> · {{ total }} 笔</template></p>
+      <h1 class="page-title">退款<span class="accent-text">处理</span></h1>
+      <p class="page-sub">
         渠道多次查询无结论的单会落到「需人工」；线下退款完成后在这里确认，系统会回补库存/券并关闭订单。
       </p>
-    </section>
+    </header>
 
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:22px">
-      <span v-for="t in TABS" :key="t.value" class="chip"
-            :class="{ 'chip-plain': status !== t.value }"
-            style="cursor:pointer" @click="pick(t.value)">{{ t.label }}</span>
-      <button class="btn-ghost" style="margin-left:auto" @click="load">刷新</button>
+    <div class="tabs-bar">
+      <button v-for="t in TABS" :key="t.value" type="button" class="chip"
+              :class="{ 'chip-plain': status !== t.value }"
+              @click="pick(t.value)">{{ t.label }}</button>
+      <button class="btn-ghost tabs-refresh" @click="load">刷新</button>
     </div>
 
     <PageState :loading="loading" :empty="!list.length" empty-text="这个状态没有退款单">
-      <div class="order-wrap panel">
+      <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="订单号" min-width="210">
-            <template #default="{ row }"><span class="dim">{{ row.orderNo }}</span></template>
+          <el-table-column label="订单号" min-width="186" show-overflow-tooltip>
+            <template #default="{ row }"><span class="order-no">{{ row.orderNo }}</span></template>
           </el-table-column>
-          <el-table-column label="金额" width="110">
+          <el-table-column label="金额" width="110" align="right">
             <template #default="{ row }">
-              <span style="font-family:var(--font-serif);color:var(--gold-4)">¥{{ row.amount }}</span>
+              <span class="num">¥{{ row.amount }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="原因" width="130">
+          <el-table-column label="原因" width="120">
             <template #default="{ row }">{{ REASON[row.reason] || row.reason }}</template>
           </el-table-column>
-          <el-table-column label="失败原因" min-width="220">
+          <el-table-column label="失败原因" min-width="202">
             <template #default="{ row }">
               <span class="dim">{{ row.lastError || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="尝试 / 查询" width="120">
+          <el-table-column label="尝试 / 查询" width="112" align="right">
             <template #default="{ row }">{{ row.retryCount }} / {{ row.queryCount }}</template>
           </el-table-column>
-          <el-table-column label="结算失败" width="90">
+          <el-table-column label="结算失败" width="96" align="right">
             <template #default="{ row }">{{ row.settleFailCount ?? 0 }}</template>
           </el-table-column>
-          <el-table-column label="更新时间" width="180">
+          <el-table-column label="更新时间" width="168">
             <template #default="{ row }"><span class="dim">{{ fmt(row.updatedAt) }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column label="操作" width="128" fixed="right">
             <template #default="{ row }">
               <!-- 只有「需人工」tab 才需要人工处理入口，其他状态不显示 -->
               <button v-if="status === 4" class="btn-ghost btn-sm" @click="resolve(row)">
                 确认已退款
               </button>
+              <span v-else class="dim">—</span>
             </template>
           </el-table-column>
         </el-table>
       </div>
     </PageState>
 
-    <div v-if="total > 0" style="display:flex;justify-content:flex-end;margin-top:16px">
+    <div v-if="total > 0" class="pager">
       <el-pagination background layout="total, sizes, prev, pager, next"
                      :total="total" :current-page="page" :page-size="size"
                      :page-sizes="[10, 20, 50]"
@@ -157,4 +156,81 @@ onMounted(load)
 </template>
 
 <style scoped>
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
+.tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.tabs-bar .chip {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  cursor: pointer;
+}
+.tabs-refresh { margin-left: auto; }
+.tabs-refresh:hover { background: var(--lime); }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.num {
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.order-no {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  color: var(--ink-mute);
+}
+.pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+@media (max-width: 760px) {
+  .tabs-refresh { margin-left: 0; width: 100%; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，订单号被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
 </style>

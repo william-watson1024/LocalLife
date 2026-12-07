@@ -12,9 +12,9 @@ const STATUS_OPTIONS = [
 ]
 
 const STATUS = {
-  0: { text: '待处理', cls: 'is-wait' },
-  1: { text: '已处理', cls: 'is-handled' },
-  2: { text: '已忽略', cls: 'is-ignored' }
+  0: { text: '待处理', cls: 'status-10' },
+  1: { text: '已处理', cls: '' },
+  2: { text: '已忽略', cls: 'status-30' }
 }
 
 const TYPE_LABEL = {
@@ -130,13 +130,11 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        对账<span class="gold-text">差异</span>
-      </h1>
-      <p class="hero-sub">渠道账单与本地流水比对后落库的差异；这里只做人工标记，不自动修数据。</p>
-    </section>
+    <header class="page-head">
+      <p class="eyebrow">对账差异<template v-if="total"> · {{ total }} 条</template></p>
+      <h1 class="page-title">对账<span class="accent-text">差异</span></h1>
+      <p class="page-sub">渠道账单与本地流水比对后落库的差异；这里只做人工标记，不自动修数据。</p>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="status" class="f-status" placeholder="全部状态">
@@ -144,11 +142,13 @@ onMounted(load)
                    :label="s.label" :value="s.value" />
       </el-select>
 
-      <el-date-picker v-model="billDate" class="f-date" type="date"
-                      value-format="YYYY-MM-DD" placeholder="账单日期" clearable />
+      <div class="f-date">
+        <el-date-picker v-model="billDate" type="date" style="width:100%"
+                        value-format="YYYY-MM-DD" placeholder="账单日期" clearable />
+      </div>
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -157,34 +157,33 @@ onMounted(load)
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的对账差异">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="账单日期" width="110">
+          <el-table-column label="账单日期" width="104">
             <template #default="{ row }">{{ billDateText(row.billDate) }}</template>
           </el-table-column>
 
-          <el-table-column label="渠道" width="100">
+          <el-table-column label="渠道" width="88">
             <template #default="{ row }"><span class="dim">{{ row.channel || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="订单号" min-width="200">
+          <el-table-column label="订单号" min-width="150" show-overflow-tooltip>
             <template #default="{ row }"><span class="order-no">{{ row.orderNo || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="差异类型" min-width="150">
+          <el-table-column label="差异类型" min-width="126">
             <template #default="{ row }">
               <div>{{ TYPE_LABEL[row.type] || row.type }}</div>
-              <div class="dim">{{ row.type }}</div>
             </template>
           </el-table-column>
 
-          <el-table-column label="本地金额" width="110">
+          <el-table-column label="本地金额" width="104" align="right">
             <template #default="{ row }"><span class="amount">{{ amount(row.localAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="渠道金额" width="110">
+          <el-table-column label="渠道金额" width="104" align="right">
             <template #default="{ row }"><span class="amount">{{ amount(row.channelAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="98">
             <template #default="{ row }">
               <span class="status-pill" :class="STATUS[row.status]?.cls">
                 {{ STATUS[row.status]?.text || row.status }}
@@ -192,11 +191,11 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="170">
+          <el-table-column label="创建时间" width="156">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="220" fixed="right">
+          <el-table-column label="操作" width="196" fixed="right">
             <template #default="{ row }">
               <template v-if="row.status === 0">
                 <button class="btn-ghost btn-sm" :disabled="updatingId !== null"
@@ -221,61 +220,110 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
 }
-.f-status { flex: 0 0 140px; width: 140px; }
-.f-date { flex: 0 0 170px; width: 170px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.f-status { flex: 0 0 148px; width: 148px; }
+.f-date { flex: 0 0 172px; width: 172px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
   flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
 .table-wrap { overflow: hidden; }
-.table-wrap .btn-ghost { white-space: nowrap; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
+  letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
 .table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
-.order-no { font-family: var(--font-serif); font-size: 13px; letter-spacing: .02em; }
-.amount { font-family: var(--font-serif); color: var(--gold-4); }
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
+.order-no {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  color: var(--ink-soft);
 }
-.status-pill.is-wait {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .1);
-  border-color: rgba(217, 182, 78, .35);
+.amount {
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.status-pill.is-handled {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
-}
-.status-pill.is-ignored {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.btn-ghost.is-muted { color: var(--text-3); border-color: var(--line); }
-.btn-ghost.is-muted:hover { color: var(--text-1); background: rgba(255, 255, 255, .04); }
-.btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.btn-ghost.is-muted { color: var(--ink-mute); border-color: var(--line-2); }
+.btn-ghost.is-muted:hover { background: var(--ink-3); color: var(--ink); }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+
 @media (max-width: 760px) {
   .f-status, .f-date { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，订单号被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 </style>

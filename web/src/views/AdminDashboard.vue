@@ -10,7 +10,7 @@ const DAYS = [
   { value: 30, label: '近 30 天' }
 ]
 
-// 三组趋势指标共用同一份 trend 数据，用 chip 切换展示，不引入图表库
+// 三组趋势指标共用同一份 trend 数据，用分段按钮切换展示，不引入图表库
 const METRICS = [
   { key: 'gmv', label: 'GMV', unit: '元' },
   { key: 'paidOrders', label: '支付订单', unit: '笔' },
@@ -58,12 +58,14 @@ const mainCards = computed(() => [
     key: 'gmv',
     label: 'GMV',
     value: '¥' + money(totals.value.gmv),
+    raw: count(totals.value.gmv),
     hint: `已支付 ${count(totals.value.paidOrders)} 笔`
   },
   {
     key: 'paid',
     label: '已支付订单',
     value: count(totals.value.paidOrders),
+    raw: count(totals.value.paidOrders),
     unit: '笔',
     hint: `退款单 ${count(totals.value.refundOrders)} 笔`
   },
@@ -71,6 +73,7 @@ const mainCards = computed(() => [
     key: 'verified',
     label: '已核销',
     value: count(totals.value.verifiedOrders),
+    raw: count(totals.value.verifiedOrders),
     unit: '笔',
     hint: `核销金额 ¥${money(totals.value.verifiedAmount)}`
   },
@@ -78,6 +81,7 @@ const mainCards = computed(() => [
     key: 'refund',
     label: '退款金额',
     value: '¥' + money(totals.value.refundAmount),
+    raw: count(totals.value.refundAmount),
     hint: `退款单 ${count(totals.value.refundOrders)} 笔`
   }
 ])
@@ -118,10 +122,10 @@ const todos = computed(() => [
 ])
 
 const todayItems = computed(() => [
-  { label: '今日 GMV', value: '¥' + money(today.value.gmv) },
-  { label: '今日支付', value: count(today.value.paidOrders) + ' 笔' },
-  { label: '今日核销', value: count(today.value.verifiedOrders) + ' 笔' },
-  { label: '今日退款', value: '¥' + money(today.value.refundAmount) }
+  { label: '今日 GMV', value: '¥' + money(today.value.gmv), raw: count(today.value.gmv) },
+  { label: '今日支付', value: count(today.value.paidOrders) + ' 笔', raw: count(today.value.paidOrders) },
+  { label: '今日核销', value: count(today.value.verifiedOrders) + ' 笔', raw: count(today.value.verifiedOrders) },
+  { label: '今日退款', value: '¥' + money(today.value.refundAmount), raw: count(today.value.refundAmount) }
 ])
 
 const metricInfo = computed(() => METRICS.find((m) => m.key === metric.value) || METRICS[0])
@@ -161,6 +165,10 @@ function barTitle(row) {
     ? '¥' + money(metricValue(row))
     : count(metricValue(row)) + ' 笔'
   return `${row.date || ''} · ${metricInfo.value.label} ${value}`
+}
+
+function isPeak(row) {
+  return trendMax.value > 0 && metricValue(row) === trendMax.value
 }
 
 function shortDate(value) {
@@ -224,74 +232,71 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <section class="dash-head">
-      <div>
-        <p class="eyebrow">Admin</p>
-        <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-          运营<span class="gold-text">看板</span>
-        </h1>
-        <p class="hero-sub">
-          平台经营概览与待办入口；金额与订单按所选窗口统计，今日摘要从 00:00 起算。
+    <header class="dash-head">
+      <div class="dash-head-main">
+        <h1 class="page-title">运营<span class="accent-text">看板</span></h1>
+        <p class="page-desc">
+          平台经营概览与待办入口。金额与订单按所选窗口统计，今日摘要从 00:00 起算。
         </p>
         <p class="dash-scope">
-          <span class="chip">近 {{ days }} 天</span>
-          <span v-if="data">平台商家 {{ count(totals.merchants) }} 位 · 注册用户 {{ count(totals.users) }} 位</span>
+          <span v-if="data">
+            平台商家 <strong>{{ count(totals.merchants) }}</strong> 位
+            <span class="dash-scope-sep" aria-hidden="true">·</span>
+            注册用户 <strong>{{ count(totals.users) }}</strong> 位
+          </span>
           <span v-else-if="!error">数据加载中…</span>
           <span v-else>看板加载失败</span>
         </p>
       </div>
 
       <div class="dash-tools">
-        <div class="dash-days">
-          <span v-for="d in DAYS" :key="d.value" class="chip"
-                :class="{ 'chip-plain': days !== d.value }"
-                style="cursor:pointer" @click="pickDays(d.value)">{{ d.label }}</span>
+        <div class="seg" role="group" aria-label="统计窗口">
+          <button v-for="d in DAYS" :key="d.value" type="button" class="seg-btn"
+                  :class="{ on: days === d.value }" @click="pickDays(d.value)">{{ d.label }}</button>
         </div>
-        <button class="btn-ghost" :disabled="loading" @click="load">
+        <button class="btn-ghost dash-refresh" :disabled="loading" @click="load">
           {{ loading ? '刷新中…' : '刷新' }}
         </button>
       </div>
-    </section>
+    </header>
 
     <div v-if="!data && loading" class="dash-loading panel">
       <el-skeleton :rows="8" animated />
     </div>
 
     <div v-else-if="!data" class="dash-error panel">
+      <span class="state-mark" aria-hidden="true"></span>
       <p class="dash-error-title">看板加载失败</p>
       <p class="dash-error-text">{{ error || '暂时没有拿到看板数据' }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">
+      <button class="btn-primary" :disabled="loading" @click="load">
         {{ loading ? '重试中…' : '重试' }}
       </button>
     </div>
 
     <template v-else>
-      <p v-if="error" class="dash-error-bar">
+      <p v-if="error" class="error-bar">
         <span>{{ error }}</span>
         <button class="btn-text" @click="load">重试</button>
       </p>
 
-      <section class="dash-kpis" :class="{ 'is-loading': loading }">
-        <article v-for="c in mainCards" :key="c.key" class="main-card panel"
-                 :class="{ 'is-refund': c.key === 'refund' }">
-          <div class="main-card-head">
-            <span class="main-card-label">{{ c.label }}</span>
-            <span class="main-card-window">近 {{ days }} 天</span>
+      <section class="dash-kpis" :class="{ 'is-loading': loading }" aria-label="核心指标">
+        <article v-for="c in mainCards" :key="c.key" class="kpi panel">
+          <div class="kpi-top">
+            <span class="kpi-label">{{ c.label }}</span>
+            <span class="kpi-window">近 {{ days }} 天</span>
           </div>
-          <p class="main-card-value">
-            {{ c.value }}<small v-if="c.unit">{{ c.unit }}</small>
-          </p>
-          <p class="main-card-hint">{{ c.hint }}</p>
+          <p class="kpi-value" :class="{ 'is-zero': !c.raw }">{{ c.value }}<small v-if="c.unit">{{ c.unit }}</small></p>
+          <p class="kpi-hint">{{ c.hint }}</p>
         </article>
       </section>
 
-      <section class="dash-todos" :class="{ 'is-loading': loading }">
-        <router-link v-for="t in todos" :key="t.key" :to="t.to" class="todo panel panel-hover">
+      <section class="dash-todos" :class="{ 'is-loading': loading }" aria-label="待办">
+        <router-link v-for="t in todos" :key="t.key" :to="t.to" class="todo panel">
           <span class="todo-label">{{ t.label }}</span>
           <strong class="todo-value">
             {{ t.value }}<small v-if="t.unit">{{ t.unit }}</small>
           </strong>
-          <span class="todo-hint">{{ t.hint }} <span class="todo-arrow">→</span></span>
+          <span class="todo-hint">{{ t.hint }} <span class="todo-arrow" aria-hidden="true">→</span></span>
         </router-link>
       </section>
 
@@ -306,7 +311,7 @@ onBeforeUnmount(() => {
           <div class="today-grid">
             <div v-for="item in todayItems" :key="item.label" class="today-item">
               <span class="today-label">{{ item.label }}</span>
-              <strong class="today-value">{{ item.value }}</strong>
+              <strong class="today-value" :class="{ 'is-zero': !item.raw }">{{ item.value }}</strong>
             </div>
           </div>
         </div>
@@ -319,15 +324,14 @@ onBeforeUnmount(() => {
                 近 {{ days }} 天 · {{ metricInfo.label }}合计 {{ trendTotalText }} · 峰值 {{ peakText }}
               </p>
             </div>
-            <div class="trend-metrics">
-              <span v-for="m in METRICS" :key="m.key" class="chip"
-                    :class="{ 'chip-plain': metric !== m.key }"
-                    style="cursor:pointer" @click="metric = m.key">{{ m.label }}</span>
+            <div class="seg seg-sm" role="group" aria-label="趋势指标">
+              <button v-for="m in METRICS" :key="m.key" type="button" class="seg-btn"
+                      :class="{ on: metric === m.key }" @click="metric = m.key">{{ m.label }}</button>
             </div>
           </div>
 
           <div v-if="!trendHasData" class="chart-empty">
-            <span class="chart-empty-mark">◇</span>
+            <span class="state-mark" aria-hidden="true"></span>
             <p>{{ trend.length ? '该指标在所选区间没有数据' : '暂无趋势数据' }}</p>
           </div>
 
@@ -335,7 +339,8 @@ onBeforeUnmount(() => {
             <div class="chart">
               <div v-for="(row, index) in trend" :key="row.date || index" class="chart-col">
                 <div class="chart-bar-wrap">
-                  <div class="chart-bar" :style="{ height: barHeight(row) }" :title="barTitle(row)"></div>
+                  <div class="chart-bar" :class="{ 'is-peak': isPeak(row) }"
+                       :style="{ height: barHeight(row) }" :title="barTitle(row)"></div>
                 </div>
                 <span class="chart-date">{{ showDateLabel(index) ? shortDate(row.date) : '' }}</span>
               </div>
@@ -355,16 +360,18 @@ onBeforeUnmount(() => {
 
         <div v-if="recentOrders.length" class="recent-table">
           <el-table :key="narrow ? 'narrow' : 'wide'" :data="recentOrders" style="width:100%">
-            <el-table-column label="订单号" :min-width="narrow ? 114 : 200">
+            <el-table-column :label="narrow ? '订单' : '订单号'" :min-width="narrow ? 154 : 200">
               <template #default="{ row }">
                 <button class="recent-order-no" type="button" :title="row.orderNo"
                         @click="openOrder(row.orderNo)">
                   {{ row.orderNo }}
                 </button>
+                <!-- 手机上商家并进订单列换行显示，省出一列让实付/状态不被裁掉 -->
+                <span v-if="narrow" class="recent-merchant-mob">{{ row.merchantName || '—' }}</span>
               </template>
             </el-table-column>
 
-            <el-table-column label="商家" :min-width="narrow ? 150 : 130">
+            <el-table-column v-if="!narrow" label="商家" min-width="130">
               <template #default="{ row }">
                 <span class="recent-merchant">{{ row.merchantName || '—' }}</span>
               </template>
@@ -376,7 +383,7 @@ onBeforeUnmount(() => {
               </template>
             </el-table-column>
 
-            <el-table-column label="实付" :width="narrow ? 74 : 110">
+            <el-table-column label="实付" :width="narrow ? 84 : 110" align="right">
               <template #default="{ row }">
                 <span class="recent-amount">¥{{ money(row.payAmount) }}</span>
               </template>
@@ -395,7 +402,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-else class="recent-empty">
-          <span class="recent-empty-mark">◇</span>
+          <span class="state-mark" aria-hidden="true"></span>
           <p>暂无最近订单</p>
         </div>
       </section>
@@ -404,195 +411,289 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* ---------- 页头 ---------- */
 .dash-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 24px;
   flex-wrap: wrap;
-  padding: 10px 0 24px;
+  padding: 8px 0 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.dash-head-main { min-width: 0; }
+.page-title {
+  margin: 0;
+  font-size: clamp(30px, 4.2vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -.01em;
+}
+.page-desc {
+  max-width: 760px;
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
 }
 .dash-scope {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   margin: 16px 0 0;
-  font-size: 11.5px;
-  letter-spacing: .06em;
-  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-mute);
 }
-.dash-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.dash-days { display: flex; align-items: center; gap: 7px; }
-.dash-tools .btn-ghost[disabled] { opacity: .45; cursor: not-allowed; }
+.dash-scope strong {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.dash-scope-sep { color: var(--line-2); }
+.dash-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dash-refresh[disabled] { opacity: .45; cursor: not-allowed; }
 
-.dash-loading { padding: 28px; }
+/* ---------- 分段按钮 ---------- */
+.seg {
+  display: inline-flex;
+  border: 2px solid var(--ink);
+  background: #fff;
+}
+.seg-btn {
+  padding: 8px 16px;
+  border: 0;
+  border-right: 2px solid var(--ink);
+  background: #fff;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.seg-btn:last-child { border-right: 0; }
+.seg-btn:hover { background: var(--ink-3); }
+.seg-btn.on { background: var(--ink); color: var(--lime); font-weight: 700; }
+.seg-btn:focus-visible { outline-offset: -4px; }
+.seg-sm .seg-btn { padding: 4px 12px; font-size: 13px; }
+
+/* ---------- 状态 / 错误 ---------- */
+.state-mark {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  transform: rotate(45deg);
+  border: 2px solid var(--ink);
+  background: var(--lime);
+}
+.dash-loading { padding: 28px; margin-top: 24px; }
 .dash-error {
-  padding: 44px 28px;
+  margin-top: 24px;
+  padding: 48px 24px;
   text-align: center;
 }
 .dash-error-title {
-  margin: 0;
-  font-family: var(--font-serif);
+  margin: 20px 0 0;
   font-size: 20px;
-  letter-spacing: .06em;
+  letter-spacing: .02em;
 }
-.dash-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
-.dash-error-bar {
+.dash-error-text { margin: 8px 0 20px; font-size: 14px; color: var(--ink-mute); }
+.error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
-  padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--danger);
 }
 
-/* ---------- 主指标 ---------- */
+/* ---------- 主指标：荧光绿底条 + 大号数字 ---------- */
 .dash-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
+  margin-top: 24px;
   transition: opacity .2s ease;
 }
-.main-card {
-  position: relative;
-  padding: 18px 20px 16px;
-  overflow: hidden;
+.kpi {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 20px 16px;
 }
-.main-card::before {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; top: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--gold-3), transparent);
-  opacity: .5;
+.kpi-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
-.main-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.main-card-label { font-size: 12px; letter-spacing: .1em; color: var(--text-2); }
-.main-card-window { font-size: 10.5px; letter-spacing: .05em; color: var(--text-3); }
-.main-card-value {
-  margin: 14px 0 0;
-  font-family: var(--font-serif);
-  font-size: clamp(21px, 2.6vw, 28px);
-  line-height: 1.1;
-  color: var(--gold-4);
-}
-.main-card-value small {
-  margin-left: 4px;
+.kpi-label { font-size: 13px; font-weight: 700; letter-spacing: .06em; }
+.kpi-window { font-size: 12px; color: var(--ink-mute); white-space: nowrap; }
+.kpi-value {
+  width: fit-content;
+  max-width: 100%;
+  margin: 20px 0 0;
+  padding: 4px 8px;
+  background: var(--lime);
   font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 400;
-  letter-spacing: .08em;
-  color: var(--text-3);
+  font-size: clamp(26px, 3.2vw, 40px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.main-card-hint { margin: 9px 0 0; font-size: 11px; color: var(--text-3); letter-spacing: .04em; }
-.main-card.is-refund .main-card-value { color: #dfa9a7; }
-.main-card.is-refund .main-card-value small { color: var(--text-3); }
+.kpi-value small {
+  margin-left: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+/* 0 值不用荧光绿：没有发生额/笔数时去掉绿块，让绿色只留给真实数据 */
+.kpi-value.is-zero {
+  padding: 4px 8px;
+  background: transparent;
+  color: var(--ink-mute);
+}
+.kpi-hint {
+  margin: 16px 0 0;
+  padding-top: 16px;
+  border-top: 1.5px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-mute);
+}
 
 /* ---------- 待办 ---------- */
 .dash-todos {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 14px;
+  gap: 16px;
+  margin-top: 16px;
   transition: opacity .2s ease;
 }
 .todo {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 16px 18px;
+  gap: 12px;
+  padding: 16px;
+  border-left-width: 8px;
   text-decoration: none;
   color: inherit;
+  transition: background .16s ease, border-color .16s ease;
 }
-.todo::after {
-  content: "";
-  position: absolute;
-  left: 18px; right: 18px; bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, var(--gold-3), transparent);
-  opacity: 0;
-  transition: opacity .22s ease;
-}
-.todo:hover::after { opacity: .5; }
-.todo-label { font-size: 11.5px; letter-spacing: .1em; color: var(--text-2); }
+.todo:hover { background: var(--ink-3); border-left-color: var(--lime); }
+.todo-label { font-size: 13px; font-weight: 700; letter-spacing: .06em; color: var(--ink-soft); }
 .todo-value {
-  font-family: var(--font-serif);
-  font-size: clamp(20px, 2.4vw, 25px);
-  line-height: 1.1;
-  color: var(--text-1);
+  font-family: var(--font-sans);
+  font-size: clamp(24px, 2.6vw, 32px);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
 }
 .todo-value small {
   margin-left: 4px;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: var(--ink-mute);
 }
 .todo-hint {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
-  color: var(--text-3);
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-mute);
 }
-.todo-arrow { color: var(--gold-3); transition: transform .2s ease; }
-.todo:hover .todo-arrow { transform: translateX(3px); }
+.todo-arrow { color: var(--ink); font-weight: 700; transition: transform .16s ease; }
+.todo:hover .todo-arrow { transform: translateX(4px); }
 
-.is-loading { opacity: .55; pointer-events: none; }
+.is-loading { opacity: .5; pointer-events: none; }
 
 /* ---------- 今日 + 趋势 ---------- */
 .dash-mid {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
-  gap: 14px;
-  margin-top: 14px;
+  gap: 16px;
+  margin-top: 16px;
   transition: opacity .2s ease;
 }
 .panel-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 18px 20px;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1.5px solid var(--line);
 }
-.panel-title { margin: 0; font-size: 16px; letter-spacing: .06em; }
-.panel-sub { margin: 6px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.panel-title { margin: 0; font-size: 20px; letter-spacing: .01em; }
+.panel-sub { margin: 8px 0 0; font-size: 13px; line-height: 1.7; color: var(--ink-mute); }
 
+.today { background: var(--ink); color: #fff; }
+.today .panel-head { border-bottom-color: rgba(255, 255, 255, .2); }
+.today .panel-title { color: #fff; }
+.today .panel-sub { color: rgba(255, 255, 255, .6); }
 .today-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 12px;
-  padding: 4px 20px 22px;
+  gap: 20px 16px;
+  padding: 20px 24px 24px;
 }
-.today-label { display: block; font-size: 10.5px; letter-spacing: .12em; color: var(--text-3); }
+.today-label {
+  display: block;
+  font-size: 12px;
+  letter-spacing: .06em;
+  color: rgba(255, 255, 255, .55);
+}
 .today-value {
   display: block;
-  margin-top: 7px;
-  font-family: var(--font-serif);
-  font-size: 21px;
-  line-height: 1.15;
-  color: var(--gold-4);
+  margin-top: 8px;
+  font-family: var(--font-sans);
+  font-size: clamp(22px, 2.2vw, 28px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -.02em;
+  color: var(--lime);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.today-value.is-zero { color: rgba(255, 255, 255, .45); }
 
 .trend { min-width: 0; }
 .trend-head { flex-wrap: wrap; }
-.trend-metrics { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-.chart-scroll { overflow-x: auto; padding: 0 20px 16px; }
+.chart-scroll { overflow-x: auto; padding: 24px 24px 20px; }
 .chart {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  min-height: 178px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(196, 158, 58, .08);
+  min-height: 182px;
+  padding-top: 8px;
+}
+/* 柱子的统一基线，压在日期标签上方 */
+.chart::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  height: 2px;
+  background: var(--ink);
+  pointer-events: none;
 }
 .chart-col {
   flex: 1 0 24px;
@@ -600,11 +701,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
 }
 .chart-bar-wrap {
   width: 100%;
-  height: 140px;
+  height: 150px;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -613,51 +713,65 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 48px;
   min-height: 2px;
-  border-radius: 4px 4px 2px 2px;
-  background: linear-gradient(180deg, rgba(240, 217, 139, .95), rgba(184, 146, 42, .32));
-  box-shadow: 0 -8px 22px rgba(217, 182, 78, .10);
-  transition: height .35s ease, filter .2s ease;
+  background: var(--ink);
+  transition: height .3s ease, background .16s ease, box-shadow .16s ease;
 }
-.chart-col:hover .chart-bar { filter: brightness(1.15); }
+.chart-bar.is-peak {
+  background: var(--lime);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.chart-col:hover .chart-bar:not(.is-peak) {
+  background: var(--lime);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
 .chart-date {
-  min-height: 14px;
-  font-size: 10px;
+  min-height: 16px;
+  margin-top: 8px;
+  font-size: 11px;
   letter-spacing: .02em;
-  color: var(--text-3);
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .chart-empty {
-  margin: 6px 20px 22px;
-  padding: 42px 0;
+  margin: 24px;
+  padding: 40px 16px;
   text-align: center;
-  border: 1px dashed rgba(196, 158, 58, .16);
-  border-radius: var(--r-md);
+  border: 1.5px dashed var(--line-2);
 }
-.chart-empty-mark { font-size: 28px; opacity: .35; }
-.chart-empty p { margin: 10px 0 0; font-size: 11.5px; letter-spacing: .14em; color: var(--text-3); }
+.chart-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
 
 /* ---------- 最近订单 ---------- */
-.recent { margin-top: 14px; overflow: hidden; transition: opacity .2s ease; }
+.recent { margin-top: 16px; overflow: hidden; transition: opacity .2s ease; }
 .recent-all { text-decoration: none; white-space: nowrap; }
-.recent-table { border-top: 1px solid var(--line); }
+.recent-table { padding: 0; }
 .recent-order-no {
   display: block;
   max-width: 100%;
-  padding: 0;
+  margin: -4px -8px;
+  padding: 4px 8px;
   border: none;
   background: none;
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+  color: var(--ink-soft);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: color .2s ease;
+  transition: color .16s ease, background .16s ease;
 }
-.recent-order-no:hover { color: var(--gold-4); }
+.recent-order-no:hover { color: var(--ink); background: var(--lime); }
+.recent-merchant-mob {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-mute);
+  white-space: normal;
+}
 .recent-merchant {
   display: block;
   overflow: hidden;
@@ -671,28 +785,35 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.recent-amount { font-family: var(--font-serif); color: var(--gold-4); }
-.recent-empty {
-  padding: 54px 0 58px;
-  text-align: center;
-  border-top: 1px solid var(--line);
+.recent-amount {
+  display: block;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.recent-empty-mark { font-size: 30px; opacity: .35; }
-.recent-empty p { margin: 12px 0 0; font-size: 11.5px; letter-spacing: .16em; color: var(--text-3); }
+.recent-empty { padding: 48px 24px; text-align: center; }
+.recent-empty p { margin: 16px 0 0; font-size: 13px; letter-spacing: .04em; color: var(--ink-mute); }
 
+/* ---------- 响应式 ---------- */
 @media (max-width: 1080px) {
   .dash-kpis, .dash-todos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
   .dash-mid { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
-  .dash-head { align-items: stretch; }
+  .dash-head { align-items: stretch; gap: 20px; padding-top: 0; }
   .dash-tools { width: 100%; justify-content: space-between; }
-  /* 手机上也保持两列：单列会把看板拉成 2500px 长 */
-  .dash-kpis, .dash-todos { gap: 10px; }
-  .main-card { padding: 14px 15px 13px; }
-  .main-card-value { font-size: 22px; }
-  .todo { padding: 13px 15px; gap: 7px; }
-  .todo-value { font-size: 20px; }
-  .today-grid { gap: 16px 10px; }
+  .dash-kpis, .dash-todos { gap: 12px; }
+  .kpi { padding: 16px; }
+  .kpi-value { margin-top: 16px; padding: 4px 8px; }
+  .kpi-hint { margin-top: 12px; padding-top: 12px; }
+  .todo { padding: 16px 16px 16px 12px; border-left-width: 8px; gap: 8px; }
+  .panel-head { padding: 16px 16px; }
+  .today-grid { padding: 16px 16px 20px; gap: 16px 12px; }
+  .chart-scroll { padding: 20px 16px 16px; }
+  .chart-empty { margin: 16px; }
+  .recent-empty { padding: 40px 16px; }
 }
 </style>

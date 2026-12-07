@@ -286,18 +286,17 @@ onMounted(() => {
 
 <template>
   <div class="page">
-    <section class="head">
-      <div class="head-copy">
-        <p class="eyebrow">Admin</p>
-        <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-          管理员<span class="gold-text">账号</span>
-        </h1>
-        <p class="hero-sub">
-          仅超级管理员可见。新增或调整运营/财务账号，也可以重置密码；当前登录账号的角色和状态不能在这里修改。
+    <header class="page-head">
+      <div class="page-head-main">
+        <p class="eyebrow">账号与权限</p>
+        <h1 class="page-title">管理员<span class="accent-text">账号</span></h1>
+        <p class="page-sub">
+          仅超级管理员可见。新增或调整运营、财务账号，也可以重置密码；
+          当前登录账号的角色和状态不能在这里修改。
         </p>
       </div>
-      <button class="btn-gold create-btn" @click="openCreate">新增管理员</button>
-    </section>
+      <button class="btn-primary page-head-action" @click="openCreate">新增管理员</button>
+    </header>
 
     <p v-if="error && list.length" class="error-bar">
       <span>{{ error }}（列表为上一次结果）</span>
@@ -307,7 +306,7 @@ onMounted(() => {
     <div v-if="error && !list.length && !loading" class="admins-error panel">
       <p class="admins-error-title">管理员列表加载失败</p>
       <p class="admins-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有管理员账号">
@@ -346,17 +345,17 @@ onMounted(() => {
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="250" fixed="right">
+          <el-table-column label="操作" width="280" fixed="right">
             <template #default="{ row }">
-              <button class="btn-text" @click="openEdit(row)">编辑</button>
-              <button class="btn-text"
-                      :class="{ danger: isEnabled(row) }"
+              <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+              <button class="btn-ghost btn-sm"
+                      :class="{ 'is-danger': isEnabled(row) }"
                       :disabled="isSelf(row) || updatingId !== null"
                       :title="isSelf(row) ? '不能禁用当前登录账号' : ''"
                       @click="toggleStatus(row)">
                 {{ isEnabled(row) ? '禁用' : '启用' }}
               </button>
-              <button class="btn-text" @click="openReset(row)">重置密码</button>
+              <button class="btn-ghost btn-sm" @click="openReset(row)">重置密码</button>
             </template>
           </el-table-column>
         </el-table>
@@ -396,7 +395,7 @@ onMounted(() => {
 
       <template #footer>
         <button class="btn-ghost" :disabled="creating" @click="createVisible = false">取消</button>
-        <button class="btn-gold" :disabled="creating" @click="submitCreate">
+        <button class="btn-primary" :disabled="creating" @click="submitCreate">
           {{ creating ? '创建中…' : '创建账号' }}
         </button>
       </template>
@@ -424,7 +423,7 @@ onMounted(() => {
 
       <template #footer>
         <button class="btn-ghost" :disabled="savingEdit" @click="editVisible = false">取消</button>
-        <button class="btn-gold" :disabled="savingEdit" @click="submitEdit">
+        <button class="btn-primary" :disabled="savingEdit" @click="submitEdit">
           {{ savingEdit ? '保存中…' : '保存修改' }}
         </button>
       </template>
@@ -450,7 +449,7 @@ onMounted(() => {
 
       <template #footer>
         <button class="btn-ghost" :disabled="resetting" @click="resetVisible = false">取消</button>
-        <button class="btn-gold" :disabled="resetting" @click="submitReset">
+        <button class="btn-primary" :disabled="resetting" @click="submitReset">
           {{ resetting ? '重置中…' : '确认重置' }}
         </button>
       </template>
@@ -459,112 +458,149 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.head {
+.page-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px;
+  gap: 24px;
   flex-wrap: wrap;
-  padding: 10px 0 22px;
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
 }
-.head-copy { min-width: 0; }
-.create-btn { margin-bottom: 4px; }
-.table-wrap { overflow-x: auto; }
-.table-wrap .btn-text + .btn-text { margin-left: 10px; }
-.mono {
-  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
+.page-head-main { min-width: 0; flex: 1 1 420px; }
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+.page-head-action { margin-bottom: 4px; }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
   letter-spacing: .02em;
-  color: var(--text-2);
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 3px 10px;
+  font-size: 14px;
   white-space: nowrap;
 }
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 4px; }
+.mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: .02em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .self-tag {
-  margin-left: 6px;
-  padding: 1px 7px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  color: var(--gold-4);
-  background: rgba(201, 162, 39, .08);
-  font-size: 10px;
-  letter-spacing: .06em;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1.5px solid var(--ink);
+  color: var(--ink);
+  background: var(--lime);
+  font-size: 12px;
+  font-weight: 700;
   white-space: nowrap;
 }
 .role-tag {
   display: inline-block;
-  padding: 2px 9px;
-  border: 1px solid var(--line-2);
-  border-radius: 999px;
-  font-size: 11px;
-  letter-spacing: .06em;
+  padding: 2px 10px;
+  border: 1.5px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .role-tag.is-super {
-  color: var(--gold-4);
-  background: rgba(201, 162, 39, .08);
+  color: var(--lime);
+  background: var(--ink);
+  border-color: var(--ink);
 }
 .role-tag.is-operator {
-  color: var(--text-2);
-  border-color: rgba(255, 255, 255, .12);
-  background: rgba(255, 255, 255, .03);
+  color: var(--ink);
+  background: #fff;
 }
 .role-tag.is-finance {
-  color: var(--ok);
-  border-color: rgba(127, 174, 106, .3);
-  background: rgba(127, 174, 106, .08);
+  color: var(--ink-soft);
+  background: var(--ink-4);
+  border-color: var(--line-2);
 }
 .status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  color: var(--ink-mute);
+  background: var(--ink-4);
+  border-color: var(--line-2);
 }
-.btn-text.danger:hover { color: var(--danger); }
-.btn-text[disabled] { opacity: .35; cursor: not-allowed; }
-.btn-text[disabled]:hover { color: var(--text-3); }
+.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
+.btn-ghost.is-danger:hover { color: #fff; background: var(--danger); }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
+.btn-ghost[disabled]:hover { background: transparent; color: var(--ink-mute); }
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.admins-error { padding: 44px 28px; text-align: center; }
+.admins-error { padding: 48px 24px; text-align: center; }
 .admins-error-title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: .02em;
 }
-.admins-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.admins-error-text { margin: 12px 0 24px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
 .dialog-error {
   margin: 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  padding: 10px 14px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
 .form-tip {
   margin: 6px 0 0;
-  font-size: 11.5px;
-  color: var(--text-3);
-  line-height: 1.6;
+  font-size: 14px;
+  color: var(--ink-mute);
+  line-height: 1.7;
 }
 
+/* 窄屏下操作列不再吸边，否则固定列会盖住大半张表 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
+}
 @media (max-width: 640px) {
-  .head { align-items: flex-start; }
-  .create-btn { width: 100%; }
+  .page-head { align-items: flex-start; }
+  .page-head-action { width: 100%; }
 }
 </style>

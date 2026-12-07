@@ -20,10 +20,17 @@ const OPEN_STATUS_OPTIONS = [
   { value: 2, label: '停业' }
 ]
 
+// 状态色阶统一走共享 .status-pill：status-10 荧光绿＝需注意，
+// status-20 黑底＝强提示，status-30 灰字＝已结束，留空＝中性正常态。
+const PLATFORM_STATUS = {
+  1: { text: '正常', cls: '' },
+  0: { text: '已停用', cls: 'status-20' }
+}
+
 const OPEN_STATUS = {
-  0: { text: '待开业', cls: 'is-pending' },
-  1: { text: '营业中', cls: 'is-on' },
-  2: { text: '停业', cls: 'is-closed' }
+  0: { text: '待开业', cls: 'status-10' },
+  1: { text: '营业中', cls: '' },
+  2: { text: '停业', cls: 'status-30' }
 }
 
 const keyword = ref('')
@@ -133,13 +140,11 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <p class="eyebrow">Admin</p>
-      <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-        平台<span class="gold-text">商家</span>
-      </h1>
-      <p class="hero-sub">停用后立即从 C 端下架，并拒绝该商家的商户端登录与操作；不做删除。</p>
-    </section>
+    <header class="page-head">
+      <p class="eyebrow">商家名录<template v-if="total"> · {{ total }} 家</template></p>
+      <h1 class="page-title">平台<span class="accent-text">商家</span></h1>
+      <p class="page-sub">停用后立即从 C 端下架，并拒绝该商家的商户端登录与操作；不做删除。</p>
+    </header>
 
     <div class="filters panel">
       <el-input v-model="keyword" class="f-keyword" placeholder="搜店名 / 地址"
@@ -154,7 +159,7 @@ onMounted(load)
       </el-select>
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -163,9 +168,9 @@ onMounted(load)
     <PageState :loading="loading" :empty="!list.length" empty-text="没有符合条件的商家">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="ID" prop="id" width="70" />
+          <el-table-column label="ID" prop="id" width="60" />
 
-          <el-table-column label="店名" min-width="175">
+          <el-table-column label="店名" min-width="150">
             <template #default="{ row }">
               <router-link :to="'/admin/merchants/' + row.id" class="merchant-name merchant-link">
                 {{ row.name }}
@@ -173,41 +178,41 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="品类" width="80">
+          <el-table-column label="品类" width="70">
             <template #default="{ row }"><span class="dim">{{ row.category || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="地址" min-width="250">
+          <el-table-column label="地址" min-width="170">
             <template #default="{ row }">{{ row.address || '—' }}</template>
           </el-table-column>
 
-          <el-table-column label="电话" width="120">
+          <el-table-column label="电话" width="110">
             <template #default="{ row }"><span class="dim">{{ row.phone || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="评分" width="76">
+          <el-table-column label="评分" width="64" align="right">
             <template #default="{ row }">
               <span class="rating">{{ rating(row.rating) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="88">
+          <el-table-column label="状态" width="80">
             <template #default="{ row }">
-              <span class="status-pill" :class="row.status === 1 ? 'is-on' : 'is-off'">
-                {{ row.status === 1 ? '正常' : '已停用' }}
+              <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
+                {{ PLATFORM_STATUS[row.status]?.text || '—' }}
               </span>
             </template>
           </el-table-column>
 
-          <el-table-column label="营业状态" width="96">
+          <el-table-column label="营业状态" width="86">
             <template #default="{ row }">
-              <span class="status-pill" :class="OPEN_STATUS[row.openStatus]?.cls || 'is-off'">
+              <span class="status-pill" :class="OPEN_STATUS[row.openStatus]?.cls">
                 {{ OPEN_STATUS[row.openStatus]?.text || '—' }}
               </span>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="170" fixed="right">
+          <el-table-column label="操作" width="148" fixed="right">
             <template #default="{ row }">
               <button class="btn-ghost btn-sm" @click="openDetail(row)">详情</button>
               <button class="btn-ghost btn-sm" :class="{ 'is-danger': row.status === 1 }"
@@ -230,76 +235,103 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head { padding: 10px 0 22px; }
+.page-head {
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+}
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
 }
-.f-keyword { flex: 0 0 220px; width: 220px; }
-.f-status { flex: 0 0 140px; width: 140px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.f-keyword { flex: 1 1 220px; max-width: 380px; }
+.f-status { flex: 0 0 148px; width: 148px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
-  flex: 0 0 auto;
   flex-wrap: wrap;
 }
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
 .table-wrap { overflow: hidden; }
-.table-wrap .btn-ghost { white-space: nowrap; }
-.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
-.merchant-name {
-  font-family: var(--font-serif);
-  font-size: 15px;
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
   letter-spacing: .02em;
 }
-.merchant-link {
-  color: inherit;
-  text-decoration: none;
-  transition: color .2s ease;
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
 }
-.merchant-link:hover { color: var(--gold-4); }
-.rating { color: var(--gold-4); font-family: var(--font-serif); }
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  letter-spacing: .04em;
-  border: 1px solid var(--line-2);
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
 }
-.status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
+.merchant-name {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
 }
-.status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.status-pill.is-pending {
-  color: var(--gold-4);
-  background: rgba(217, 182, 78, .08);
-  border-color: rgba(217, 182, 78, .28);
-}
-.status-pill.is-closed {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
-}
-.btn-ghost.is-danger { color: var(--danger); border-color: rgba(217, 83, 79, .35); }
-.btn-ghost.is-danger:hover { background: rgba(217, 83, 79, .08); border-color: var(--danger); }
-.btn-ghost[disabled] { opacity: .4; cursor: not-allowed; }
+.merchant-link { color: inherit; text-decoration: none; }
+.merchant-link:hover { box-shadow: inset 0 -2px 0 var(--lime); }
+.rating { font-weight: 700; font-variant-numeric: tabular-nums; }
+.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
+.btn-ghost.is-danger:hover { background: var(--danger); color: #fff; }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
+
 @media (max-width: 760px) {
-  .f-keyword, .f-status { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .f-keyword, .f-status { flex: 1 1 100%; width: 100%; max-width: none; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
+}
+/* 窄屏下操作列不再吸边：固定列会盖住大半屏，店名被截断 */
+@media (max-width: 900px) {
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }
 </style>

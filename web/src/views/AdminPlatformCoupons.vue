@@ -253,19 +253,17 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <section class="head">
-      <div class="head-copy">
-        <p class="eyebrow">Admin</p>
-        <h1 class="hero-title" style="font-size:clamp(28px,4vw,42px);margin-top:14px">
-          平台<span class="gold-text">券</span>
-        </h1>
-        <p class="hero-sub">
+    <header class="page-head">
+      <div class="page-head-main">
+        <p class="eyebrow">平台券</p>
+        <h1 class="page-title">平台<span class="accent-text">券</span></h1>
+        <p class="page-sub">
           全平台通用券：不限商家、全站结算可用。这里维护发行量、门槛、优惠与有效期；
           停用后不再发放，已领取的券仍可正常使用。
         </p>
       </div>
-      <button class="btn-gold create-btn" @click="openCreate">新增平台券</button>
-    </section>
+      <button class="btn-primary page-head-action" @click="openCreate">新增平台券</button>
+    </header>
 
     <div class="filters panel">
       <el-select v-model="status" class="f-status" placeholder="全部状态">
@@ -277,7 +275,7 @@ onMounted(load)
                 clearable @keyup.enter="search" />
 
       <div class="filter-actions">
-        <button class="btn-gold" @click="search">查询</button>
+        <button class="btn-primary" @click="search">查询</button>
         <button class="btn-ghost" @click="reset">重置</button>
         <button class="btn-ghost" @click="refresh">刷新</button>
       </div>
@@ -291,24 +289,24 @@ onMounted(load)
     <div v-if="error && !list.length && !loading" class="coupons-error panel">
       <p class="coupons-error-title">平台券加载失败</p>
       <p class="coupons-error-text">{{ error }}</p>
-      <button class="btn-gold" :disabled="loading" @click="load">重试</button>
+      <button class="btn-primary" :disabled="loading" @click="load">重试</button>
     </div>
 
     <PageState v-else :loading="loading" :empty="!list.length" empty-text="还没有平台券，新增一张开始">
       <div class="table-wrap panel">
         <el-table :data="list" style="width:100%">
-          <el-table-column label="券名称" min-width="200">
+          <el-table-column label="券名称" min-width="190">
             <template #default="{ row }">
               <div class="coupon-title">{{ row.title }}</div>
               <span class="chip scope-chip">全平台通用</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="门槛" width="100">
+          <el-table-column label="门槛" width="100" align="right">
             <template #default="{ row }"><span class="amount">{{ money(row.thresholdAmount) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="优惠" width="100">
+          <el-table-column label="优惠" width="100" align="right">
             <template #default="{ row }"><span class="amount">{{ money(row.discountAmount) }}</span></template>
           </el-table-column>
 
@@ -317,15 +315,16 @@ onMounted(load)
               <div class="quota">
                 已发 {{ Number(row.issuedCount) || 0 }} / {{ Number(row.totalCount) || 0 }}
               </div>
-              <el-progress :percentage="progress(row)" :stroke-width="5" :show-text="false" />
+              <el-progress :percentage="progress(row)" :stroke-width="6"
+                           color="var(--ink)" :show-text="false" />
             </template>
           </el-table-column>
 
-          <el-table-column label="每人限领" width="88">
+          <el-table-column label="每人限领" width="96" align="right">
             <template #default="{ row }">{{ Number(row.perUserLimit) || 1 }} 张</template>
           </el-table-column>
 
-          <el-table-column label="有效期" width="84">
+          <el-table-column label="有效期" width="88" align="right">
             <template #default="{ row }">{{ Number(row.validDays) || 0 }} 天</template>
           </el-table-column>
 
@@ -335,14 +334,14 @@ onMounted(load)
             </template>
           </el-table-column>
 
-          <el-table-column label="创建时间" width="170">
+          <el-table-column label="创建时间" width="160">
             <template #default="{ row }"><span class="dim">{{ fmt(row.createdAt) }}</span></template>
           </el-table-column>
 
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="152" fixed="right">
             <template #default="{ row }">
-              <button class="btn-text" @click="openEdit(row)">编辑</button>
-              <button class="btn-text" :class="{ danger: Number(row.status) === 1 }"
+              <button class="btn-ghost btn-sm" @click="openEdit(row)">编辑</button>
+              <button class="btn-ghost btn-sm" :class="{ 'is-danger': Number(row.status) === 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ Number(row.status) === 1 ? '停用' : '启用' }}
               </button>
@@ -359,7 +358,7 @@ onMounted(load)
                      @current-change="onPage" @size-change="onSize" />
     </div>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(600px, 94vw)"
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="min(600px, 92vw)"
                :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent="submit">
         <el-form-item label="券名称">
@@ -402,7 +401,7 @@ onMounted(load)
         </div>
 
         <p class="form-tip">
-          全平台通用券对所有商家生效（merchantId 为空），发放后用户在券中心领取；
+          全平台通用券对所有商家生效；发放后用户在券中心领取。
           编辑发行总量时不能小于已发放数量。
         </p>
       </el-form>
@@ -412,7 +411,7 @@ onMounted(load)
       <template #footer>
         <div class="dialog-actions">
           <button class="btn-ghost" :disabled="submitting" @click="dialogVisible = false">取消</button>
-          <button class="btn-gold" :disabled="submitting" @click="submit">
+          <button class="btn-primary" :disabled="submitting" @click="submit">
             {{ submitting ? '保存中…' : (editing ? '保存修改' : '创建平台券') }}
           </button>
         </div>
@@ -422,111 +421,184 @@ onMounted(load)
 </template>
 
 <style scoped>
-.head {
+.page-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px;
+  gap: 24px;
   flex-wrap: wrap;
-  padding: 10px 0 22px;
+  padding: 8px 0 24px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
 }
-.head-copy { min-width: 0; }
-.create-btn { margin-bottom: 4px; }
+.page-head-main { min-width: 0; flex: 1 1 420px; }
+.page-title {
+  margin: 12px 0 0;
+  font-size: clamp(30px, 3.6vw, 42px);
+  line-height: 1.12;
+  letter-spacing: -.01em;
+}
+.page-sub {
+  margin: 12px 0 0;
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+.page-head-action { margin-bottom: 4px; }
+
 .filters {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  margin-bottom: 20px;
 }
-.f-status { flex: 0 0 130px; width: 130px; }
-.f-keyword { flex: 0 0 220px; width: 220px; }
+.filters :deep(.el-input__wrapper),
+.filters :deep(.el-select__wrapper) {
+  min-height: 40px;
+  border-radius: 0;
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--ink) !important;
+}
+.filters :deep(.el-input__wrapper.is-focus),
+.filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 3px var(--lime) !important;
+}
+.f-status { flex: 0 0 148px; width: 148px; }
+.f-keyword { flex: 1 1 220px; max-width: 380px; }
 .filter-actions {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
+  gap: 8px;
   margin-left: auto;
-  flex: 0 0 auto;
   flex-wrap: wrap;
 }
-.table-wrap { overflow-x: auto; }
-.coupon-title {
-  font-family: var(--font-serif);
-  font-size: 15px;
+.filter-actions .btn-primary,
+.filter-actions .btn-ghost { height: 40px; padding: 0 20px; }
+
+.table-wrap { overflow: hidden; }
+.table-wrap :deep(.el-table) {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.table-wrap :deep(th.el-table__cell) {
+  font-size: 13px;
   letter-spacing: .02em;
+}
+.table-wrap :deep(.el-table__header-wrapper th.el-table__cell) {
+  border-bottom: 2px solid var(--ink);
+}
+.table-wrap .btn-ghost {
+  padding: 4px 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.table-wrap .btn-ghost + .btn-ghost { margin-left: 6px; }
+.coupon-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
   margin-bottom: 6px;
-  word-break: break-all;
+  word-break: break-word;
 }
 .scope-chip {
-  font-size: 10px;
-  padding: 1px 7px;
+  font-size: 12px;
+  padding: 2px 10px;
+  background: #fff;
+  border-color: var(--ink);
+  color: var(--ink-soft);
 }
-.amount { font-family: var(--font-serif); color: var(--gold-4); }
-.quota { margin-bottom: 5px; font-size: 12px; color: var(--text-2); }
-/* 默认轨道几乎透明，0% 时那条进度条看起来像一条多余的横线 */
-.table-wrap :deep(.el-progress-bar__outer) { background-color: rgba(255, 255, 255, .09); }
+.amount {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.quota {
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+/* 进度条：黑条 + 浅灰轨道 */
+.table-wrap :deep(.el-progress-bar__outer) {
+  background-color: var(--ink-4);
+  border-radius: 0;
+}
+.table-wrap :deep(.el-progress-bar__inner) { border-radius: 0; }
 .status-pill.is-on {
-  color: var(--ok);
-  background: rgba(127, 174, 106, .1);
-  border-color: rgba(127, 174, 106, .3);
+  color: var(--ink);
+  background: var(--lime);
+  border-color: var(--ink);
 }
 .status-pill.is-off {
-  color: var(--text-3);
-  background: rgba(255, 255, 255, .03);
-  border-color: rgba(255, 255, 255, .08);
+  color: var(--ink-mute);
+  background: var(--ink-4);
+  border-color: var(--line-2);
 }
-.btn-text.danger:hover { color: var(--danger); }
-.btn-text[disabled] { opacity: .35; cursor: not-allowed; }
-.btn-text[disabled]:hover { color: var(--text-3); }
+.btn-ghost.is-danger { color: var(--danger); border-color: var(--danger); }
+.btn-ghost.is-danger:hover { color: #fff; background: var(--danger); }
+.btn-ghost[disabled] { opacity: .35; cursor: not-allowed; }
+.btn-ghost[disabled]:hover { background: transparent; color: var(--ink-mute); }
 .error-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   padding: 10px 16px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.coupons-error { padding: 44px 28px; text-align: center; }
+.coupons-error { padding: 48px 24px; text-align: center; }
 .coupons-error-title {
   margin: 0;
-  font-family: var(--font-serif);
-  font-size: 20px;
-  letter-spacing: .06em;
+  font-family: var(--font-display);
+  font-size: 22px;
+  letter-spacing: .02em;
 }
-.coupons-error-text { margin: 10px 0 20px; font-size: 12.5px; color: var(--text-3); }
+.coupons-error-text { margin: 12px 0 24px; font-size: 14px; color: var(--ink-mute); }
 .pager { display: flex; justify-content: flex-end; margin-top: 16px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
 .form-tip {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 14px;
   line-height: 1.8;
-  color: var(--text-3);
+  color: var(--ink-mute);
 }
 .dialog-error {
   margin: 14px 0 0;
-  padding: 9px 12px;
-  border: 1px solid rgba(217, 83, 79, .32);
-  border-radius: var(--r-sm);
-  background: rgba(217, 83, 79, .07);
-  font-size: 12px;
-  color: #e6a5a3;
+  padding: 10px 14px;
+  border: 2px solid var(--danger);
+  background: #fff;
+  font-size: 14px;
+  color: var(--danger);
 }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 12px; }
 
+/* 窄屏下操作列不再吸边，否则固定列会盖住大半张表 */
 @media (max-width: 900px) {
-  .f-status, .f-keyword { flex: 1 1 100%; width: 100%; }
-  .filter-actions { flex: 1 1 100%; margin-left: 0; width: 100%; }
-  .filter-actions .btn-gold, .filter-actions .btn-ghost { flex: 1; }
+  .table-wrap :deep(.el-table-fixed-column--right) {
+    position: static !important;
+    box-shadow: none !important;
+  }
+  .f-status,
+  .f-keyword { flex: 1 1 100%; width: 100%; max-width: none; }
+  .filter-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-left: 0;
+    width: 100%;
+  }
+  .filter-actions .btn-primary,
+  .filter-actions .btn-ghost { width: 100%; padding: 0 8px; }
 }
 @media (max-width: 640px) {
-  .head { align-items: flex-start; }
-  .create-btn { width: 100%; }
+  .page-head { align-items: flex-start; }
+  .page-head-action { width: 100%; }
   .form-grid { grid-template-columns: 1fr; }
 }
 </style>
