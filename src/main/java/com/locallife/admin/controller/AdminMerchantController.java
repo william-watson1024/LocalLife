@@ -1,5 +1,6 @@
-package com.locallife.merchant.controller;
+package com.locallife.admin.controller;
 
+import com.locallife.admin.service.AdminMerchantService;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.R;
@@ -39,6 +40,7 @@ public class AdminMerchantController {
 
     private final AdminGuard adminGuard;
     private final MerchantService merchantService;
+    private final AdminMerchantService adminMerchantService;
 
     public record UpdateStatusRequest(
             @NotNull(message = "请选择状态")
@@ -63,9 +65,9 @@ public class AdminMerchantController {
      * 包含已停用/待开业商家；id 不存在返回 NOT_FOUND「商家不存在」。
      */
     @GetMapping("/{id}")
-    public R<MerchantService.AdminMerchantDetail> detail(@PathVariable Long id) {
+    public R<AdminMerchantService.AdminMerchantDetail> detail(@PathVariable Long id) {
         adminGuard.require();
-        return R.ok(merchantService.adminDetail(id));
+        return R.ok(adminMerchantService.detail(id));
     }
 
     /**
@@ -73,11 +75,11 @@ public class AdminMerchantController {
      * 非法值 PARAM_ERROR；商家不存在 NOT_FOUND。返回更新后的详情。
      */
     @PatchMapping("/{id}/commission")
-    public R<MerchantService.AdminMerchantDetail> updateCommission(
+    public R<AdminMerchantService.AdminMerchantDetail> updateCommission(
             @PathVariable Long id,
             @RequestBody UpdateCommissionRequest req) {
         adminGuard.require();
-        return R.ok(merchantService.adminUpdateCommission(id, req.commissionRate()));
+        return R.ok(adminMerchantService.updateCommission(id, req.commissionRate()));
     }
 
     /** 启停商家：0 停用、1 正常；id 不存在时返回 NOT_FOUND。 */
