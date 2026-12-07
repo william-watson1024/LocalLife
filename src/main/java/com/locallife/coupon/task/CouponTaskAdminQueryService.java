@@ -150,7 +150,7 @@ public class CouponTaskAdminQueryService {
 
     public PageResult<AdminCouponTaskFailView> failures(Long taskId, Integer status, PageQuery query) {
         requireTask(taskId);
-        Integer target = normalizeFailStatus(status);
+        Integer target = CouponTaskFailPages.requireStatus(status);
         Page<CouponTaskFail> raw = failMapper.selectPage(query.toPage(),
                 failWrapper(taskId, target)
                         .orderByAsc(CouponTaskFail::getRowNo)
@@ -167,32 +167,9 @@ public class CouponTaskAdminQueryService {
     public CursorPageResult<AdminCouponTaskFailView> failuresCursor(
             Long taskId, Integer status, String cursor, PageQuery query) {
         requireTask(taskId);
-        Integer target = normalizeFailStatus(status);
-        CouponTaskFailCursor after = CouponTaskFailCursor.decode(cursor);
-        int size = query.sizeNo();
-
-        Long total = after == null ? failMapper.selectCount(failWrapper(taskId, target)) : null;
-
-        LambdaQueryWrapper<CouponTaskFail> wrapper = failWrapper(taskId, target);
-        if (after != null) {
-            wrapper.and(w -> w.gt(CouponTaskFail::getRowNo, after.rowNo())
-                    .or(o -> o.eq(CouponTaskFail::getRowNo, after.rowNo())
-                            .gt(CouponTaskFail::getId, after.id())));
-        }
-        wrapper.orderByAsc(CouponTaskFail::getRowNo)
-                .orderByAsc(CouponTaskFail::getId)
-                .last("LIMIT " + (size + 1));
-
-        List<CouponTaskFail> rows = failMapper.selectList(wrapper);
-        boolean hasMore = rows.size() > size;
-        if (hasMore) rows = rows.subList(0, size);
-        String next = null;
-        if (hasMore && !rows.isEmpty()) {
-            CouponTaskFail last = rows.get(rows.size() - 1);
-            next = new CouponTaskFailCursor(last.getRowNo(), last.getId()).encode();
-        }
-        return new CursorPageResult<>(rows.stream().map(this::toFailView).toList(),
-                total, size, hasMore, next);
+        Integer target = CouponTaskFailPages.requireStatus(status);
+        return CouponTaskFailPages.cursor(failMapper, failWrapper(taskId, target), cursor, query,
+                this::toFailView);
     }
 
     private LambdaQueryWrapper<CouponTaskFail> failWrapper(Long taskId, Integer status) {
@@ -226,7 +203,7 @@ public class CouponTaskAdminQueryService {
 
     /** 导出前取齐并校验上限；调用方负责写响应。 */
     public List<CouponTaskFail> allFailures(Long taskId, Integer status) {
-        Integer target = normalizeFailStatus(status);
+        Integer target = CouponTaskFailPages.requireStatus(status);
         List<CouponTaskFail> rows = failMapper.selectList(new LambdaQueryWrapper<CouponTaskFail>()
                 .eq(CouponTaskFail::getTaskId, taskId)
                 .eq(target != null, CouponTaskFail::getStatus, target)
@@ -319,13 +296,6 @@ public class CouponTaskAdminQueryService {
         if (status != null && !FAILED_STATUSES.contains(status)) {
             throw new BizException(ResultCode.PARAM_ERROR, "任务状态不正确");
         }
-    }
-
-    private static Integer normalizeFailStatus(Integer status) {
-        if (status != null && status != CouponTaskFail.OPEN && status != CouponTaskFail.RESOLVED) {
-            throw new BizException(ResultCode.PARAM_ERROR, "失败状态不正确");
-        }
-        return status;
     }
 
     private static long number(Map<String, Object> row, String key) {

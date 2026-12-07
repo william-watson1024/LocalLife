@@ -84,8 +84,9 @@ public class CouponTaskV2CouponIssuer {
                 // 重试/续传时这张券本来就在，通知也已经写过，不重复写
                 issued++;
             } catch (RuntimeException one) {
-                fails.add(fail(task, batchNo, byUser.get(coupon.getUserId()),
-                        CouponTaskFail.SYSTEM_ERROR, "入库失败"));
+                CouponTaskStageUser user = byUser.get(coupon.getUserId());
+                fails.add(CouponTaskFails.open(task, batchNo, user.userId(), user.rowNo(),
+                        CouponTaskFailReason.INSERT_FAILED));
                 log.warn("[定向发券V2] 单条插入失败 taskId={} userId={}",
                         task.getId(), coupon.getUserId(), one);
             }
@@ -129,23 +130,5 @@ public class CouponTaskV2CouponIssuer {
         coupon.setExpireAt(LocalDateTime.now().plusDays(
                 tpl.getValidDays() == null || tpl.getValidDays() < 1 ? 1 : tpl.getValidDays()));
         return coupon;
-    }
-
-    private CouponTaskFail fail(CouponTask task, int batchNo, CouponTaskStageUser user,
-                                String code, String reason) {
-        CouponTaskFail f = new CouponTaskFail();
-        f.setId(IdWorker.getId());
-        f.setTaskId(task.getId());
-        f.setRootTaskId(task.getRootTaskId());
-        f.setMerchantId(task.getMerchantId());
-        f.setBatchNo(batchNo);
-        f.setUserId(user.userId());
-        f.setRowNo(user.rowNo());
-        f.setInputValue(String.valueOf(user.userId()));
-        f.setReasonCode(code);
-        f.setReason(reason);
-        f.setAttemptCount(1);
-        f.setStatus(CouponTaskFail.OPEN);
-        return f;
     }
 }

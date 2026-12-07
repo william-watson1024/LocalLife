@@ -157,7 +157,8 @@ public class CouponTaskV2ReaderService {
         if (!split.soldOut().isEmpty()) {
             List<CouponTaskFail> fails = new ArrayList<>(split.soldOut().size());
             for (CouponTaskExcelService.Row row : split.soldOut()) {
-                fails.add(fail(task, batchNo, row, CouponTaskFail.SOLD_OUT, "优惠券已发完"));
+                fails.add(CouponTaskFails.open(task, batchNo, row.userId(), row.rowNo(),
+                        CouponTaskFailReason.SOLD_OUT));
             }
             failMapper.insertBatch(fails);
         }
@@ -336,24 +337,6 @@ public class CouponTaskV2ReaderService {
         }
         stockService.reset(latest.getId(),
                 Math.max(0, nvl(latest.getTotalCount()) - nvl(latest.getIssuedCount())));
-    }
-
-    private CouponTaskFail fail(CouponTask task, int batchNo, CouponTaskExcelService.Row row,
-                                String code, String reason) {
-        CouponTaskFail f = new CouponTaskFail();
-        f.setId(IdWorker.getId());
-        f.setTaskId(task.getId());
-        f.setRootTaskId(task.getRootTaskId());
-        f.setMerchantId(task.getMerchantId());
-        f.setBatchNo(batchNo);
-        f.setUserId(row.userId());
-        f.setRowNo(row.rowNo());
-        f.setInputValue(String.valueOf(row.userId()));
-        f.setReasonCode(code);
-        f.setReason(reason);
-        f.setAttemptCount(1);
-        f.setStatus(CouponTaskFail.OPEN);
-        return f;
     }
 
     private static long ms(long from, long to) {

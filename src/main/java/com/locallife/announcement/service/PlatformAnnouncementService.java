@@ -1,10 +1,11 @@
 package com.locallife.announcement.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.locallife.announcement.entity.PlatformAnnouncement;
 import com.locallife.announcement.mapper.PlatformAnnouncementMapper;
+import com.locallife.common.admin.AdminPatch;
+import com.locallife.common.admin.AdminQueries;
+import com.locallife.common.admin.AdminTexts;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -70,29 +71,19 @@ public class PlatformAnnouncementService {
             Long id,
             String title,
             String content,
-            LocalDateTime publishedAt) {
-
-        static PublicAnnouncementRow of(PlatformAnnouncement announcement) {
-            return new PublicAnnouncementRow(
-                    announcement.getId(),
-                    announcement.getTitle(),
-                    announcement.getContent(),
-                    announcement.getPublishedAt());
-        }
-    }
+            LocalDateTime publishedAt) {}
 
     /**
      * 管理端分页：status 0/1/2 可选，keyword 模糊匹配 title；按 id DESC（最新创建的在前）。
      */
     public PageResult<PlatformAnnouncement> list(Integer status, String keyword, PageQuery query) {
         requireStatus(status);
-        String kw = plainKeyword(keyword);
-        IPage<PlatformAnnouncement> result = announcementMapper.selectPage(query.toPage(),
+        String kw = AdminTexts.keyword(keyword, KEYWORD_MAX_LENGTH, "搜索关键词过长");
+        return AdminQueries.page(announcementMapper, query,
                 new LambdaQueryWrapper<PlatformAnnouncement>()
                         .eq(status != null, PlatformAnnouncement::getStatus, status)
                         .like(kw != null, PlatformAnnouncement::getTitle, kw)
                         .orderByDesc(PlatformAnnouncement::getId));
-        return PageResult.of(result);
     }
 
     /**
@@ -100,7 +91,8 @@ public class PlatformAnnouncementService {
      * 若创建时直接 status=1，published_at 写当前时间。
      */
     public PlatformAnnouncement create(CreateRequest req, Long createdBy) {
-        String title = requireTitle(req.title());
+        String title = AdminTexts.required(req.title(), TITLE_MAX_LENGTH,
+                "公告标题长度为 1-128 个字符");
         String content = requireContent(req.content());
         int status = req.status() == null
                 ? PlatformAnnouncement.STATUS_DRAFT : req.status();
@@ -123,35 +115,28 @@ public class PlatformAnnouncementService {
      */
     public PlatformAnnouncement update(Long id, UpdateRequest req) {
         PlatformAnnouncement current = requireById(id);
-        LambdaUpdateWrapper<PlatformAnnouncement> wrapper =
-                new LambdaUpdateWrapper<PlatformAnnouncement>()
-                        .eq(PlatformAnnouncement::getId, id);
-        boolean changed = false;
+        AdminPatch<PlatformAnnouncement> patch = AdminPatch.of();
+        patch.where(PlatformAnnouncement::getId, id);
 
-        if (req.title() != null) {
-            wrapper.set(PlatformAnnouncement::getTitle, requireTitle(req.title()));
-            changed = true;
-        }
-        if (req.content() != null) {
-            wrapper.set(PlatformAnnouncement::getContent, requireContent(req.content()));
-            changed = true;
-        }
+        patch.set(PlatformAnnouncement::getTitle, req.title(),
+                v -> AdminTexts.required(v, TITLE_MAX_LENGTH, "公告标题长度为 1-128 个字符"));
+        patch.set(PlatformAnnouncement::getContent, req.content(),
+                PlatformAnnouncementService::requireContent);
         if (req.status() != null) {
             requireStatus(req.status());
-            wrapper.set(PlatformAnnouncement::getStatus, req.status());
+            patch.set(PlatformAnnouncement::getStatus, req.status());
             if (req.status() == PlatformAnnouncement.STATUS_PUBLISHED) {
                 LocalDateTime publishedAt = publishTime(current);
                 if (publishedAt != null) {
-                    wrapper.set(PlatformAnnouncement::getPublishedAt, publishedAt);
+                    patch.set(PlatformAnnouncement::getPublishedAt, publishedAt);
                 }
             }
-            changed = true;
         }
-        if (!changed) {
+        if (!patch.changed()) {
             throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
         }
 
-        announcementMapper.update(null, wrapper);
+        announcementMapper.update(null, patch.wrapper());
         return requireById(id);
     }
 
@@ -163,17 +148,16 @@ public class PlatformAnnouncementService {
         requireStatus(status);
         PlatformAnnouncement current = requireById(id);
 
-        LambdaUpdateWrapper<PlatformAnnouncement> wrapper =
-                new LambdaUpdateWrapper<PlatformAnnouncement>()
-                        .eq(PlatformAnnouncement::getId, id)
-                        .set(PlatformAnnouncement::getStatus, status);
+        AdminPatch<PlatformAnnouncement> patch = AdminPatch.of();
+        patch.where(PlatformAnnouncement::getId, id);
+        patch.set(PlatformAnnouncement::getStatus, status);
         if (status == PlatformAnnouncement.STATUS_PUBLISHED) {
             LocalDateTime publishedAt = publishTime(current);
             if (publishedAt != null) {
-                wrapper.set(PlatformAnnouncement::getPublishedAt, publishedAt);
+                patch.set(PlatformAnnouncement::getPublishedAt, publishedAt);
             }
         }
-        announcementMapper.update(null, wrapper);
+        announcementMapper.update(null, patch.wrapper());
         return requireById(id);
     }
 
@@ -189,8 +173,17 @@ public class PlatformAnnouncementService {
                         .orderByDesc(PlatformAnnouncement::getId)
                         .last("LIMIT " + size))
                 .stream()
-                .map(PublicAnnouncementRow::of)
+                .map(PlatformAnnouncementService::toRow)
                 .toList();
+    }
+
+    /** C 端响应行只挑展示字段，不返回 status/审计字段。 */
+    private static PublicAnnouncementRow toRow(PlatformAnnouncement announcement) {
+        return new PublicAnnouncementRow(
+                announcement.getId(),
+                announcement.getTitle(),
+                announcement.getContent(),
+                announcement.getPublishedAt());
     }
 
     /**
@@ -210,19 +203,7 @@ public class PlatformAnnouncementService {
     }
 
     private PlatformAnnouncement requireById(Long id) {
-        PlatformAnnouncement announcement = id == null ? null : announcementMapper.selectById(id);
-        if (announcement == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "公告不存在");
-        }
-        return announcement;
-    }
-
-    private static String requireTitle(String title) {
-        String value = title == null ? "" : title.trim();
-        if (value.isEmpty() || value.length() > TITLE_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "公告标题长度为 1-128 个字符");
-        }
-        return value;
+        return AdminQueries.requireById(announcementMapper, id, "公告不存在");
     }
 
     private static String requireContent(String content) {
@@ -236,22 +217,12 @@ public class PlatformAnnouncementService {
         return value;
     }
 
-    private static void requireStatus(Integer status) {
+    private static Integer requireStatus(Integer status) {
         if (status != null && status != PlatformAnnouncement.STATUS_DRAFT
                 && status != PlatformAnnouncement.STATUS_PUBLISHED
                 && status != PlatformAnnouncement.STATUS_OFFLINE) {
             throw new BizException(ResultCode.PARAM_ERROR, "公告状态不正确");
         }
-    }
-
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
+        return status;
     }
 }

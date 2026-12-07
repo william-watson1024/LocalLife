@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.function.Function;
 
 /** 定向发券任务的创建、查询、取消；执行逻辑在 V1/V2 消费者里。 */
 @Slf4j
@@ -100,9 +101,9 @@ public class CouponTaskService {
     public PageResult<CouponTaskFail> failures(Long merchantId, Long taskId, Integer status,
                                                PageQuery query) {
         detail(merchantId, taskId);
-        validateFailStatus(status);
+        Integer target = CouponTaskFailPages.requireStatus(status);
         return PageResult.of(failMapper.selectPage(query.toPage(),
-                failWrapper(taskId, status)
+                failWrapper(taskId, target)
                         .orderByAsc(CouponTaskFail::getRowNo)
                         .orderByAsc(CouponTaskFail::getId)));
     }
@@ -115,37 +116,15 @@ public class CouponTaskService {
                                                            Integer status, String cursor,
                                                            PageQuery query) {
         detail(merchantId, taskId);
-        validateFailStatus(status);
-        CouponTaskFailCursor after = CouponTaskFailCursor.decode(cursor);
-        int size = query.sizeNo();
-
-        Long total = after == null ? failMapper.selectCount(failWrapper(taskId, status)) : null;
-
-        LambdaQueryWrapper<CouponTaskFail> wrapper = failWrapper(taskId, status);
-        if (after != null) {
-            wrapper.and(w -> w.gt(CouponTaskFail::getRowNo, after.rowNo())
-                    .or(o -> o.eq(CouponTaskFail::getRowNo, after.rowNo())
-                            .gt(CouponTaskFail::getId, after.id())));
-        }
-        wrapper.orderByAsc(CouponTaskFail::getRowNo)
-                .orderByAsc(CouponTaskFail::getId)
-                .last("LIMIT " + (size + 1));
-
-        List<CouponTaskFail> rows = failMapper.selectList(wrapper);
-        boolean hasMore = rows.size() > size;
-        if (hasMore) rows = rows.subList(0, size);
-        String next = null;
-        if (hasMore && !rows.isEmpty()) {
-            CouponTaskFail last = rows.get(rows.size() - 1);
-            next = new CouponTaskFailCursor(last.getRowNo(), last.getId()).encode();
-        }
-        return new CursorPageResult<>(rows, total, size, hasMore, next);
+        Integer target = CouponTaskFailPages.requireStatus(status);
+        return CouponTaskFailPages.cursor(failMapper, failWrapper(taskId, target), cursor, query,
+                Function.identity());
     }
 
     public List<CouponTaskFail> allFailures(Long merchantId, Long taskId, Integer status) {
         detail(merchantId, taskId);
-        validateFailStatus(status);
-        return failMapper.selectList(failWrapper(taskId, status)
+        Integer target = CouponTaskFailPages.requireStatus(status);
+        return failMapper.selectList(failWrapper(taskId, target)
                 .orderByAsc(CouponTaskFail::getRowNo)
                 .orderByAsc(CouponTaskFail::getId));
     }
@@ -157,12 +136,6 @@ public class CouponTaskService {
                 // 待处理只看用户级失败；格式错误行（user_id 为空）在「全部」里看
                 .isNotNull(status != null && status == CouponTaskFail.OPEN,
                         CouponTaskFail::getUserId);
-    }
-
-    private static void validateFailStatus(Integer status) {
-        if (status != null && status != CouponTaskFail.OPEN && status != CouponTaskFail.RESOLVED) {
-            throw new BizException(ResultCode.PARAM_ERROR, "失败状态不正确");
-        }
     }
 
     public CouponTask cancel(Long merchantId, Long taskId) {

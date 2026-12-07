@@ -2,14 +2,13 @@ package com.locallife.product.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.locallife.common.admin.Amount;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.product.entity.Product;
 import com.locallife.product.mapper.ProductMapper;
-import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -40,15 +39,11 @@ public class MerchantProductService {
             @NotBlank(message = "请输入菜名")
             @Size(max = 64, message = "菜名最多 64 个字符") String title,
             @Size(max = 255, message = "描述最多 255 个字符") String description,
-            @NotNull(message = "请输入原价")
-            @DecimalMin(value = "0.01", message = "原价必须大于 0")
-            @Digits(integer = 8, fraction = 2, message = "原价最多两位小数") BigDecimal originalPrice,
-            @NotNull(message = "请输入售价")
-            @DecimalMin(value = "0.01", message = "售价必须大于 0")
-            @Digits(integer = 8, fraction = 2, message = "售价最多两位小数") BigDecimal salePrice,
-            @NotNull(message = "请输入库存")
-            @Min(value = 0, message = "库存不能小于 0")
-            @Max(value = 999999, message = "库存不能超过 999999") Integer stock,
+            @Amount(requiredMessage = "请输入原价", positiveMessage = "原价必须大于 0",
+                    fractionMessage = "原价最多两位小数") BigDecimal originalPrice,
+            @Amount(requiredMessage = "请输入售价", positiveMessage = "售价必须大于 0",
+                    fractionMessage = "售价最多两位小数") BigDecimal salePrice,
+            @StockQuantity Integer stock,
             @Min(value = 0, message = "状态不正确")
             @Max(value = 1, message = "状态不正确") Integer status) {}
 
@@ -56,15 +51,11 @@ public class MerchantProductService {
             @NotBlank(message = "请输入菜名")
             @Size(max = 64, message = "菜名最多 64 个字符") String title,
             @Size(max = 255, message = "描述最多 255 个字符") String description,
-            @NotNull(message = "请输入原价")
-            @DecimalMin(value = "0.01", message = "原价必须大于 0")
-            @Digits(integer = 8, fraction = 2, message = "原价最多两位小数") BigDecimal originalPrice,
-            @NotNull(message = "请输入售价")
-            @DecimalMin(value = "0.01", message = "售价必须大于 0")
-            @Digits(integer = 8, fraction = 2, message = "售价最多两位小数") BigDecimal salePrice,
-            @NotNull(message = "请输入库存")
-            @Min(value = 0, message = "库存不能小于 0")
-            @Max(value = 999999, message = "库存不能超过 999999") Integer stock) {}
+            @Amount(requiredMessage = "请输入原价", positiveMessage = "原价必须大于 0",
+                    fractionMessage = "原价最多两位小数") BigDecimal originalPrice,
+            @Amount(requiredMessage = "请输入售价", positiveMessage = "售价必须大于 0",
+                    fractionMessage = "售价最多两位小数") BigDecimal salePrice,
+            @StockQuantity Integer stock) {}
 
     public record UpdateStatusRequest(
             @NotNull(message = "请选择状态")

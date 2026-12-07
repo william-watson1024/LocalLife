@@ -2,9 +2,11 @@ package com.locallife.activity.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.locallife.activity.entity.PlatformActivity;
 import com.locallife.activity.mapper.PlatformActivityMapper;
+import com.locallife.common.admin.AdminPatch;
+import com.locallife.common.admin.AdminQueries;
+import com.locallife.common.admin.AdminTexts;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -95,34 +97,19 @@ public class PlatformActivityService {
             String linkUrl,
             String type,
             LocalDateTime startAt,
-            LocalDateTime endAt) {
-
-        static PublicActivityRow of(PlatformActivity activity) {
-            return new PublicActivityRow(
-                    activity.getId(),
-                    activity.getTitle(),
-                    activity.getSubtitle(),
-                    activity.getImageUrl(),
-                    activity.getLinkUrl(),
-                    activity.getType(),
-                    activity.getStartAt(),
-                    activity.getEndAt());
-        }
-    }
+            LocalDateTime endAt) {}
 
     /**
      * 管理端分页：status 0/1/2 可选，keyword 模糊匹配 title；按 sort_no DESC、id DESC。
      */
     public PageResult<PlatformActivity> list(Integer status, String keyword, PageQuery query) {
         requireStatus(status);
-        String kw = plainKeyword(keyword);
-        IPage<PlatformActivity> result = activityMapper.selectPage(query.toPage(),
-                new LambdaQueryWrapper<PlatformActivity>()
-                        .eq(status != null, PlatformActivity::getStatus, status)
-                        .like(kw != null, PlatformActivity::getTitle, kw)
-                        .orderByDesc(PlatformActivity::getSortNo)
-                        .orderByDesc(PlatformActivity::getId));
-        return PageResult.of(result);
+        String kw = AdminTexts.keyword(keyword, KEYWORD_MAX_LENGTH, "搜索关键词过长");
+        return AdminQueries.page(activityMapper, query, new LambdaQueryWrapper<PlatformActivity>()
+                .eq(status != null, PlatformActivity::getStatus, status)
+                .like(kw != null, PlatformActivity::getTitle, kw)
+                .orderByDesc(PlatformActivity::getSortNo)
+                .orderByDesc(PlatformActivity::getId));
     }
 
     /**
@@ -130,15 +117,19 @@ public class PlatformActivityService {
      * status 0/1/2（默认 0 草稿）；startAt 与 endAt 同时存在时要求 startAt &lt;= endAt。
      */
     public PlatformActivity create(CreateRequest req) {
-        String title = requireTitle(req.title());
+        String title = AdminTexts.required(req.title(), TITLE_MAX_LENGTH,
+                "活动标题长度为 1-64 个字符");
         String type = requireType(req.type());
         int sortNo = req.sortNo() == null ? 0 : req.sortNo();
         requireSortNo(sortNo);
         int status = req.status() == null ? PlatformActivity.STATUS_DRAFT : req.status();
         requireStatus(status);
-        String subtitle = optionalText(req.subtitle(), SUBTITLE_MAX_LENGTH, "活动副标题");
-        String imageUrl = optionalText(req.imageUrl(), URL_MAX_LENGTH, "图片地址");
-        String linkUrl = optionalText(req.linkUrl(), URL_MAX_LENGTH, "跳转地址");
+        String subtitle = AdminTexts.optional(req.subtitle(), SUBTITLE_MAX_LENGTH,
+                "活动副标题不能超过 128 个字符");
+        String imageUrl = AdminTexts.optional(req.imageUrl(), URL_MAX_LENGTH,
+                "图片地址不能超过 255 个字符");
+        String linkUrl = AdminTexts.optional(req.linkUrl(), URL_MAX_LENGTH,
+                "跳转地址不能超过 255 个字符");
         LocalDateTime startAt = parseDateTime(req.startAt(), "开始时间");
         LocalDateTime endAt = parseDateTime(req.endAt(), "结束时间");
         requireWindow(startAt, endAt);
@@ -170,87 +161,60 @@ public class PlatformActivityService {
                 ? current.getEndAt() : parseDateTime(req.endAt(), "结束时间");
         requireWindow(startAt, endAt);
 
-        LambdaUpdateWrapper<PlatformActivity> wrapper = new LambdaUpdateWrapper<PlatformActivity>()
-                .eq(PlatformActivity::getId, id);
-        boolean changed = applyTextFields(wrapper, req);
-        changed |= applyOperationFields(wrapper, req);
-        changed |= applyWindowFields(wrapper, req, startAt, endAt);
-        if (!changed) {
+        AdminPatch<PlatformActivity> patch = AdminPatch.of();
+        patch.where(PlatformActivity::getId, id);
+        applyTextFields(patch, req);
+        applyOperationFields(patch, req);
+        applyWindowFields(patch, req, startAt, endAt);
+        if (!patch.changed()) {
             throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
         }
 
-        activityMapper.update(null, wrapper);
+        activityMapper.update(null, patch.wrapper());
         return requireById(id);
     }
 
     /** 可选文本字段：null 表示不修改，空串表示清空；校验规则与新建时一致。 */
-    private static boolean applyTextFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req) {
-        boolean changed = false;
-        if (req.title() != null) {
-            wrapper.set(PlatformActivity::getTitle, requireTitle(req.title()));
-            changed = true;
-        }
-        if (req.subtitle() != null) {
-            wrapper.set(PlatformActivity::getSubtitle,
-                    optionalText(req.subtitle(), SUBTITLE_MAX_LENGTH, "活动副标题"));
-            changed = true;
-        }
-        if (req.imageUrl() != null) {
-            wrapper.set(PlatformActivity::getImageUrl,
-                    optionalText(req.imageUrl(), URL_MAX_LENGTH, "图片地址"));
-            changed = true;
-        }
-        if (req.linkUrl() != null) {
-            wrapper.set(PlatformActivity::getLinkUrl,
-                    optionalText(req.linkUrl(), URL_MAX_LENGTH, "跳转地址"));
-            changed = true;
-        }
-        return changed;
+    private static void applyTextFields(AdminPatch<PlatformActivity> patch, UpdateRequest req) {
+        patch.set(PlatformActivity::getTitle, req.title(),
+                v -> AdminTexts.required(v, TITLE_MAX_LENGTH, "活动标题长度为 1-64 个字符"));
+        patch.set(PlatformActivity::getSubtitle, req.subtitle(),
+                v -> AdminTexts.optional(v, SUBTITLE_MAX_LENGTH, "活动副标题不能超过 128 个字符"));
+        patch.set(PlatformActivity::getImageUrl, req.imageUrl(),
+                v -> AdminTexts.optional(v, URL_MAX_LENGTH, "图片地址不能超过 255 个字符"));
+        patch.set(PlatformActivity::getLinkUrl, req.linkUrl(),
+                v -> AdminTexts.optional(v, URL_MAX_LENGTH, "跳转地址不能超过 255 个字符"));
     }
 
     /** 类型 / 排序 / 状态：传了就必须先按新建时的规则校验，再写进更新条件。 */
-    private static boolean applyOperationFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req) {
-        boolean changed = false;
-        if (req.type() != null) {
-            wrapper.set(PlatformActivity::getType, requireType(req.type()));
-            changed = true;
-        }
-        if (req.sortNo() != null) {
-            requireSortNo(req.sortNo());
-            wrapper.set(PlatformActivity::getSortNo, req.sortNo());
-            changed = true;
-        }
-        if (req.status() != null) {
-            requireStatus(req.status());
-            wrapper.set(PlatformActivity::getStatus, req.status());
-            changed = true;
-        }
-        return changed;
+    private static void applyOperationFields(AdminPatch<PlatformActivity> patch, UpdateRequest req) {
+        patch.set(PlatformActivity::getType, req.type(),
+                PlatformActivityService::requireType);
+        patch.set(PlatformActivity::getSortNo, req.sortNo(),
+                PlatformActivityService::requireSortNo);
+        patch.set(PlatformActivity::getStatus, req.status(),
+                PlatformActivityService::requireStatus);
     }
 
     /** 时间窗两端：空串解析为 null，表示清空该端限制。 */
-    private static boolean applyWindowFields(LambdaUpdateWrapper<PlatformActivity> wrapper, UpdateRequest req,
-                                             LocalDateTime startAt, LocalDateTime endAt) {
-        boolean changed = false;
+    private static void applyWindowFields(AdminPatch<PlatformActivity> patch, UpdateRequest req,
+                                          LocalDateTime startAt, LocalDateTime endAt) {
         if (req.startAt() != null) {
-            wrapper.set(PlatformActivity::getStartAt, startAt);
-            changed = true;
+            patch.set(PlatformActivity::getStartAt, startAt);
         }
         if (req.endAt() != null) {
-            wrapper.set(PlatformActivity::getEndAt, endAt);
-            changed = true;
+            patch.set(PlatformActivity::getEndAt, endAt);
         }
-        return changed;
     }
 
     /** 单独改状态：0 草稿 / 1 上线 / 2 下线；不存在 404「活动不存在」。 */
     public PlatformActivity updateStatus(Long id, int status) {
         requireStatus(status);
-        requireById(id);
+        AdminQueries.requireById(activityMapper, id, "活动不存在");
         activityMapper.update(null, new LambdaUpdateWrapper<PlatformActivity>()
                 .eq(PlatformActivity::getId, id)
                 .set(PlatformActivity::getStatus, status));
-        return requireById(id);
+        return AdminQueries.requireById(activityMapper, id, "活动不存在");
     }
 
     /**
@@ -272,24 +236,25 @@ public class PlatformActivityService {
                         .orderByDesc(PlatformActivity::getSortNo)
                         .orderByDesc(PlatformActivity::getId))
                 .stream()
-                .map(PublicActivityRow::of)
+                .map(PlatformActivityService::toRow)
                 .toList();
     }
 
-    private PlatformActivity requireById(Long id) {
-        PlatformActivity activity = id == null ? null : activityMapper.selectById(id);
-        if (activity == null) {
-            throw new BizException(ResultCode.NOT_FOUND, "活动不存在");
-        }
-        return activity;
+    /** C 端响应行只挑展示字段，审计字段与 sortNo/status 不出现。 */
+    private static PublicActivityRow toRow(PlatformActivity activity) {
+        return new PublicActivityRow(
+                activity.getId(),
+                activity.getTitle(),
+                activity.getSubtitle(),
+                activity.getImageUrl(),
+                activity.getLinkUrl(),
+                activity.getType(),
+                activity.getStartAt(),
+                activity.getEndAt());
     }
 
-    private static String requireTitle(String title) {
-        String value = title == null ? "" : title.trim();
-        if (value.isEmpty() || value.length() > TITLE_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "活动标题长度为 1-64 个字符");
-        }
-        return value;
+    private PlatformActivity requireById(Long id) {
+        return AdminQueries.requireById(activityMapper, id, "活动不存在");
     }
 
     private static String requireType(String type) {
@@ -300,18 +265,20 @@ public class PlatformActivityService {
         return value;
     }
 
-    private static void requireSortNo(int sortNo) {
+    private static int requireSortNo(int sortNo) {
         if (sortNo < 0 || sortNo > SORT_NO_MAX) {
             throw new BizException(ResultCode.PARAM_ERROR, "排序值必须在 0-9999 之间");
         }
+        return sortNo;
     }
 
-    private static void requireStatus(Integer status) {
+    private static Integer requireStatus(Integer status) {
         if (status != null && status != PlatformActivity.STATUS_DRAFT
                 && status != PlatformActivity.STATUS_ONLINE
                 && status != PlatformActivity.STATUS_OFFLINE) {
             throw new BizException(ResultCode.PARAM_ERROR, "活动状态不正确");
         }
+        return status;
     }
 
     private static void requireWindow(LocalDateTime startAt, LocalDateTime endAt) {
@@ -339,29 +306,5 @@ public class PlatformActivityService {
                         fieldName + "格式不正确，应为 yyyy-MM-dd HH:mm:ss 或 ISO 格式");
             }
         }
-    }
-
-    /** 可选文本：空白视为未填；超过长度直接拒绝，不静默截断。 */
-    private static String optionalText(String value, int maxLength, String fieldName) {
-        if (!StringUtils.hasText(value)) {
-            return null;
-        }
-        String text = value.trim();
-        if (text.length() > maxLength) {
-            throw new BizException(ResultCode.PARAM_ERROR,
-                    fieldName + "不能超过 " + maxLength + " 个字符");
-        }
-        return text;
-    }
-
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
     }
 }

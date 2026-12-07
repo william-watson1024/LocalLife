@@ -23,11 +23,6 @@ public class CouponTaskV1Consumer implements RocketMQListener<String> {
 
     @Override
     public void onMessage(String payload) {
-        if (payload == null || payload.isBlank()) return;
-        try {
-            service.execute(Long.parseLong(payload.trim()));
-        } catch (NumberFormatException e) {
-            log.warn("[定向发券V1] 消息格式错误 payload={}", payload);
-        }
+        CouponTaskMessages.execute(payload, log, "[定向发券V1] ", service::execute);
     }
 }

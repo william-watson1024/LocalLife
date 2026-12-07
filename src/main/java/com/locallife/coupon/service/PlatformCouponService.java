@@ -2,8 +2,9 @@ package com.locallife.coupon.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
-import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.locallife.common.admin.AdminPatch;
+import com.locallife.common.admin.AdminQueries;
+import com.locallife.common.admin.AdminTexts;
 import com.locallife.common.api.PageQuery;
 import com.locallife.common.api.PageResult;
 import com.locallife.common.api.ResultCode;
@@ -19,7 +20,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -107,43 +107,21 @@ public class PlatformCouponService {
             Integer saleMode,
             LocalDateTime startAt,
             LocalDateTime endAt,
-            LocalDateTime createdAt) {
-
-        static PlatformCouponRow of(CouponTemplate template) {
-            return new PlatformCouponRow(
-                    template.getId(),
-                    template.getTitle(),
-                    template.getThresholdAmount(),
-                    template.getDiscountAmount(),
-                    template.getTotalCount(),
-                    template.getIssuedCount(),
-                    template.getPerUserLimit(),
-                    template.getValidDays(),
-                    template.getStatus(),
-                    template.getSaleMode(),
-                    template.getStartAt(),
-                    template.getEndAt(),
-                    template.getCreatedAt());
-        }
-    }
+            LocalDateTime createdAt) {}
 
     /**
      * 平台券分页：merchant_id IS NULL；status 0/1 可选，keyword 模糊匹配 title；按 id DESC。
      */
     public PageResult<PlatformCouponRow> list(Integer status, String keyword, PageQuery query) {
         requireStatus(status);
-        String kw = plainKeyword(keyword);
-        IPage<CouponTemplate> result = templateMapper.selectPage(query.toPage(),
+        String kw = AdminTexts.keyword(keyword, KEYWORD_MAX_LENGTH, "搜索关键词过长");
+        return AdminQueries.page(templateMapper, query,
                 new LambdaQueryWrapper<CouponTemplate>()
                         .isNull(CouponTemplate::getMerchantId)
                         .eq(status != null, CouponTemplate::getStatus, status)
                         .like(kw != null, CouponTemplate::getTitle, kw)
-                        .orderByDesc(CouponTemplate::getId));
-
-        Page<PlatformCouponRow> out = new Page<>(result.getCurrent(), result.getSize(),
-                result.getTotal());
-        out.setRecords(result.getRecords().stream().map(PlatformCouponRow::of).toList());
-        return PageResult.of(out);
+                        .orderByDesc(CouponTemplate::getId),
+                PlatformCouponService::toRow);
     }
 
     /**
@@ -152,7 +130,8 @@ public class PlatformCouponService {
      * 有效天数 1-365、状态 0/1。
      */
     public PlatformCouponRow create(CreateRequest req) {
-        String title = requireTitle(req.title());
+        String title = AdminTexts.required(req.title(), TITLE_MAX_LENGTH,
+                "券名称长度为 1-64 个字符");
         requireThreshold(req.thresholdAmount());
         requireDiscount(req.discountAmount());
         requireTotal(req.totalCount());
@@ -174,7 +153,7 @@ public class PlatformCouponService {
         template.setStartAt(null);
         template.setEndAt(null);
         templateMapper.insert(template);
-        return PlatformCouponRow.of(requirePlatform(template.getId()));
+        return toRow(requirePlatform(template.getId()));
     }
 
     /**
@@ -183,75 +162,54 @@ public class PlatformCouponService {
      */
     public PlatformCouponRow update(Long id, UpdateRequest req) {
         CouponTemplate current = requirePlatform(id);
-        LambdaUpdateWrapper<CouponTemplate> wrapper = new LambdaUpdateWrapper<CouponTemplate>()
-                .eq(CouponTemplate::getId, id)
-                .isNull(CouponTemplate::getMerchantId);
-        boolean changed = applyAmountChanges(wrapper, req);
-        changed |= applyRuleChanges(wrapper, current, req);
-        changed |= applyStatusChange(wrapper, req);
-        if (!changed) {
+        AdminPatch<CouponTemplate> patch = AdminPatch.of();
+        patch.where(CouponTemplate::getId, id);
+        patch.whereIsNull(CouponTemplate::getMerchantId);
+        applyAmountChanges(patch, req);
+        applyRuleChanges(patch, current, req);
+        applyStatusChange(patch, req);
+        if (!patch.changed()) {
             throw new BizException(ResultCode.PARAM_ERROR, "没有需要修改的内容");
         }
-        if (templateMapper.update(null, wrapper) == 0) {
+        if (templateMapper.update(null, patch.wrapper()) == 0) {
             return resolveStaleUpdate(id, req);
         }
-        return PlatformCouponRow.of(requirePlatform(id));
+        return toRow(requirePlatform(id));
     }
 
-    /** 券面内容：名称、门槛金额、优惠金额；返回本次是否提交了这些字段。 */
-    private static boolean applyAmountChanges(LambdaUpdateWrapper<CouponTemplate> wrapper,
-                                              UpdateRequest req) {
-        boolean changed = false;
-        if (req.title() != null) {
-            wrapper.set(CouponTemplate::getTitle, requireTitle(req.title()));
-            changed = true;
-        }
-        if (req.thresholdAmount() != null) {
-            requireThreshold(req.thresholdAmount());
-            wrapper.set(CouponTemplate::getThresholdAmount, req.thresholdAmount());
-            changed = true;
-        }
-        if (req.discountAmount() != null) {
-            requireDiscount(req.discountAmount());
-            wrapper.set(CouponTemplate::getDiscountAmount, req.discountAmount());
-            changed = true;
-        }
-        return changed;
+    /** 券面内容：名称、门槛金额、优惠金额；请求里没带的字段不会写。 */
+    private static void applyAmountChanges(AdminPatch<CouponTemplate> patch, UpdateRequest req) {
+        patch.set(CouponTemplate::getTitle, req.title(),
+                v -> AdminTexts.required(v, TITLE_MAX_LENGTH, "券名称长度为 1-64 个字符"));
+        patch.set(CouponTemplate::getThresholdAmount, req.thresholdAmount(),
+                PlatformCouponService::requireThreshold);
+        patch.set(CouponTemplate::getDiscountAmount, req.discountAmount(),
+                PlatformCouponService::requireDiscount);
     }
 
     /** 发行与领取规则：发行量（带并发安全条件）、每人限领、有效天数。 */
-    private static boolean applyRuleChanges(LambdaUpdateWrapper<CouponTemplate> wrapper,
-                                            CouponTemplate current, UpdateRequest req) {
-        boolean changed = false;
+    private static void applyRuleChanges(AdminPatch<CouponTemplate> patch, CouponTemplate current,
+                                         UpdateRequest req) {
         if (req.totalCount() != null) {
             requireTotal(req.totalCount());
             requireTotalNotBelowIssued(current.getIssuedCount(), req.totalCount());
             // 条件写进 WHERE：并发领取把 issued_count 推高时，这一条会更新 0 行
-            wrapper.le(CouponTemplate::getIssuedCount, req.totalCount());
-            wrapper.set(CouponTemplate::getTotalCount, req.totalCount());
-            changed = true;
+            patch.wrapper().le(CouponTemplate::getIssuedCount, req.totalCount());
         }
-        if (req.perUserLimit() != null) {
-            requirePerUserLimit(req.perUserLimit());
-            wrapper.set(CouponTemplate::getPerUserLimit, req.perUserLimit());
-            changed = true;
-        }
-        if (req.validDays() != null) {
-            requireValidDays(req.validDays());
-            wrapper.set(CouponTemplate::getValidDays, req.validDays());
-            changed = true;
-        }
-        return changed;
+        patch.set(CouponTemplate::getTotalCount, req.totalCount(),
+                PlatformCouponService::requireTotal);
+        patch.set(CouponTemplate::getPerUserLimit, req.perUserLimit(),
+                PlatformCouponService::requirePerUserLimit);
+        patch.set(CouponTemplate::getValidDays, req.validDays(),
+                PlatformCouponService::requireValidDays);
     }
 
-    private static boolean applyStatusChange(LambdaUpdateWrapper<CouponTemplate> wrapper,
-                                             UpdateRequest req) {
+    private static void applyStatusChange(AdminPatch<CouponTemplate> patch, UpdateRequest req) {
         if (req.status() == null) {
-            return false;
+            return;
         }
         requireStatus(req.status());
-        wrapper.set(CouponTemplate::getStatus, req.status());
-        return true;
+        patch.set(CouponTemplate::getStatus, req.status());
     }
 
     /** 发行量不允许改到已发出数量以下，防止出现负库存。 */
@@ -273,7 +231,7 @@ public class PlatformCouponService {
         if (req.totalCount() != null) {
             requireTotalNotBelowIssued(fresh.getIssuedCount(), req.totalCount());
         }
-        return PlatformCouponRow.of(fresh);
+        return toRow(fresh);
     }
 
     /** 平台券启停：0 停用 / 1 启用；目标必须是 merchant_id IS NULL 的平台券。 */
@@ -284,7 +242,7 @@ public class PlatformCouponService {
                 .eq(CouponTemplate::getId, id)
                 .isNull(CouponTemplate::getMerchantId)
                 .set(CouponTemplate::getStatus, status));
-        return PlatformCouponRow.of(requirePlatform(id));
+        return toRow(requirePlatform(id));
     }
 
     /** 只认 merchant_id IS NULL；商家券按不存在处理，避免用 id 探测。 */
@@ -296,58 +254,63 @@ public class PlatformCouponService {
         return template;
     }
 
-    private static String requireTitle(String title) {
-        String value = title == null ? "" : title.trim();
-        if (value.isEmpty() || value.length() > TITLE_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "券名称长度为 1-64 个字符");
-        }
-        return value;
-    }
-
-    private static void requireThreshold(BigDecimal thresholdAmount) {
+    private static BigDecimal requireThreshold(BigDecimal thresholdAmount) {
         if (thresholdAmount == null || thresholdAmount.compareTo(BigDecimal.ZERO) < 0) {
             throw new BizException(ResultCode.PARAM_ERROR, "门槛金额不能小于 0");
         }
+        return thresholdAmount;
     }
 
-    private static void requireDiscount(BigDecimal discountAmount) {
+    private static BigDecimal requireDiscount(BigDecimal discountAmount) {
         if (discountAmount == null || discountAmount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BizException(ResultCode.PARAM_ERROR, "优惠金额必须大于 0");
         }
+        return discountAmount;
     }
 
-    private static void requireTotal(Integer totalCount) {
+    private static Integer requireTotal(Integer totalCount) {
         if (totalCount == null || totalCount < 1 || totalCount > TOTAL_MAX) {
             throw new BizException(ResultCode.PARAM_ERROR, "发行量必须在 1-1000000 之间");
         }
+        return totalCount;
     }
 
-    private static void requirePerUserLimit(Integer perUserLimit) {
+    private static Integer requirePerUserLimit(Integer perUserLimit) {
         if (perUserLimit == null || perUserLimit < 1 || perUserLimit > PER_USER_MAX) {
             throw new BizException(ResultCode.PARAM_ERROR, "每人限领必须在 1-100 之间");
         }
+        return perUserLimit;
     }
 
-    private static void requireValidDays(Integer validDays) {
+    private static Integer requireValidDays(Integer validDays) {
         if (validDays == null || validDays < 1 || validDays > VALID_DAYS_MAX) {
             throw new BizException(ResultCode.PARAM_ERROR, "有效天数必须在 1-365 之间");
         }
+        return validDays;
     }
 
-    private static void requireStatus(Integer status) {
+    private static Integer requireStatus(Integer status) {
         if (status != null && status != 0 && status != 1) {
             throw new BizException(ResultCode.PARAM_ERROR, "券状态不正确");
         }
+        return status;
     }
 
-    private static String plainKeyword(String keyword) {
-        if (!StringUtils.hasText(keyword)) {
-            return null;
-        }
-        String kw = keyword.trim();
-        if (kw.length() > KEYWORD_MAX_LENGTH) {
-            throw new BizException(ResultCode.PARAM_ERROR, "搜索关键词过长");
-        }
-        return kw;
+    /** 管理端响应行只暴露平台券管理需要的字段，不返回商户 id/审计字段。 */
+    private static PlatformCouponRow toRow(CouponTemplate template) {
+        return new PlatformCouponRow(
+                template.getId(),
+                template.getTitle(),
+                template.getThresholdAmount(),
+                template.getDiscountAmount(),
+                template.getTotalCount(),
+                template.getIssuedCount(),
+                template.getPerUserLimit(),
+                template.getValidDays(),
+                template.getStatus(),
+                template.getSaleMode(),
+                template.getStartAt(),
+                template.getEndAt(),
+                template.getCreatedAt());
     }
 }
