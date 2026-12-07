@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="locallife-complexity"
+         xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+    <description>代码复杂度门禁：只启用认知复杂度、圈复杂度、单类方法数三条规则。</description>
+
+    <!--
+      认知复杂度 <= 15。PMD 在「>= 阈值」时报告，所以阈值写 16，
+      等价于只拦截 > 15 的方法，让 15 本身通过。
+    -->
+    <rule ref="category/java/design.xml/CognitiveComplexity">
+        <properties>
+            <property name="reportLevel" value="16"/>
+        </properties>
+    </rule>
+
+    <!--
+      圈复杂度 <= 10（只按方法级判定；类级总量调高到实际不可达，避免误报）。
+      同理，methodReportLevel=11 表示 > 10 才违规。
+    -->
+    <rule ref="category/java/design.xml/CyclomaticComplexity">
+        <properties>
+            <property name="methodReportLevel" value="11"/>
+            <property name="classReportLevel" value="9999"/>
+        </properties>
+    </rule>
+
+    <!-- 单类方法数 <= 20（PMD 不计 getter/setter 这类单语句访问器） -->
+    <rule ref="category/java/design.xml/TooManyMethods">
+        <properties>
+            <property name="maxmethods" value="20"/>
+        </properties>
+    </rule>
+</ruleset>
