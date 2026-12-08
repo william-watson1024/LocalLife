@@ -21,7 +21,8 @@ public interface OrderPaymentPort {
 
     /**
      * 10 待支付 → 20 已支付：预占券码、条件更新、券转已使用、发布支付事件。
-     * 条件更新 0 行（已取消/超时/已支付）时返回 {@code paid=false} 和最新快照，由 payment 决定退款原因。
+     * 条件更新 0 行（已取消/超时/已支付）时返回 {@code paid=false} 和最新快照；
+     * 若二次读取也拿不到订单，{@code current} 为 null，由 payment 决定退款原因。
      */
     PaidResult markPaid(OrderSnapshot order, LocalDateTime paidAt);
 

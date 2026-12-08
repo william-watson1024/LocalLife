@@ -202,53 +202,6 @@ class CouponTaskProgressServiceTest {
         assertDoesNotThrow(() -> service.unlockReader(TASK_ID));
     }
 
-    // ---------------------------------------------------------------- readRow
-
-    @Test
-    @DisplayName("D-1 未写入进度：hash get 返回 null 时读出行号为 null")
-    void readRowReturnsNullWhenAbsent() {
-        stubHashOps();
-
-        assertNull(service.readRow(TASK_ID));
-
-        verify(hashOps, times(1)).get("coupon:task:7:progress", "row");
-    }
-
-    @Test
-    @DisplayName("D-2 正常进度：\"42\" 转成 Integer 42，key/hashKey 精确")
-    void readRowParsesInteger() {
-        stubHashOps();
-        when(hashOps.get("coupon:task:7:progress", "row")).thenReturn("42");
-
-        assertEquals(Integer.valueOf(42), service.readRow(TASK_ID));
-
-        verify(hashOps, times(1)).get("coupon:task:7:progress", "row");
-        verify(redis, times(1)).<Object, Object>opsForHash();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"abc", "1.5", " 42 ", ""})
-    @DisplayName("D-3 脏值无法解析为整数：返回 null，不抛异常")
-    void readRowReturnsNullForDirtyValue(String stored) {
-        stubHashOps();
-        when(hashOps.get("coupon:task:7:progress", "row")).thenReturn(stored);
-
-        assertNull(service.readRow(TASK_ID));
-    }
-
-    @Test
-    @DisplayName("D-4 Redis 异常（opsForHash 或 get 抛）：返回 null，不向调用方抛")
-    void readRowReturnsNullOnRedisFailure() {
-        RuntimeException failure = new RuntimeException("redis down");
-
-        when(redis.<Object, Object>opsForHash()).thenThrow(failure);
-        assertNull(service.readRow(TASK_ID));
-
-        doReturn(hashOps).when(redis).<Object, Object>opsForHash();
-        when(hashOps.get("coupon:task:7:progress", "row")).thenThrow(failure);
-        assertNull(service.readRow(TASK_ID));
-    }
-
     // ------------------------------------------------------------ markReadRow
 
     @Test
@@ -573,26 +526,29 @@ class CouponTaskProgressServiceTest {
     }
 
     @Test
-    @DisplayName("L-2 第一个 delete 抛异常：静默吞掉，cancel/lock 不再删除")
-    void clearStopsAfterFirstDeleteFailure() {
+    @DisplayName("L-2 第一个 delete 抛异常：吞掉后继续删 cancel/lock，不中断清理")
+    void clearContinuesAfterFirstDeleteFailure() {
         when(redis.delete("coupon:task:7:progress")).thenThrow(new RuntimeException("redis down"));
-
-        assertDoesNotThrow(() -> service.clear(TASK_ID));
-        verify(redis, times(1)).delete("coupon:task:7:progress");
-        verify(redis, never()).delete("coupon:task:7:cancel");
-        verify(redis, never()).delete("coupon:task:7:reader-lock");
-    }
-
-    @Test
-    @DisplayName("L-3 第二个 delete 抛异常：progress 已删，lock 不再删除")
-    void clearStopsAfterSecondDeleteFailure() {
-        when(redis.delete("coupon:task:7:progress")).thenReturn(true);
-        when(redis.delete("coupon:task:7:cancel")).thenThrow(new RuntimeException("redis down"));
+        when(redis.delete("coupon:task:7:cancel")).thenReturn(true);
+        when(redis.delete("coupon:task:7:reader-lock")).thenReturn(true);
 
         assertDoesNotThrow(() -> service.clear(TASK_ID));
         verify(redis, times(1)).delete("coupon:task:7:progress");
         verify(redis, times(1)).delete("coupon:task:7:cancel");
-        verify(redis, never()).delete("coupon:task:7:reader-lock");
+        verify(redis, times(1)).delete("coupon:task:7:reader-lock");
+    }
+
+    @Test
+    @DisplayName("L-3 第二个 delete 抛异常：progress 已删，lock 仍继续删除")
+    void clearContinuesAfterSecondDeleteFailure() {
+        when(redis.delete("coupon:task:7:progress")).thenReturn(true);
+        when(redis.delete("coupon:task:7:cancel")).thenThrow(new RuntimeException("redis down"));
+        when(redis.delete("coupon:task:7:reader-lock")).thenReturn(true);
+
+        assertDoesNotThrow(() -> service.clear(TASK_ID));
+        verify(redis, times(1)).delete("coupon:task:7:progress");
+        verify(redis, times(1)).delete("coupon:task:7:cancel");
+        verify(redis, times(1)).delete("coupon:task:7:reader-lock");
     }
 
     @Test

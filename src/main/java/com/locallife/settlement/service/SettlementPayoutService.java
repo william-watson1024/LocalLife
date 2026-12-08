@@ -38,9 +38,14 @@ public class SettlementPayoutService {
      * 标记已打款：只做记录，不触发真实资金划转。
      * <p>
      * 条件更新 {@code id + status = 0}；重复点击、账单不存在或已打款时受影响行为 0，
-     * 返回 BIZ_ERROR，而不是把已打款的 paid_at 覆盖掉。
+     * 返回 BIZ_ERROR，而不是把已打款的 paid_at 覆盖掉。id 为空按参数错误拒绝；
+     * 更新后回读失败抛 SYSTEM_ERROR 并随事务回滚，避免“接口报错但账单已打款”。
      */
+    @Transactional
     public MerchantSettlement pay(Long id) {
+        if (id == null) {
+            throw new BizException(ResultCode.PARAM_ERROR, "账单 id 不能为空");
+        }
         LocalDateTime now = LocalDateTime.now();
         int affected = settlementMapper.update(null, new LambdaUpdateWrapper<MerchantSettlement>()
                 .eq(MerchantSettlement::getId, id)
@@ -51,7 +56,11 @@ public class SettlementPayoutService {
         if (affected == 0) {
             throw new BizException(ResultCode.BIZ_ERROR, "账单不存在或已打款");
         }
-        return settlementMapper.selectById(id);
+        MerchantSettlement paid = settlementMapper.selectById(id);
+        if (paid == null) {
+            throw new BizException(ResultCode.SYSTEM_ERROR, "账单状态回读失败");
+        }
+        return paid;
     }
 
     /**
@@ -84,6 +93,11 @@ public class SettlementPayoutService {
                 .set(MerchantSettlement::getStatus, MerchantSettlement.STATUS_PAID)
                 .set(MerchantSettlement::getPaidAt, now)
                 .set(MerchantSettlement::getUpdatedAt, now));
+        if (paid < 0 || paid > distinct.size()) {
+            // Mapper 影响行数越界说明状态已不可信；随事务回滚，不能按原样算术返回
+            throw new BizException(ResultCode.SYSTEM_ERROR,
+                    "批量打款影响行数异常: paid=" + paid + " ids=" + distinct.size());
+        }
         int skipped = distinct.size() - paid;
         log.info("[结算] 批量打款 ids={} 去重后={} paid={} skipped={}",
                 ids.size(), distinct.size(), paid, skipped);

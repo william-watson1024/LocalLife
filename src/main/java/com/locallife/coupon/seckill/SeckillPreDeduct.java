@@ -63,7 +63,14 @@ class SeckillPreDeduct {
             return result(context, meta, now, values);
         }
         // 只重建仍上架的模板，消息和预扣使用同一份活动快照。
-        SeckillMeta rebuilt = metaStore.readMeta(context.templateId(), true);
+        SeckillMeta rebuilt;
+        try {
+            rebuilt = metaStore.readMeta(context.templateId(), true);
+        } catch (RuntimeException e) {
+            // 与首次读取保持同一异常契约：底层故障统一翻译成“秒杀暂不可用”
+            log.warn("[秒杀] 重建活动缓存失败 templateId={}", context.templateId(), e);
+            throw new BizException(ResultCode.SYSTEM_ERROR, SeckillClaimErrors.UNAVAILABLE);
+        }
         if (rebuilt == null) {
             throw new BizException(ResultCode.BIZ_ERROR, "该券不是秒杀券或已下架");
         }
@@ -90,7 +97,7 @@ class SeckillPreDeduct {
                     String.valueOf(now),
                     context.claimId().value(),
                     String.valueOf(context.templateId()),
-                    String.valueOf(TimeUnit.HOURS.toMillis(claimTtlHours)),
+                    String.valueOf(TimeUnit.HOURS.toMillis(Math.max(1, claimTtlHours))),
                     String.valueOf(activityExpire),
                     context.attemptId().value());
             if (raw == null || raw.size() < 3) {
@@ -108,11 +115,13 @@ class SeckillPreDeduct {
 
     private static SeckillClaimMessage buildMessage(SeckillClaimContext context, SeckillMeta meta,
                                                     long now, long[] values) {
+        // validDays 与 expireAt 必须用同一个快照：下限 1 天，避免消息里两个有效期字段互相矛盾
+        int validDays = Math.max(1, meta.validDays());
         return new SeckillClaimMessage(
                 context.claimId().value(), context.attemptId().value(), context.userId(),
                 context.templateId(), now,
-                now + TimeUnit.DAYS.toMillis(Math.max(1, meta.validDays())),
+                now + TimeUnit.DAYS.toMillis(validDays),
                 (int) values[2], meta.perUserLimit(), meta.merchantId(),
-                meta.thresholdAmount(), meta.discountAmount(), meta.validDays());
+                meta.thresholdAmount(), meta.discountAmount(), validDays);
     }
 }

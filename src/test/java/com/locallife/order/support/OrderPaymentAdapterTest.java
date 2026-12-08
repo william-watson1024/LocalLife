@@ -328,6 +328,7 @@ class OrderPaymentAdapterTest {
                 () -> assertSame(order, event.order()),
                 () -> assertEquals(OrderStatuses.PAID, event.order().getStatus()),
                 () -> assertEquals(PAID_AT, event.order().getPaidAt()),
+                () -> assertEquals(VOUCHER_CODE, event.order().getVoucherCode(), "事件必须带本次预占的新券码"),
                 () -> assertNull(event.refund()));
 
         InOrder ordered = inOrder(orderMapper, voucherService, userCouponMapper, events);
@@ -382,7 +383,7 @@ class OrderPaymentAdapterTest {
     }
 
     @Test
-    @DisplayName("更新 0 行且二次读取为 null：返回 paid=false、current=null（不伪造快照）")
+    @DisplayName("更新 0 行且二次读取为 null：返回 paid=false、current=null，契约允许")
     void markPaidReturnsNullCurrentWhenRereadMisses() {
         Order locked = waitPayOrder();
         when(orderMapper.selectByOrderNoForUpdate(USER_ID, ORDER_NO)).thenReturn(locked).thenReturn(null);
@@ -684,16 +685,15 @@ class OrderPaymentAdapterTest {
     }
 
     @Test
-    @DisplayName("退款快照为 null：商家事件已发出，随后抛 NullPointerException（半发布）")
-    void publishRefundAppliedWithNullRefundPublishesThenFails() {
+    @DisplayName("退款快照为 null：两个事件都未发布就抛 NullPointerException（不再半发布）")
+    void publishRefundAppliedRejectsNullRefundBeforePublishing() {
         when(orderMapper.selectByOrderNoForUpdate(USER_ID, ORDER_NO))
                 .thenReturn(order(100L, USER_ID, OrderStatuses.PAID));
 
         assertThrows(NullPointerException.class,
                 () -> adapter.publishRefundApplied(refundAppliedSnapshot(), null, "QUALITY", "质量问题"));
 
-        MerchantOrderEvent merchantEvent = captureMerchantOrderEvent();
-        assertEquals(MerchantOrderEvent.Type.REFUND_APPLIED, merchantEvent.type());
+        verifyNoInteractions(events);
     }
 
     // ------------------------------------------------------------ lockForSettlement
@@ -1016,11 +1016,19 @@ class OrderPaymentAdapterTest {
     }
 
     @Test
-    @DisplayName("事件单号取 refund.orderNo()：形参 orderNo 完全被忽略")
-    void publishRefundSettledIgnoresOrderNoParameter() {
+    @DisplayName("事件单号以形参 orderNo 为准，退款单号只做兜底")
+    void publishRefundSettledUsesOrderNoParameter() {
         RefundSnapshot refund = refund();
 
         adapter.publishRefundSettled("OTHER", refund);
+
+        assertEquals("OTHER", captureMerchantOrderEvent().orderNo());
+    }
+
+    @Test
+    @DisplayName("形参 orderNo 为空：回落到 refund.orderNo()")
+    void publishRefundSettledFallsBackToRefundOrderNo() {
+        adapter.publishRefundSettled(null, refund());
 
         assertEquals(ORDER_NO, captureMerchantOrderEvent().orderNo());
     }
