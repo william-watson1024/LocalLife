@@ -185,8 +185,8 @@ class UserRefundServiceTest {
     }
 
     @Test
-    @DisplayName("A-1c insert 返回 0：返回值被忽略，仍发事件并返回 id/createdAt 为 null 的状态（S2 当前契约）")
-    void applyIgnoresZeroInsertResult() {
+    @DisplayName("A-1c insert 返回 0：SYSTEM_ERROR「退款单创建失败」，不发布事件不返回状态")
+    void applyRejectsZeroInsertResult() {
         OrderSnapshot order = order(OrderStatuses.PAID);
         when(orderPayment.lockUserOrder(USER_ID, ORDER_NO)).thenReturn(order);
         when(paymentRecordMapper.selectOne(any())).thenReturn(payment());
@@ -194,14 +194,10 @@ class UserRefundServiceTest {
         when(orderPayment.markRefunding(order)).thenReturn(true);
         when(refundMapper.insert(any(PaymentRefund.class))).thenReturn(0);
 
-        UserRefundService.RefundState state = service.apply(USER_ID, ORDER_NO, null, null);
+        assertBizError(ResultCode.SYSTEM_ERROR, "退款单创建失败",
+                () -> service.apply(USER_ID, ORDER_NO, null, null));
 
-        assertNull(state.id());
-        assertNull(state.createdAt());
-        ArgumentCaptor<RefundSnapshot> snapshotCaptor = ArgumentCaptor.forClass(RefundSnapshot.class);
-        verify(orderPayment, times(1)).publishRefundApplied(any(), snapshotCaptor.capture(), any(), any());
-        assertNull(snapshotCaptor.getValue().id());
-        assertEquals(Integer.valueOf(PaymentRefund.WAIT), snapshotCaptor.getValue().status());
+        verify(orderPayment, never()).publishRefundApplied(any(), any(), any(), any());
     }
 
     @Test

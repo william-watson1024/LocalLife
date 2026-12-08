@@ -106,10 +106,12 @@ class PlatformCouponServiceTest {
         AbstractWrapper<CouponTemplate, ?, ?> wrapper = detailOf(wrapperCaptor.getValue());
         String where = wrapper.getSqlSegment().toUpperCase();
         assertTrue(where.contains("MERCHANT_ID IS NULL"));
+        assertTrue(hasExactCondition(where, "sale_mode"));
         assertTrue(where.contains("ORDER BY ID DESC"));
         assertFalse(where.contains("STATUS ="));
         assertFalse(where.contains("LIKE"));
-        assertTrue(wrapper.getParamNameValuePairs().isEmpty());
+        assertEquals(1, wrapper.getParamNameValuePairs().size());
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(1));
     }
 
     @Test
@@ -128,8 +130,10 @@ class PlatformCouponServiceTest {
         Map<String, Object> params = wrapper.getParamNameValuePairs();
         assertTrue(where.toUpperCase().contains("STATUS ="));
         assertTrue(where.toUpperCase().contains("TITLE LIKE"));
-        assertEquals(2, params.size());
+        assertTrue(where.toUpperCase().contains("SALE_MODE"));
+        assertEquals(3, params.size());
         assertTrue(params.containsValue(0));
+        assertTrue(params.containsValue(1));
         assertTrue(params.values().stream()
                 .filter(String.class::isInstance)
                 .map(String.class::cast)
@@ -250,21 +254,23 @@ class PlatformCouponServiceTest {
     }
 
     @Test
-    @DisplayName("CR-5b status=null：服务层不报错，insert 的 status 为 null（S3 当前契约）")
-    void createAllowsNullStatus() {
+    @DisplayName("CR-5b status=null：服务层按默认启用落库 status=0")
+    void createDefaultsNullStatusToEnabled() {
         when(templateMapper.insert(any(CouponTemplate.class))).thenAnswer(invocation -> {
             CouponTemplate template = invocation.getArgument(0);
             template.setId(10L);
             return 1;
         });
-        CouponTemplate saved = platformCoupon(10L, "平台券", null);
+        CouponTemplate saved = platformCoupon(10L, "平台券", 0);
         when(templateMapper.selectById(10L)).thenReturn(saved);
 
-        service.create(createRequest("平台券", BigDecimal.ZERO, new BigDecimal("10.00"), 100, 2, 7, null));
+        PlatformCouponService.PlatformCouponRow row = service.create(
+                createRequest("平台券", BigDecimal.ZERO, new BigDecimal("10.00"), 100, 2, 7, null));
 
         ArgumentCaptor<CouponTemplate> insertCaptor = ArgumentCaptor.forClass(CouponTemplate.class);
         verify(templateMapper, times(1)).insert(insertCaptor.capture());
-        assertNull(insertCaptor.getValue().getStatus());
+        assertEquals(Integer.valueOf(0), insertCaptor.getValue().getStatus());
+        assertEquals(Integer.valueOf(0), row.status());
     }
 
     @ParameterizedTest(name = "readBack={0}")
@@ -307,6 +313,7 @@ class PlatformCouponServiceTest {
         Map<String, Object> params = wrapper.getParamNameValuePairs();
         assertTrue(hasExactCondition(where, "id"));
         assertTrue(where.toUpperCase().contains("MERCHANT_ID IS NULL"));
+        assertTrue(hasExactCondition(where, "sale_mode"));
         assertTrue(set.contains("title"));
         assertFalse(set.contains("threshold_amount"));
         assertFalse(set.contains("discount_amount"));
@@ -314,7 +321,9 @@ class PlatformCouponServiceTest {
         assertFalse(set.contains("per_user_limit"));
         assertFalse(set.contains("valid_days"));
         assertFalse(set.contains("status"));
+        assertEquals(3, params.size());
         assertTrue(params.containsValue(ID));
+        assertTrue(params.containsValue(1));
         assertTrue(params.containsValue("新名"));
         verify(templateMapper, times(2)).selectById(ID);
     }
@@ -341,6 +350,7 @@ class PlatformCouponServiceTest {
         assertTrue(set.contains("valid_days"));
         assertTrue(set.contains("status"));
         assertFalse(set.contains("total_count"));
+        assertTrue(where.contains("SALE_MODE"));
         assertFalse(where.contains("ISSUED_COUNT <="));
     }
 
@@ -362,7 +372,8 @@ class PlatformCouponServiceTest {
         Map<String, Object> params = wrapper.getParamNameValuePairs();
         assertTrue(set.contains("total_count"));
         assertTrue(where.contains("ISSUED_COUNT <="));
-        assertEquals(3, params.size());
+        assertTrue(where.contains("SALE_MODE"));
+        assertEquals(4, params.size());
         assertTrue(params.containsValue(ID));
         assertEquals(2, params.values().stream().filter(value -> value.equals(10)).count(),
                 "SET total_count 与 WHERE issued_count 守卫都必须写新总量 10");
@@ -473,9 +484,11 @@ class PlatformCouponServiceTest {
         Map<String, Object> params = wrapper.getParamNameValuePairs();
         assertTrue(hasExactCondition(where, "id"));
         assertTrue(where.toUpperCase().contains("MERCHANT_ID IS NULL"));
+        assertTrue(hasExactCondition(where, "sale_mode"));
         assertTrue(set.contains("status"));
         assertTrue(params.containsValue(ID));
-        assertTrue(params.containsValue(1));
+        assertEquals(2, params.values().stream().filter(value -> value.equals(1)).count(),
+                "sale_mode 与 status 都必须写 1");
         verify(templateMapper, times(2)).selectById(ID);
     }
 
@@ -492,8 +505,11 @@ class PlatformCouponServiceTest {
         assertEquals(rowOf(updated), row);
         ArgumentCaptor<Wrapper<CouponTemplate>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
         verify(templateMapper, times(1)).update(isNull(), wrapperCaptor.capture());
-        assertTrue(wrapperCaptor.getValue().getSqlSet().contains("status"));
-        assertTrue(detailOf(wrapperCaptor.getValue()).getParamNameValuePairs().containsValue(0));
+        AbstractWrapper<CouponTemplate, ?, ?> wrapper = detailOf(wrapperCaptor.getValue());
+        assertTrue(wrapper.getSqlSet().contains("status"));
+        assertTrue(wrapper.getSqlSegment().toUpperCase().contains("SALE_MODE"));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(0));
+        assertTrue(wrapper.getParamNameValuePairs().containsValue(1));
     }
 
     @ParameterizedTest(name = "status={0}")
@@ -593,6 +609,12 @@ class PlatformCouponServiceTest {
         return template;
     }
 
+    private static CouponTemplate nonPlatformSaleModeCoupon() {
+        CouponTemplate template = platformCoupon(ID, "秒杀券", 1);
+        template.setSaleMode(2);
+        return template;
+    }
+
     private static PlatformCouponService.PlatformCouponRow rowOf(CouponTemplate template) {
         return new PlatformCouponService.PlatformCouponRow(
                 template.getId(), template.getTitle(), template.getThresholdAmount(),
@@ -647,22 +669,29 @@ class PlatformCouponServiceTest {
     private static Stream<Arguments> invalidCreateReadBacks() {
         return Stream.of(
                 Arguments.of((CouponTemplate) null),
-                Arguments.of(merchantCoupon()));
+                Arguments.of(merchantCoupon()),
+                Arguments.of(nonPlatformSaleModeCoupon()));
     }
 
     private static Stream<Arguments> missingOrMerchantCoupons() {
         return Stream.of(
                 Arguments.of((CouponTemplate) null),
-                Arguments.of(merchantCoupon()));
+                Arguments.of(merchantCoupon()),
+                Arguments.of(nonPlatformSaleModeCoupon()));
     }
 
     private static Stream<Arguments> staleUpdateCases() {
         CouponTemplate fresh = platformCoupon(ID, "平台券", 0);
+        fresh.setTotalCount(10);
         CouponTemplate overIssued = platformCoupon(ID, "平台券", 0);
+        overIssued.setTotalCount(10);
         overIssued.setIssuedCount(12);
+        CouponTemplate notApplied = platformCoupon(ID, "平台券", 0);
+        notApplied.setTotalCount(20);
         return Stream.of(
                 Arguments.of(fresh, null),
                 Arguments.of(overIssued, "发行量不能小于已发放数量"),
+                Arguments.of(notApplied, "发行量修改未生效，请重试"),
                 Arguments.of((CouponTemplate) null, "平台券不存在"),
                 Arguments.of(merchantCoupon(), "平台券不存在"));
     }

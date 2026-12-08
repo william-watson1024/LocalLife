@@ -22,15 +22,17 @@ public interface CouponTaskMapper extends BaseMapper<CouponTask> {
             "WHERE id = #{id} AND status = 0")
     int markRunning(@Param("id") Long id);
 
+    /** 只有 RUNNING 能落终态：看门狗置的 INTERRUPTED、外部取消的 CANCELLED 不被覆盖。 */
     @Update("UPDATE coupon_task SET status = #{status}, finished_at = NOW(), " +
             "success_count = #{success}, failed_count = #{failed}, read_row = #{readRow} " +
-            "WHERE id = #{id}")
+            "WHERE id = #{id} AND status = 1")
     int finish(@Param("id") Long id, @Param("status") int status,
                @Param("success") int success, @Param("failed") int failed,
                @Param("readRow") int readRow);
 
+    /** 只有 RUNNING 能落终态，避免覆盖看门狗/取消写下的状态。 */
     @Update("UPDATE coupon_task SET status = #{status}, error_message = #{message}, " +
-            "finished_at = NOW() WHERE id = #{id}")
+            "finished_at = NOW() WHERE id = #{id} AND status = 1")
     int fail(@Param("id") Long id, @Param("status") int status, @Param("message") String message);
 
     @Update("UPDATE coupon_task SET success_count = #{success}, failed_count = #{failed}, " +

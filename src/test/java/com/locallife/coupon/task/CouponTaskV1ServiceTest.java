@@ -240,6 +240,23 @@ class CouponTaskV1ServiceTest {
     }
 
     @Test
+    @DisplayName("EX-7b 断点前的 userId 补进本轮去重：断点后同一用户跳过，不查用户/库存不大发券")
+    void executeSkipsUserSeenBeforeStartRow() {
+        CouponTask task = pendingTask(1, 5, 4);
+        CouponTemplate template = usableTemplate(1, 0);
+        stubEntry(task, template);
+        stubRows(row(3, USER_ID), row(6, USER_ID));
+
+        service.execute(TASK_ID);
+
+        verifyNoInteractions(userMapper);
+        verify(userCouponMapper, never()).selectCount(any());
+        verify(userCouponMapper, never()).insert(any(UserCoupon.class));
+        verify(stockService, never()).deduct(any(), anyInt());
+        verify(taskMapper, times(1)).finish(TASK_ID, CouponTask.FAILED, 0, 0, 6);
+    }
+
+    @Test
     @DisplayName("EX-8 同一轮重复 userId：只写一次券，lastRow=2，finish(SUCCESS,1,0,2)")
     void executeDeduplicatesUserIdWithinRun() {
         CouponTask task = pendingTask(1, 1, 0);
@@ -372,8 +389,8 @@ class CouponTaskV1ServiceTest {
     }
 
     @Test
-    @DisplayName("EX-15 写券成功但通知抛异常：回补 issued/库存，failed++（S1 当前契约）")
-    void executeRollsBackWhenNotificationFails() {
+    @DisplayName("EX-15 写券成功但通知抛异常：券仍算成功，不回补库存（新契约）")
+    void executeCountsCouponSuccessWhenNotificationFails() {
         CouponTask task = pendingTask(1, 1, 0);
         CouponTemplate template = usableTemplate(1, 0);
         stubEntry(task, template);
@@ -384,9 +401,11 @@ class CouponTaskV1ServiceTest {
 
         service.execute(TASK_ID);
 
-        verify(templateMapper, times(1)).releaseIssuedCount(TEMPLATE_ID, 1);
-        verify(stockService, times(1)).restore(TEMPLATE_ID, 1);
-        verify(taskMapper, times(1)).finish(TASK_ID, CouponTask.FAILED, 0, 1, 1);
+        verify(userCouponMapper, times(1)).insert(any(UserCoupon.class));
+        verify(couponNotifications, times(1)).pushReceived(any(), any(), any(), any());
+        verify(templateMapper, never()).releaseIssuedCount(any(), anyInt());
+        verify(stockService, never()).restore(any(), anyInt());
+        verify(taskMapper, times(1)).finish(TASK_ID, CouponTask.SUCCESS, 1, 0, 1);
     }
 
     @Test
