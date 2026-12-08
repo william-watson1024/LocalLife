@@ -15,11 +15,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -89,14 +88,26 @@ class SettlementPayoutServiceTest {
         ordered.verify(settlementMapper, times(1)).selectById(1L);
     }
 
-    @ParameterizedTest(name = "id={0}")
-    @NullSource
-    @ValueSource(longs = {999L})
-    @DisplayName("P-2 id 为 null 或账单不存在：0 行只报 BIZ_ERROR，绝不回读")
-    void payFailsWhenNoRowUpdated(Long id) {
+    @Test
+    @DisplayName("P-1b pay 与 payBatch 一样带事务：回读失败可整体回滚")
+    void payIsTransactional() throws NoSuchMethodException {
+        assertTrue(SettlementPayoutService.class.getMethod("pay", Long.class)
+                .isAnnotationPresent(Transactional.class));
+    }
+
+    @Test
+    @DisplayName("P-2 id 为 null：按参数错误拒绝，不查库")
+    void payRejectsNullId() {
+        assertBizError(ResultCode.PARAM_ERROR, "账单 id 不能为空", () -> service.pay(null));
+        verifyNoInteractions(settlementMapper);
+    }
+
+    @Test
+    @DisplayName("P-2b 账单不存在：0 行只报 BIZ_ERROR，绝不回读")
+    void payFailsWhenNoRowUpdated() {
         when(settlementMapper.update(isNull(), any())).thenReturn(0);
 
-        assertBizError(ResultCode.BIZ_ERROR, "账单不存在或已打款", () -> service.pay(id));
+        assertBizError(ResultCode.BIZ_ERROR, "账单不存在或已打款", () -> service.pay(999L));
 
         verify(settlementMapper, times(1)).update(isNull(), any());
         verify(settlementMapper, never()).selectById(any());
@@ -172,12 +183,12 @@ class SettlementPayoutServiceTest {
     }
 
     @Test
-    @DisplayName("P-7 回读为 null：update 命中后原样返回 null，不抛异常")
-    void payReturnsNullWhenReadBackMissing() {
+    @DisplayName("P-7 回读为 null：抛 SYSTEM_ERROR 并随事务回滚，不返回成功空数据")
+    void payFailsWhenReadBackMissing() {
         when(settlementMapper.update(isNull(), any())).thenReturn(1);
         when(settlementMapper.selectById(1L)).thenReturn(null);
 
-        assertNull(service.pay(1L));
+        assertBizError(ResultCode.SYSTEM_ERROR, "账单状态回读失败", () -> service.pay(1L));
         verify(settlementMapper, times(1)).selectById(1L);
     }
 
@@ -356,16 +367,17 @@ class SettlementPayoutServiceTest {
         assertSame(failure, thrown);
     }
 
-    @ParameterizedTest(name = "update={0} → skipped={1}")
-    @CsvSource({"5,-2", "-1,4"})
-    @DisplayName("B-13 异常行数按原样算术：不 clamp、不校验 paid+skipped")
-    void payBatchKeepsRawRowCountArithmetic(int affected, int expectedSkipped) {
+    @ParameterizedTest(name = "update={0}")
+    @ValueSource(ints = {5, -1})
+    @DisplayName("B-13 影响行数越界：抛 SYSTEM_ERROR，不按原样算术返回")
+    void payBatchRejectsImpossibleRowCount(int affected) {
         when(settlementMapper.update(isNull(), any())).thenReturn(affected);
 
-        SettlementPayoutService.PayBatchResult result = service.payBatch(List.of(1L, 2L, 3L));
+        BizException thrown = assertThrows(BizException.class,
+                () -> service.payBatch(List.of(1L, 2L, 3L)));
 
-        assertEquals(affected, result.paid());
-        assertEquals(expectedSkipped, result.skipped());
+        assertEquals(ResultCode.SYSTEM_ERROR.getCode(), thrown.getCode());
+        assertTrue(thrown.getMessage().startsWith("批量打款影响行数异常"));
     }
 
     // ---------------------------------------------------------------- helpers
