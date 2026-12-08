@@ -48,8 +48,9 @@ public class CouponTaskProgressService {
             Boolean ok = redis.opsForValue().setIfAbsent(lockKey(taskId), "1", Duration.ofMinutes(10));
             return Boolean.TRUE.equals(ok);
         } catch (RuntimeException e) {
-            log.warn("[定向发券V2] 获取读取锁失败 taskId={}", taskId, e);
-            return true; // Redis 故障时退化为单实例执行，不把任务卡死
+            // 多实例部署下不能 fail-open：拿不到锁宁可不读，交给 MQ 重投与看门狗兜底
+            log.error("[定向发券V2] 获取读取锁失败，拒绝读取 taskId={}", taskId, e);
+            throw new IllegalStateException("读取锁不可用，拒绝读取 taskId=" + taskId, e);
         }
     }
 
@@ -74,7 +75,8 @@ public class CouponTaskProgressService {
             redis.opsForHash().put(progressKey(taskId), "row", String.valueOf(row));
             redis.expire(progressKey(taskId), ttl());
         } catch (RuntimeException e) {
-            log.warn("[定向发券V2] 写读取进度失败 taskId={} row={}", taskId, row, e);
+            log.warn("[定向发券V2] 写读取进度失败，删除可能无 TTL 的缓存 taskId={} row={}", taskId, row, e);
+            deleteQuietly(progressKey(taskId));
         }
     }
 
@@ -91,7 +93,8 @@ public class CouponTaskProgressService {
             redis.opsForHash().put(progressKey(taskId), "reader_done", "1");
             redis.expire(progressKey(taskId), ttl());
         } catch (RuntimeException e) {
-            log.warn("[定向发券V2] 写 reader_done 失败 taskId={}", taskId, e);
+            log.warn("[定向发券V2] 写 reader_done 失败，删除可能无 TTL 的缓存 taskId={}", taskId, e);
+            deleteQuietly(progressKey(taskId));
         }
     }
 
@@ -104,6 +107,8 @@ public class CouponTaskProgressService {
             redis.opsForSet().add(batchKey(taskId, batchNo), members);
             redis.expire(batchKey(taskId, batchNo), ttl());
         } catch (RuntimeException e) {
+            // 写成功但 expire 失败会留下永久 key：删掉批次缓存，让任务重读这一批
+            deleteQuietly(batchKey(taskId, batchNo));
             throw new IllegalStateException("批次暂存失败", e);
         }
     }

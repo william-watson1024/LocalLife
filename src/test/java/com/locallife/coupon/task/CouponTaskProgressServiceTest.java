@@ -133,16 +133,18 @@ class CouponTaskProgressServiceTest {
     }
 
     @Test
-    @DisplayName("T-4 Redis 故障 fail-open：opsForValue 或 setIfAbsent 抛异常都返回 true")
-    void tryReaderLockFailsOpenOnRedisFailure() {
+    @DisplayName("T-4 Redis 故障：拒绝读取并抛 IllegalStateException，不再 fail-open")
+    void tryReaderLockRejectsWhenRedisFails() {
         RuntimeException failure = new RuntimeException("redis down");
 
         when(redis.opsForValue()).thenThrow(failure);
-        assertTrue(service.tryReaderLock(TASK_ID));
+        IllegalStateException first = assertThrows(IllegalStateException.class,
+                () -> service.tryReaderLock(TASK_ID));
+        assertSame(failure, first.getCause());
 
         doReturn(valueOps).when(redis).opsForValue();
         when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenThrow(failure);
-        assertTrue(service.tryReaderLock(TASK_ID));
+        assertThrows(IllegalStateException.class, () -> service.tryReaderLock(TASK_ID));
     }
 
     // ------------------------------------------------------ refreshReaderLock
@@ -239,17 +241,19 @@ class CouponTaskProgressServiceTest {
 
         assertDoesNotThrow(() -> service.markReadRow(TASK_ID, 42));
         verify(redis, never()).expire(anyString(), any(Duration.class));
+        verify(redis, times(1)).delete("coupon:task:7:progress");
     }
 
     @Test
-    @DisplayName("M-4 expire 抛 Redis 异常：静默吞掉，put 已执行且无补偿")
-    void markReadRowSwallowsExpireFailure() {
+    @DisplayName("M-4 expire 抛 Redis 异常：删除无 TTL 的缓存，不留永久 key")
+    void markReadRowDeletesKeyWhenExpireFails() {
         stubHashOps();
         when(redis.expire(anyString(), any(Duration.class)))
                 .thenThrow(new RuntimeException("redis down"));
 
         assertDoesNotThrow(() -> service.markReadRow(TASK_ID, 42));
         verify(hashOps, times(1)).put("coupon:task:7:progress", "row", "42");
+        verify(redis, times(1)).delete("coupon:task:7:progress");
     }
 
     // ------------------------------------------------------------- readerDone
@@ -320,6 +324,18 @@ class CouponTaskProgressServiceTest {
 
         assertDoesNotThrow(() -> service.markReaderDone(TASK_ID));
         verify(redis, never()).expire(anyString(), any(Duration.class));
+        verify(redis, times(1)).delete("coupon:task:7:progress");
+    }
+
+    @Test
+    @DisplayName("F-3 markReaderDone 的 expire 失败：删除无 TTL 的缓存")
+    void markReaderDoneDeletesKeyWhenExpireFails() {
+        stubHashOps();
+        when(redis.expire(anyString(), any(Duration.class)))
+                .thenThrow(new RuntimeException("redis down"));
+
+        assertDoesNotThrow(() -> service.markReaderDone(TASK_ID));
+        verify(redis, times(1)).delete("coupon:task:7:progress");
     }
 
     // ------------------------------------------------------------------ stage
@@ -376,6 +392,7 @@ class CouponTaskProgressServiceTest {
         assertEquals("批次暂存失败", thrown.getMessage());
         assertSame(failure, thrown.getCause());
         verify(redis, never()).expire(anyString(), any(Duration.class));
+        verify(redis, times(1)).delete("coupon:task:5:batch:2");
     }
 
     @Test
