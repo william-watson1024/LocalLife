@@ -161,7 +161,10 @@ public class UserRefundService {
         refund.setAmount(payment.getAmount());
         refund.setReason(PaymentRefund.REASON_USER_CANCEL);
         refund.setStatus(PaymentRefund.WAIT);
-        refundMapper.insert(refund);
+        if (refundMapper.insert(refund) != 1) {
+            log.error("[用户退款] 退款单写入失败 orderNo={}", orderNo);
+            throw new BizException(ResultCode.SYSTEM_ERROR, "退款单创建失败");
+        }
         return refund;
     }
 
