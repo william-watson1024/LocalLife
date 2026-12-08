@@ -304,7 +304,7 @@ class CouponTaskFollowUpServiceTest {
     }
 
     @Test
-    @DisplayName("RF-4 失败行去重 + LIMIT：文件只写去重用户，查询条件含 OPEN/USER_ID NOT NULL/ORDER BY/LIMIT")
+    @DisplayName("RF-4 失败行去重 + 上限探测：文件只写去重用户，查询条件含 OPEN/USER_ID NOT NULL/ORDER BY/LIMIT")
     void retryFailedDeduplicatesAndLimits() {
         CouponTask parent = parent(CouponTask.FAILED);
         when(taskService.detail(MERCHANT_ID, PARENT_ID)).thenReturn(parent);
@@ -331,9 +331,23 @@ class CouponTaskFollowUpServiceTest {
         assertTrue(where.contains("STATUS"));
         assertTrue(where.contains("USER_ID IS NOT NULL"));
         assertTrue(where.contains("ORDER BY ID ASC"));
-        assertTrue(where.contains("LIMIT 100000"));
+        assertTrue(where.contains("LIMIT 100001"), "多取一条用于判断是否超过上限");
         assertTrue(params.containsValue(PARENT_ID));
         assertTrue(params.containsValue(CouponTaskFail.OPEN));
+    }
+
+    @Test
+    @DisplayName("RF-4b 失败行超过上限：BIZ_ERROR 提示分批，不写文件不建任务")
+    void retryFailedRejectsTooManyFailedRows() {
+        properties.setMaxUsers(2);
+        when(taskService.detail(MERCHANT_ID, PARENT_ID)).thenReturn(parent(CouponTask.FAILED));
+        when(taskService.isV1()).thenReturn(false);
+        when(failMapper.selectList(any())).thenReturn(List.of(fail(1L), fail(2L), fail(3L)));
+
+        assertBizError(ResultCode.BIZ_ERROR, "失败用户过多，单次最多重试 2 条，请分批重试",
+                () -> service.retryFailed(MERCHANT_ID, STAFF_ID, PARENT_ID));
+
+        verifyNoInteractions(excelService, taskMapper, publisher);
     }
 
     @Test
@@ -414,9 +428,9 @@ class CouponTaskFollowUpServiceTest {
     // -------------------------------------------------------------- adminResume
 
     @Test
-    @DisplayName("AR-1 按行定点续传：fromRow 优先、insert → publish → update 补写仅靠 update 的字段")
+    @DisplayName("AR-1 按行定点续传：fromRow 优先，insert 前写入 createdBy 与续传行")
     void adminResumeCreatesChildFromRow() {
-        CouponTask parent = parent(CouponTask.FAILED);
+        CouponTask parent = parent(CouponTask.INTERRUPTED);
         parent.setReadRow(7);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
         stubResumeScan(parent, new CouponTaskExcelService.ScanResult(50, 5, 0, 0, List.of()), 10);
@@ -434,13 +448,13 @@ class CouponTaskFollowUpServiceTest {
         assertNotNull(child.getCreatedAt());
         verify(excelService, times(1)).scanFrom(SOURCE_PATH, 50, 100000);
         verify(batchMapper, never()).selectByTaskBatch(any(), anyInt());
-        verifyInsertPublishUpdate(child);
+        verifyInsertPublishOnly(child);
     }
 
     @Test
-    @DisplayName("AR-2 按批次续传：批次起点优先于 fromRow，update 补写 resumeFromBatch")
+    @DisplayName("AR-2 按批次续传：批次起点优先于 fromRow，resumeFromBatch 在 insert 前写入")
     void adminResumeCreatesChildFromBatch() {
-        CouponTask parent = parent(CouponTask.FAILED);
+        CouponTask parent = parent(CouponTask.INTERRUPTED);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
         when(batchMapper.selectByTaskBatch(PARENT_ID, 3)).thenReturn(batch(30));
         stubResumeScan(parent, new CouponTaskExcelService.ScanResult(50, 4, 0, 0, List.of()), 10);
@@ -452,13 +466,13 @@ class CouponTaskFollowUpServiceTest {
         assertEquals(Integer.valueOf(3), child.getResumeFromBatch());
         verify(batchMapper, times(1)).selectByTaskBatch(PARENT_ID, 3);
         verify(excelService, times(1)).scanFrom(SOURCE_PATH, 30, 100000);
-        verifyInsertPublishUpdate(child);
+        verifyInsertPublishOnly(child);
     }
 
     @Test
     @DisplayName("AR-3 未给行/批次：沿用父任务断点 readRow+1")
     void adminResumeUsesParentBreakpoint() {
-        CouponTask parent = parent(CouponTask.FAILED);
+        CouponTask parent = parent(CouponTask.INTERRUPTED);
         parent.setReadRow(7);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
         stubResumeScan(parent, new CouponTaskExcelService.ScanResult(50, 5, 0, 0, List.of()), 10);
@@ -487,8 +501,9 @@ class CouponTaskFollowUpServiceTest {
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(ints = {CouponTask.SUCCESS, CouponTask.RUNNING})
-    @DisplayName("AR-5 状态不允许（SUCCESS/RUNNING/null）：BIZ_ERROR「当前状态不能定点续传」")
+    @ValueSource(ints = {CouponTask.SUCCESS, CouponTask.RUNNING, CouponTask.PENDING,
+            CouponTask.FAILED, CouponTask.CANCELLED})
+    @DisplayName("AR-5 非已中断状态（SUCCESS/RUNNING/PENDING/FAILED/CANCELLED/null）：拒绝定点续传")
     void adminResumeRejectsForbiddenStatus(Integer status) {
         CouponTask parent = parent(status);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
@@ -503,7 +518,7 @@ class CouponTaskFollowUpServiceTest {
     @Test
     @DisplayName("AR-6 指定批次不存在：BIZ_ERROR「批次不存在」，不扫描不 insert")
     void adminResumeRejectsMissingBatch() {
-        when(taskMapper.selectById(PARENT_ID)).thenReturn(parent(CouponTask.FAILED));
+        when(taskMapper.selectById(PARENT_ID)).thenReturn(parent(CouponTask.INTERRUPTED));
         when(batchMapper.selectByTaskBatch(PARENT_ID, 3)).thenReturn(null);
 
         assertBizError(ResultCode.BIZ_ERROR, "批次不存在",
@@ -516,7 +531,7 @@ class CouponTaskFollowUpServiceTest {
     @Test
     @DisplayName("AR-7 指定位置后无有效用户：BIZ_ERROR「该位置之后没有可发放的用户」，不查库存")
     void adminResumeRejectsEmptyScan() {
-        CouponTask parent = parent(CouponTask.FAILED);
+        CouponTask parent = parent(CouponTask.INTERRUPTED);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
         stubResumeScan(parent, new CouponTaskExcelService.ScanResult(50, 0, 0, 0, List.of()), 10);
 
@@ -530,7 +545,7 @@ class CouponTaskFollowUpServiceTest {
     @Test
     @DisplayName("AR-8 券有执行中任务：BIZ_ERROR「该券有执行中的任务，请等待完成」，不 insert/update/publish")
     void adminResumeRejectsActiveTask() {
-        CouponTask parent = parent(CouponTask.FAILED);
+        CouponTask parent = parent(CouponTask.INTERRUPTED);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(parent);
         stubResumeScan(parent, new CouponTaskExcelService.ScanResult(50, 5, 0, 0, List.of()), 10);
         when(taskMapper.countActiveByTemplate(TEMPLATE_ID)).thenReturn(1);
@@ -554,7 +569,7 @@ class CouponTaskFollowUpServiceTest {
         stubContinueScan(continueParent, new CouponTaskExcelService.ScanResult(50, 10, 0, 0, List.of()), 100);
         service.continueTask(MERCHANT_ID, STAFF_ID, PARENT_ID);
 
-        CouponTask resumeParent = parent(CouponTask.FAILED);
+        CouponTask resumeParent = parent(CouponTask.INTERRUPTED);
         when(taskMapper.selectById(PARENT_ID)).thenReturn(resumeParent);
         stubResumeScan(resumeParent, new CouponTaskExcelService.ScanResult(50, 5, 0, 0, List.of()), 10);
         service.adminResume(PARENT_ID, 50, null, ADMIN_ID);
@@ -592,7 +607,6 @@ class CouponTaskFollowUpServiceTest {
         when(taskService.remainingCount(TEMPLATE_ID)).thenReturn(remaining);
         when(taskMapper.countActiveByTemplate(TEMPLATE_ID)).thenReturn(0);
         when(taskMapper.insert(any(CouponTask.class))).thenReturn(1);
-        when(taskMapper.updateById(any(CouponTask.class))).thenReturn(1);
     }
 
     private void verifyInsertAndPublish(CouponTask child) {
@@ -607,15 +621,9 @@ class CouponTaskFollowUpServiceTest {
         ordered.verify(publisher).publishExecute(any(CouponTask.class));
     }
 
-    private void verifyInsertPublishUpdate(CouponTask child) {
+    private void verifyInsertPublishOnly(CouponTask child) {
         verifyInsertAndPublish(child);
-        ArgumentCaptor<CouponTask> updateCaptor = ArgumentCaptor.forClass(CouponTask.class);
-        verify(taskMapper, times(1)).updateById(updateCaptor.capture());
-        assertSame(child, updateCaptor.getValue());
-        InOrder ordered = inOrder(taskMapper, publisher);
-        ordered.verify(taskMapper).insert(any(CouponTask.class));
-        ordered.verify(publisher).publishExecute(any(CouponTask.class));
-        ordered.verify(taskMapper).updateById(any(CouponTask.class));
+        verify(taskMapper, never()).updateById(any(CouponTask.class));
     }
 
     private void assertContinueChild(CouponTask child) {
