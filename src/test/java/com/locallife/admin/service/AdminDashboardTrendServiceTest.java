@@ -207,7 +207,7 @@ class AdminDashboardTrendServiceTest {
     }
 
     @Test
-    @Disabled("疑似存量Bug，见 1110")
+    @Disabled("服务层死路径（上层 ALLOWED_DAYS={7,30} 白名单拦截），见 1110")
     @DisplayName("B-2 days 为负：规格期望空列表，现状 new ArrayList<>(-1) 抛 IllegalArgumentException")
     void trendReturnsEmptyListForNegativeDays() {
         assertTrue(service.trend(-1, TODAY).isEmpty());
