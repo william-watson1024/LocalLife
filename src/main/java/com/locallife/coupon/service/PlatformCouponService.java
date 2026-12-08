@@ -118,6 +118,7 @@ public class PlatformCouponService {
         return AdminQueries.page(templateMapper, query,
                 new LambdaQueryWrapper<CouponTemplate>()
                         .isNull(CouponTemplate::getMerchantId)
+                        .eq(CouponTemplate::getSaleMode, 1)
                         .eq(status != null, CouponTemplate::getStatus, status)
                         .like(kw != null, CouponTemplate::getTitle, kw)
                         .orderByDesc(CouponTemplate::getId),
@@ -138,6 +139,8 @@ public class PlatformCouponService {
         requirePerUserLimit(req.perUserLimit());
         requireValidDays(req.validDays());
         requireStatus(req.status());
+        // 服务层允许不传 status：默认启用，避免 null 落进 NOT NULL 列
+        int status = req.status() == null ? 0 : req.status();
 
         CouponTemplate template = new CouponTemplate();
         template.setMerchantId(null);
@@ -148,7 +151,7 @@ public class PlatformCouponService {
         template.setIssuedCount(0);
         template.setPerUserLimit(req.perUserLimit());
         template.setValidDays(req.validDays());
-        template.setStatus(req.status());
+        template.setStatus(status);
         template.setSaleMode(1);
         template.setStartAt(null);
         template.setEndAt(null);
@@ -165,6 +168,7 @@ public class PlatformCouponService {
         AdminPatch<CouponTemplate> patch = AdminPatch.of();
         patch.where(CouponTemplate::getId, id);
         patch.whereIsNull(CouponTemplate::getMerchantId);
+        patch.where(CouponTemplate::getSaleMode, 1);
         applyAmountChanges(patch, req);
         applyRuleChanges(patch, current, req);
         applyStatusChange(patch, req);
@@ -230,6 +234,10 @@ public class PlatformCouponService {
         }
         if (req.totalCount() != null) {
             requireTotalNotBelowIssued(fresh.getIssuedCount(), req.totalCount());
+            if (!req.totalCount().equals(fresh.getTotalCount())) {
+                // 0 行且值没有写成：并发回补也不能把“未执行的 UPDATE”当成功
+                throw new BizException(ResultCode.BIZ_ERROR, "发行量修改未生效，请重试");
+            }
         }
         return toRow(fresh);
     }
@@ -241,6 +249,7 @@ public class PlatformCouponService {
         templateMapper.update(null, new LambdaUpdateWrapper<CouponTemplate>()
                 .eq(CouponTemplate::getId, id)
                 .isNull(CouponTemplate::getMerchantId)
+                .eq(CouponTemplate::getSaleMode, 1)
                 .set(CouponTemplate::getStatus, status));
         return toRow(requirePlatform(id));
     }
@@ -248,7 +257,8 @@ public class PlatformCouponService {
     /** 只认 merchant_id IS NULL；商家券按不存在处理，避免用 id 探测。 */
     private CouponTemplate requirePlatform(Long id) {
         CouponTemplate template = id == null ? null : templateMapper.selectById(id);
-        if (template == null || template.getMerchantId() != null) {
+        if (template == null || template.getMerchantId() != null
+                || !Integer.valueOf(1).equals(template.getSaleMode())) {
             throw new BizException(ResultCode.NOT_FOUND, "平台券不存在");
         }
         return template;
