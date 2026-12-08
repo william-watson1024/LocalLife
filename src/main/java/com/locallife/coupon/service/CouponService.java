@@ -75,11 +75,16 @@ public class CouponService {
         }
     }
 
-    /** 先锁模板行扣发行量；扣减 0 行说明已抢光。 */
+    /** 先锁模板行扣发行量；扣减 0 行时区分「已下架」与真正售罄。 */
     private void deductIssuedCount(Long templateId) {
-        if (templateMapper.deductIssuedCount(templateId) == 0) {
-            throw new BizException(ResultCode.BIZ_ERROR, "sold out");
+        if (templateMapper.deductIssuedCount(templateId) != 0) {
+            return;
         }
+        CouponTemplate latest = templateMapper.selectById(templateId);
+        if (latest == null || latest.getStatus() == null || latest.getStatus() != 1) {
+            throw new BizException(ResultCode.BIZ_ERROR, "该券已下架");
+        }
+        throw new BizException(ResultCode.BIZ_ERROR, "sold out");
     }
 
     private static int resolvePerUserLimit(CouponTemplate tpl) {
@@ -97,8 +102,9 @@ public class CouponService {
         }
     }
 
-    /** 按模板快照生成待领取的券，有效期从领取时刻起算。 */
+    /** 按模板快照生成待领取的券，有效期从领取时刻起算；invalid validDays 兜底 1 天。 */
     private static UserCoupon buildUserCoupon(Long userId, Long templateId, CouponTemplate tpl) {
+        int validDays = tpl.getValidDays() == null || tpl.getValidDays() < 1 ? 1 : tpl.getValidDays();
         UserCoupon uc = new UserCoupon();
         uc.setUserId(userId);
         uc.setTemplateId(templateId);
@@ -106,7 +112,7 @@ public class CouponService {
         uc.setThresholdAmount(tpl.getThresholdAmount());
         uc.setDiscountAmount(tpl.getDiscountAmount());
         uc.setStatus(0);
-        uc.setExpireAt(LocalDateTime.now().plusDays(tpl.getValidDays()));
+        uc.setExpireAt(LocalDateTime.now().plusDays(validDays));
         return uc;
     }
 }
