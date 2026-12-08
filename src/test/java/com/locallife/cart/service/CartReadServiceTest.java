@@ -266,7 +266,7 @@ class CartReadServiceTest {
     }
 
     @Test
-    @Disabled("疑似存量Bug，见 1110")
+    @Disabled("服务层死路径（schema.sql 中 product.status TINYINT NOT NULL），见 1110")
     @DisplayName("G-7 商品 status=null：规格期望行 status=null，现状 CartViewAssembler.row 拆箱抛 NPE")
     void keepsNullProductStatus() {
         stubData(List.of(cartItem(1L, MERCHANT_ID, PRODUCT_ID, 1, CREATED_AT)),
