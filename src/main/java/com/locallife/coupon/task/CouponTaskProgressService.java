@@ -39,6 +39,32 @@ public class CouponTaskProgressService {
         return "coupon:task:" + taskId + ":cancel";
     }
 
+    private static String parseLockKey(Long taskId) {
+        return "coupon:task:" + taskId + ":parse-lock";
+    }
+
+    /**
+     * 解析锁：多实例下同一任务只允许一个实例解析。
+     * Redis 故障时拒绝解析（任务保持 PARSING，由恢复任务稍后重试），避免两个实例同时写失败表。
+     */
+    public boolean tryParseLock(Long taskId) {
+        try {
+            Boolean ok = redis.opsForValue().setIfAbsent(parseLockKey(taskId), "1", Duration.ofMinutes(10));
+            return Boolean.TRUE.equals(ok);
+        } catch (RuntimeException e) {
+            log.error("[定向发券] 获取解析锁失败，拒绝解析 taskId={}", taskId, e);
+            throw new IllegalStateException("解析锁不可用，拒绝解析 taskId=" + taskId, e);
+        }
+    }
+
+    public void unlockParse(Long taskId) {
+        try {
+            redis.delete(parseLockKey(taskId));
+        } catch (RuntimeException e) {
+            log.warn("[定向发券] 释放解析锁失败 taskId={}", taskId, e);
+        }
+    }
+
     private Duration ttl() {
         return Duration.ofHours(Math.max(1, properties.getProgressTtlHours()));
     }

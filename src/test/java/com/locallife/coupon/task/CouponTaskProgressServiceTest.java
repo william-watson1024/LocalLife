@@ -97,6 +97,58 @@ class CouponTaskProgressServiceTest {
                 () -> assertEquals("coupon:task:7:batch:-1", CouponTaskProgressService.batchKey(7L, -1)));
     }
 
+    // ----------------------------------------------------------- parse lock
+
+    @Test
+    @DisplayName("P-1 解析锁：setIfAbsent(parse-lock, \"1\", 10 分钟) 成功返回 true")
+    void tryParseLockAcquiresWithTenMinuteTtl() {
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+
+        assertTrue(service.tryParseLock(TASK_ID));
+
+        verify(valueOps, times(1)).setIfAbsent(
+                "coupon:task:7:parse-lock", "1", Duration.ofMinutes(10));
+        verify(redis, never()).delete(anyString());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(booleans = {false})
+    @DisplayName("P-2 setIfAbsent 返回 false/null：拿不到解析锁，只有 TRUE 才算成功")
+    void tryParseLockReturnsFalseOtherwise(Boolean result) {
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(result);
+
+        assertFalse(service.tryParseLock(TASK_ID));
+    }
+
+    @Test
+    @DisplayName("P-3 Redis 异常：解析锁直接抛 IllegalStateException（拒绝解析，不 fail-open）")
+    void tryParseLockThrowsWhenRedisFails() {
+        when(redis.opsForValue()).thenThrow(new RuntimeException("redis down"));
+
+        assertThrows(IllegalStateException.class, () -> service.tryParseLock(TASK_ID));
+    }
+
+    @Test
+    @DisplayName("P-4 unlockParse：delete(parse-lock) 一次")
+    void unlockParseDeletesLockKey() {
+        when(redis.delete(anyString())).thenReturn(true);
+
+        service.unlockParse(TASK_ID);
+
+        verify(redis, times(1)).delete("coupon:task:7:parse-lock");
+    }
+
+    @Test
+    @DisplayName("P-5 unlockParse 遇到 Redis 异常：静默吞掉")
+    void unlockParseSwallowsRedisFailure() {
+        when(redis.delete(anyString())).thenThrow(new RuntimeException("redis down"));
+
+        assertDoesNotThrow(() -> service.unlockParse(TASK_ID));
+    }
+
     // ---------------------------------------------------------- tryReaderLock
 
     @Test

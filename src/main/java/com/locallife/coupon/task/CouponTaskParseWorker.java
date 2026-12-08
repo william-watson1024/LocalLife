@@ -1,17 +1,11 @@
 package com.locallife.coupon.task;
 
-import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
-import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 上传后的 Excel 异步解析：统计有效/重复/非法行，非法行落失败表；
@@ -24,18 +18,17 @@ import java.util.concurrent.ConcurrentHashMap;
 @RequiredArgsConstructor
 public class CouponTaskParseWorker {
 
-    private static final int INVALID_BATCH = 500;
-
     private final CouponTaskMapper taskMapper;
-    private final CouponTaskFailMapper failMapper;
     private final CouponTemplateMapper templateMapper;
     private final CouponTaskPublisher publisher;
     private final CouponTaskParseScanner scanner;
-
-    private final Set<Long> parsing = ConcurrentHashMap.newKeySet();
+    private final CouponTaskProgressService progress;
+    private final CouponTaskInvalidRowWriter invalidRowWriter;
 
     void parse(Long taskId) {
-        if (!parsing.add(taskId)) {
+        // 多实例下只允许一个实例解析；Redis 故障时拒绝解析，任务保持 PARSING 等恢复任务重试
+        if (!progress.tryParseLock(taskId)) {
+            log.info("[定向发券] 已有解析者 taskId={}", taskId);
             return;
         }
         try {
@@ -44,7 +37,7 @@ public class CouponTaskParseWorker {
             log.error("[定向发券] 异步解析异常 taskId={}", taskId, e);
             fail(taskId, "Excel 解析异常：" + truncate(e.getMessage()));
         } finally {
-            parsing.remove(taskId);
+            progress.unlockParse(taskId);
         }
     }
 
@@ -63,7 +56,7 @@ public class CouponTaskParseWorker {
             return; // 解析期间被取消
         }
 
-        recordInvalid(task, scan.invalidRowsList());
+        invalidRowWriter.rewrite(task, scan.invalidRowsList());
         int statsUpdated = taskMapper.updateParsingStats(taskId, scan.totalRows(),
                 scan.validUsers(), scan.duplicateRows(), scan.invalidRows());
         if (statsUpdated == 0) {
@@ -96,9 +89,16 @@ public class CouponTaskParseWorker {
         }
     }
 
-    /** 没有有效用户或库存不足：任务直接失败，不进入执行队列。 */
+    /** 模板不可用、没有有效用户或库存不足：任务直接失败，不进入执行队列。 */
     private boolean rejectIfUnusable(Long taskId, CouponTask task,
                                      CouponTaskExcelService.ScanResult scan) {
+        CouponTemplate tpl = templateMapper.selectById(task.getTemplateId());
+        if (tpl == null || tpl.getStatus() == null || tpl.getStatus() != 1
+                || !Integer.valueOf(3).equals(tpl.getSaleMode())) {
+            // 解析期间模板可能下架/改成秒杀券：提前失败，不再多投一条执行消息
+            fail(taskId, "券模板不可用");
+            return true;
+        }
         if (scan.validUsers() == 0) {
             fail(taskId, "请至少提交一个有效用户 ID");
             return true;
@@ -129,36 +129,6 @@ public class CouponTaskParseWorker {
         return task != null && task.getStatus() != null && task.getStatus() == CouponTask.PARSING;
     }
 
-    private void recordInvalid(CouponTask task, List<CouponTaskExcelService.InvalidRow> invalidRows) {
-        failMapper.deleteInvalid(task.getId());
-        if (invalidRows == null || invalidRows.isEmpty()) return;
-
-        List<CouponTaskFail> rows = new ArrayList<>(Math.min(invalidRows.size(), INVALID_BATCH));
-        for (CouponTaskExcelService.InvalidRow row : invalidRows) {
-            CouponTaskFail fail = new CouponTaskFail();
-            fail.setId(IdWorker.getId());
-            fail.setTaskId(task.getId());
-            fail.setRootTaskId(task.getRootTaskId());
-            fail.setMerchantId(task.getMerchantId());
-            fail.setBatchNo(null);
-            fail.setUserId(null);
-            fail.setRowNo(row.rowNo());
-            fail.setInputValue(truncateValue(row.value()));
-            fail.setReasonCode(CouponTaskFail.INVALID_USER_ID);
-            fail.setReason("用户 ID 格式错误");
-            fail.setAttemptCount(1);
-            fail.setStatus(CouponTaskFail.OPEN);
-            rows.add(fail);
-            if (rows.size() >= INVALID_BATCH) {
-                failMapper.insertBatch(rows);
-                rows = new ArrayList<>(INVALID_BATCH);
-            }
-        }
-        if (!rows.isEmpty()) {
-            failMapper.insertBatch(rows);
-        }
-    }
-
     private void fail(Long taskId, String message) {
         if (taskMapper.failParsing(taskId, truncate(message)) > 0) {
             log.warn("[定向发券] Excel 解析失败 taskId={} reason={}", taskId, message);
@@ -168,10 +138,5 @@ public class CouponTaskParseWorker {
     private static String truncate(String message) {
         if (message == null) return "未知错误";
         return message.length() > 240 ? message.substring(0, 240) : message;
-    }
-
-    private static String truncateValue(String value) {
-        if (value == null) return null;
-        return value.length() > 120 ? value.substring(0, 120) : value;
     }
 }

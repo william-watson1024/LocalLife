@@ -2,9 +2,10 @@ package com.locallife.coupon.task;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.mapper.CouponTemplateMapper;
-import com.locallife.coupon.task.mapper.CouponTaskFailMapper;
 import com.locallife.coupon.task.mapper.CouponTaskMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,14 +23,12 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -43,11 +42,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 定向发券 Excel 解析 Worker 的单元测试：PARSING 生命周期、扫描统计、非法行分批、库存校验与投递。
+ * 定向发券 Excel 解析 Worker 的单元测试：PARSING 生命周期、扫描统计、非法行交给重写器、库存校验与投递。
  * <p>
- * Worker 没有事务也没有线程池：解析结果全靠 updateParsingStats/finishParsing/failParsing 的
- * status=7 条件推进，非法行“先删后分批插”又会先于统计落库。这里按 21 个规格测试点锁定每一步的
- * Mapper/Publisher 参数、计数与错误文案。
+ * Worker 现在先抢解析锁，再把非法行整体交给 {@link CouponTaskInvalidRowWriter}；状态推进仍靠
+ * updateParsingStats/finishParsing/failParsing 的 status=7 条件。这里按 21 个规格测试点 + 锁语义锁定
+ * Mapper/Publisher/Progress/Writer 交互、计数与错误文案。
  */
 class CouponTaskParseWorkerTest {
 
@@ -57,33 +56,49 @@ class CouponTaskParseWorkerTest {
     private static final long MERCHANT_ID = 5L;
 
     private CouponTaskMapper taskMapper;
-    private CouponTaskFailMapper failMapper;
     private CouponTemplateMapper templateMapper;
     private CouponTaskPublisher publisher;
     private CouponTaskParseScanner scanner;
+    private CouponTaskProgressService progress;
+    private CouponTaskInvalidRowWriter invalidRowWriter;
     private CouponTaskParseWorker worker;
+
+    private int expectedLocks = 1;
+    private int expectedUnlocks = 1;
 
     @BeforeEach
     void setUp() {
         taskMapper = mock(CouponTaskMapper.class);
-        failMapper = mock(CouponTaskFailMapper.class);
         templateMapper = mock(CouponTemplateMapper.class);
         publisher = mock(CouponTaskPublisher.class);
         scanner = mock(CouponTaskParseScanner.class);
-        worker = new CouponTaskParseWorker(taskMapper, failMapper, templateMapper, publisher, scanner);
+        progress = mock(CouponTaskProgressService.class);
+        invalidRowWriter = mock(CouponTaskInvalidRowWriter.class);
+        when(progress.tryParseLock(TASK_ID)).thenReturn(true);
+        when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(usableTemplate());
+        worker = new CouponTaskParseWorker(
+                taskMapper, templateMapper, publisher, scanner, progress, invalidRowWriter);
+        expectedLocks = 1;
+        expectedUnlocks = 1;
+    }
+
+    @AfterEach
+    void verifyLockLifecycle() {
+        verify(progress, times(expectedLocks)).tryParseLock(TASK_ID);
+        verify(progress, times(expectedUnlocks)).unlockParse(TASK_ID);
     }
 
     // ---------------------------------------------------------------- PW-1..4
 
     @Test
-    @DisplayName("PW-1 任务不存在：静默返回，扫描/失败表/模板/投递零交互")
+    @DisplayName("PW-1 任务不存在：静默返回，扫描/模板/Writer/投递零交互")
     void parseIgnoresMissingTask() {
         when(taskMapper.selectById(TASK_ID)).thenReturn(null);
 
         worker.parse(TASK_ID);
 
         verify(taskMapper, times(1)).selectById(TASK_ID);
-        verifyNoInteractions(scanner, failMapper, templateMapper, publisher);
+        verifyNoInteractions(scanner, templateMapper, invalidRowWriter, publisher);
     }
 
     @ParameterizedTest
@@ -97,7 +112,7 @@ class CouponTaskParseWorkerTest {
 
         worker.parse(TASK_ID);
 
-        verifyNoInteractions(scanner, failMapper, templateMapper, publisher);
+        verifyNoInteractions(scanner, templateMapper, invalidRowWriter, publisher);
     }
 
     @Test
@@ -112,7 +127,7 @@ class CouponTaskParseWorkerTest {
         verify(taskMapper, times(1)).failParsing(TASK_ID, "Excel 解析失败：boom");
         verify(taskMapper, never()).updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(taskMapper, never()).finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt());
-        verifyNoInteractions(failMapper, templateMapper, publisher);
+        verifyNoInteractions(templateMapper, invalidRowWriter, publisher);
     }
 
     @Test
@@ -127,134 +142,102 @@ class CouponTaskParseWorkerTest {
 
         verify(taskMapper, times(1)).failParsing(TASK_ID,
                 "Excel 解析失败：Excel 读取失败，请确认第一个 sheet 首列是 userId");
-        verifyNoInteractions(failMapper, publisher);
+        verifyNoInteractions(publisher, invalidRowWriter);
         verify(taskMapper, never()).updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt());
     }
 
     // ---------------------------------------------------------------- PW-5..8
 
     @Test
-    @DisplayName("PW-5 正常解析（无非法行）：deleteInvalid 一次、统计/finish/publish 全链路")
+    @DisplayName("PW-5 正常解析（无非法行）：Writer 收空列表、统计/finish/publish 全链路")
     void parseCompletesWithoutInvalidRows() {
         CouponTask task = parsingTask();
         stubHappyPath(task, new CouponTaskExcelService.ScanResult(50, 40, 5, 0, List.of()));
 
         worker.parse(TASK_ID);
 
-        verify(failMapper, times(1)).deleteInvalid(TASK_ID);
-        verify(failMapper, never()).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        assertTrue(rowsCaptor.getValue().isEmpty());
         verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 50, 40, 5, 0);
         verify(taskMapper, times(1)).finishParsing(TASK_ID, 50, 40, 5, 0);
         verify(publisher, times(1)).publishExecute(task);
         verify(taskMapper, never()).failParsing(any(), anyString());
 
-        InOrder ordered = inOrder(failMapper, taskMapper, publisher);
-        ordered.verify(failMapper).deleteInvalid(TASK_ID);
+        InOrder ordered = inOrder(invalidRowWriter, taskMapper, publisher);
+        ordered.verify(invalidRowWriter).rewrite(eq(task), any());
         ordered.verify(taskMapper).updateParsingStats(TASK_ID, 50, 40, 5, 0);
         ordered.verify(taskMapper).finishParsing(TASK_ID, 50, 40, 5, 0);
         ordered.verify(publisher).publishExecute(task);
     }
 
     @Test
-    @DisplayName("PW-6 非法行写入：deleteInvalid 一次、insertBatch 一批、字段与 120 截断")
-    void parseRecordsInvalidRows() {
+    @DisplayName("PW-6 有非法行：rewrite 一次收到 2 行（字段/批次细节由 Writer 测试覆盖）")
+    void parseRewritesInvalidRows() {
         CouponTask task = parsingTask();
-        String longValue = "x".repeat(130);
-        CouponTaskExcelService.ScanResult scan = new CouponTaskExcelService.ScanResult(
-                3, 1, 0, 2, List.of(
-                        new CouponTaskExcelService.InvalidRow(2, "abc"),
-                        new CouponTaskExcelService.InvalidRow(5, longValue)));
-        stubHappyPath(task, scan);
+        List<CouponTaskExcelService.InvalidRow> invalidRows = List.of(
+                new CouponTaskExcelService.InvalidRow(2, "abc"),
+                new CouponTaskExcelService.InvalidRow(5, "x".repeat(130)));
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(3, 1, 0, 2, invalidRows));
 
         worker.parse(TASK_ID);
 
-        ArgumentCaptor<List<CouponTaskFail>> batchCaptor = batchCaptor();
-        verify(failMapper, times(1)).insertBatch(batchCaptor.capture());
-        List<CouponTaskFail> rows = batchCaptor.getValue();
-        assertEquals(2, rows.size());
-        CouponTaskFail first = rows.get(0);
-        assertNotNull(first.getId());
-        assertEquals(TASK_ID, first.getTaskId());
-        assertEquals(ROOT_ID, first.getRootTaskId());
-        assertEquals(MERCHANT_ID, first.getMerchantId());
-        assertNull(first.getBatchNo());
-        assertNull(first.getUserId());
-        assertEquals(Integer.valueOf(2), first.getRowNo());
-        assertEquals("abc", first.getInputValue());
-        assertEquals(CouponTaskFail.INVALID_USER_ID, first.getReasonCode());
-        assertEquals("用户 ID 格式错误", first.getReason());
-        assertEquals(Integer.valueOf(1), first.getAttemptCount());
-        assertEquals(Integer.valueOf(CouponTaskFail.OPEN), first.getStatus());
-        CouponTaskFail second = rows.get(1);
-        assertEquals(Integer.valueOf(5), second.getRowNo());
-        assertEquals(120, second.getInputValue().length());
-        assertEquals("x".repeat(120), second.getInputValue());
-        verify(failMapper, times(1)).deleteInvalid(TASK_ID);
-        InOrder ordered = inOrder(failMapper);
-        ordered.verify(failMapper).deleteInvalid(TASK_ID);
-        ordered.verify(failMapper).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        assertEquals(2, rowsCaptor.getValue().size());
+        assertEquals(Integer.valueOf(2), rowsCaptor.getValue().get(0).rowNo());
+        assertEquals("abc", rowsCaptor.getValue().get(0).value());
         verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 3, 1, 0, 2);
         verify(taskMapper, times(1)).finishParsing(TASK_ID, 3, 1, 0, 2);
         verify(publisher, times(1)).publishExecute(task);
     }
 
     @Test
-    @DisplayName("PW-7 非法行 501 条：insertBatch 两批（500 + 1），统计 invalid=501")
-    void parseBatchesInvalidRowsByFiveHundred() {
+    @DisplayName("PW-7 非法行 501 条：rewrite 一次收到全部 501 行，统计 invalid=501")
+    void parseRewritesAllInvalidRows() {
         CouponTask task = parsingTask();
-        List<CouponTaskExcelService.InvalidRow> invalidRows = new ArrayList<>();
-        for (int i = 1; i <= 501; i++) {
-            invalidRows.add(new CouponTaskExcelService.InvalidRow(i, "v" + i));
-        }
-        stubHappyPath(task, new CouponTaskExcelService.ScanResult(501, 0, 0, 501, invalidRows));
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(501, 0, 0, 501, invalidRows(501)));
 
         worker.parse(TASK_ID);
 
-        ArgumentCaptor<List<CouponTaskFail>> batchCaptor = batchCaptor();
-        verify(failMapper, times(2)).insertBatch(batchCaptor.capture());
-        List<List<CouponTaskFail>> batches = batchCaptor.getAllValues();
-        assertEquals(500, batches.get(0).size());
-        assertEquals(1, batches.get(1).size());
-        InOrder ordered = inOrder(failMapper);
-        ordered.verify(failMapper).deleteInvalid(TASK_ID);
-        ordered.verify(failMapper, times(2)).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        assertEquals(501, rowsCaptor.getValue().size());
         verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 501, 0, 0, 501);
     }
 
     @Test
-    @DisplayName("PW-7b 恰好 500 条非法行：单批 500，不产生空批")
-    void parseBatchesExactlyFiveHundredInvalidRows() {
+    @DisplayName("PW-7b 恰好 500 条非法行：rewrite 一次收到 500 行")
+    void parseRewritesExactlyFiveHundredInvalidRows() {
         CouponTask task = parsingTask();
-        List<CouponTaskExcelService.InvalidRow> invalidRows = new ArrayList<>();
-        for (int i = 1; i <= 500; i++) {
-            invalidRows.add(new CouponTaskExcelService.InvalidRow(i, "v" + i));
-        }
-        stubHappyPath(task, new CouponTaskExcelService.ScanResult(500, 500, 0, 500, invalidRows));
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(500, 500, 0, 500, invalidRows(500)));
         when(templateMapper.remainingCount(TEMPLATE_ID)).thenReturn(1000);
 
         worker.parse(TASK_ID);
 
-        ArgumentCaptor<List<CouponTaskFail>> batchCaptor = batchCaptor();
-        verify(failMapper, times(1)).insertBatch(batchCaptor.capture());
-        assertEquals(500, batchCaptor.getValue().size());
-        InOrder ordered = inOrder(failMapper);
-        ordered.verify(failMapper).deleteInvalid(TASK_ID);
-        ordered.verify(failMapper).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        assertEquals(500, rowsCaptor.getValue().size());
         verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 500, 500, 0, 500);
         verify(taskMapper, times(1)).finishParsing(TASK_ID, 500, 500, 0, 500);
     }
 
     @ParameterizedTest
     @MethodSource("emptyInvalidLists")
-    @DisplayName("PW-8 invalidRowsList 为 null/空：只 deleteInvalid，不 insertBatch，后续正常")
-    void parseWithoutInvalidRowsSkipsInsert(List<CouponTaskExcelService.InvalidRow> invalidRows) {
+    @DisplayName("PW-8 invalidRowsList 为 null/空：Writer 照常收到 null/空列表")
+    void parseWithoutInvalidRowsStillCallsWriter(List<CouponTaskExcelService.InvalidRow> invalidRows) {
         CouponTask task = parsingTask();
         stubHappyPath(task, new CouponTaskExcelService.ScanResult(10, 10, 0, 0, invalidRows));
 
         worker.parse(TASK_ID);
 
-        verify(failMapper, times(1)).deleteInvalid(TASK_ID);
-        verify(failMapper, never()).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        if (invalidRows == null) {
+            assertNull(rowsCaptor.getValue());
+        } else {
+            assertTrue(rowsCaptor.getValue().isEmpty());
+        }
         verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 10, 10, 0, 0);
         verify(taskMapper, times(1)).finishParsing(TASK_ID, 10, 10, 0, 0);
         verify(publisher, times(1)).publishExecute(task);
@@ -315,7 +298,7 @@ class CouponTaskParseWorkerTest {
 
         worker.parse(TASK_ID);
 
-        verifyNoInteractions(failMapper, templateMapper, publisher);
+        verifyNoInteractions(templateMapper, invalidRowWriter, publisher);
         verify(taskMapper, never()).updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(taskMapper, never()).finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt());
     }
@@ -323,7 +306,7 @@ class CouponTaskParseWorkerTest {
     // -------------------------------------------------------------- PW-13..16
 
     @Test
-    @DisplayName("PW-13 统计落库前状态变化：updateParsingStats=0 直接返回，不校验库存不投递")
+    @DisplayName("PW-13 统计落库前状态变化：rewrite 已发生，updateParsingStats=0 直接返回")
     void parseStopsWhenStatsUpdateMisses() {
         CouponTask task = parsingTask();
         stubHappyPath(task, new CouponTaskExcelService.ScanResult(1, 1, 0, 1,
@@ -332,11 +315,9 @@ class CouponTaskParseWorkerTest {
 
         worker.parse(TASK_ID);
 
-        verify(failMapper, times(1)).deleteInvalid(TASK_ID);
-        verify(failMapper, times(1)).insertBatch(anyList());
-        InOrder ordered = inOrder(failMapper);
-        ordered.verify(failMapper).deleteInvalid(TASK_ID);
-        ordered.verify(failMapper).insertBatch(anyList());
+        ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor = rowsCaptor();
+        verify(invalidRowWriter, times(1)).rewrite(eq(task), rowsCaptor.capture());
+        assertEquals(1, rowsCaptor.getValue().size());
         verify(templateMapper, never()).remainingCount(TEMPLATE_ID);
         verify(taskMapper, never()).finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt());
         verifyNoInteractions(publisher);
@@ -357,7 +338,7 @@ class CouponTaskParseWorkerTest {
     }
 
     @Test
-    @DisplayName("PW-15 投递抛异常：被吞掉，parse 不抛，finishParsing 已调用，任务保持 PENDING")
+    @DisplayName("PW-15 投递抛异常：被吞掉，parse 不抛，finishParsing 已调用")
     void parseSwallowsPublishFailure() {
         CouponTask task = parsingTask();
         stubHappyPath(task, new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of()));
@@ -375,7 +356,6 @@ class CouponTaskParseWorkerTest {
         CouponTask task = parsingTask();
         when(taskMapper.selectById(TASK_ID)).thenReturn(task).thenReturn(task).thenReturn(null);
         when(scanner.scan(task)).thenReturn(new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of()));
-        when(failMapper.deleteInvalid(TASK_ID)).thenReturn(1);
         when(templateMapper.remainingCount(TEMPLATE_ID)).thenReturn(100);
         when(taskMapper.updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
         when(taskMapper.finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
@@ -386,36 +366,34 @@ class CouponTaskParseWorkerTest {
         verify(taskMapper, times(1)).finishParsing(TASK_ID, 10, 10, 0, 0);
     }
 
-    // -------------------------------------------------------------- PW-17..21
+    // -------------------------------------------------------------- PW-17..23
 
     @Test
-    @DisplayName("PW-17 同 JVM 重入同一 taskId：第二次直接返回，scan 只执行一次")
-    void parseDeduplicatesConcurrentSameTask() {
+    @DisplayName("PW-17 解析锁已被占用：tryParseLock=false 直接返回，不扫描不查库")
+    void parseSkipsWhenParseLockNotAcquired() {
+        when(progress.tryParseLock(TASK_ID)).thenReturn(false);
+        expectedUnlocks = 0;
+
+        worker.parse(TASK_ID);
+
+        verifyNoInteractions(taskMapper, scanner, templateMapper, invalidRowWriter, publisher);
+    }
+
+    @Test
+    @DisplayName("PW-17b 锁释放后可再次解析：两次完整流程各扫描/统计/finish 一次")
+    void parseCanRunAgainAfterLockReleased() {
         CouponTask task = parsingTask();
-        CouponTaskExcelService.ScanResult scan = new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of());
-        when(taskMapper.selectById(TASK_ID)).thenReturn(task);
-        when(failMapper.deleteInvalid(TASK_ID)).thenReturn(1);
-        when(templateMapper.remainingCount(TEMPLATE_ID)).thenReturn(100);
-        when(taskMapper.updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
-        when(taskMapper.finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
-        CouponTaskParseWorker underTest = worker;
-        doAnswer(invocation -> {
-            underTest.parse(TASK_ID);
-            return scan;
-        }).when(scanner).scan(task);
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of()));
 
         worker.parse(TASK_ID);
-
-        verify(scanner, times(1)).scan(task);
-        verify(taskMapper, times(1)).updateParsingStats(TASK_ID, 10, 10, 0, 0);
-        verify(taskMapper, times(1)).finishParsing(TASK_ID, 10, 10, 0, 0);
-        verify(publisher, times(1)).publishExecute(task);
-
-        // finally 必须移除 parsing 标记：同一 taskId 结束后可以再次解析
         worker.parse(TASK_ID);
+
         verify(scanner, times(2)).scan(task);
         verify(taskMapper, times(2)).updateParsingStats(TASK_ID, 10, 10, 0, 0);
         verify(taskMapper, times(2)).finishParsing(TASK_ID, 10, 10, 0, 0);
+        verify(publisher, times(2)).publishExecute(task);
+        expectedLocks = 2;
+        expectedUnlocks = 2;
     }
 
     @Test
@@ -477,49 +455,96 @@ class CouponTaskParseWorkerTest {
         verify(taskMapper, times(1)).failParsing(TASK_ID, "Excel 解析失败：boom");
         verify(taskMapper, never()).updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt());
         verify(taskMapper, never()).finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt());
-        verifyNoInteractions(failMapper, templateMapper, publisher);
+        verifyNoInteractions(templateMapper, invalidRowWriter, publisher);
     }
 
     @Test
-    @DisplayName("PW-22 parse(null)：parsing.add(null) 抛 NPE（S3 当前契约）")
-    void parseRejectsNullTaskId() {
-        assertThrows(NullPointerException.class, () -> worker.parse(null));
+    @DisplayName("PW-22 parse(null)：tryParseLock 默认 false，直接返回，不扫描不碰 Mapper")
+    void parseNullTaskIdReturnsWithoutDoingWork() {
+        expectedLocks = 0;
+        expectedUnlocks = 0;
 
-        verifyNoInteractions(taskMapper, scanner, failMapper, templateMapper, publisher);
+        assertDoesNotThrow(() -> worker.parse(null));
+
+        verify(progress, times(1)).tryParseLock(null);
+        verifyNoInteractions(taskMapper, scanner, templateMapper, invalidRowWriter, publisher);
     }
 
     @Test
-    @DisplayName("PW-23 非法行 value 为 null：照常写失败行，inputValue 保持 null")
-    void parseAcceptsNullInvalidValue() {
-        CouponTask task = parsingTask();
-        stubHappyPath(task, new CouponTaskExcelService.ScanResult(1, 1, 0, 1,
-                List.of(new CouponTaskExcelService.InvalidRow(1, null))));
+    @DisplayName("PW-23 抢解析锁抛异常：parse 原样抛出，不调用 failParsing")
+    void parsePropagatesParseLockFailure() {
+        RuntimeException failure = new RuntimeException("redis down");
+        when(progress.tryParseLock(TASK_ID)).thenThrow(failure);
+        expectedUnlocks = 0;
 
-        worker.parse(TASK_ID);
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> worker.parse(TASK_ID));
 
-        ArgumentCaptor<List<CouponTaskFail>> batchCaptor = batchCaptor();
-        verify(failMapper, times(1)).insertBatch(batchCaptor.capture());
-        assertEquals(1, batchCaptor.getValue().size());
-        assertNull(batchCaptor.getValue().get(0).getInputValue());
-        verify(taskMapper, times(1)).finishParsing(TASK_ID, 1, 1, 0, 1);
+        assertSame(failure, thrown);
+        verify(taskMapper, never()).failParsing(any(), anyString());
+        verifyNoInteractions(scanner, templateMapper, invalidRowWriter, publisher);
     }
 
     // ---------------------------------------------------------------- helpers
 
+    @Test
+    @DisplayName("PW-24 模板已下架：failParsing「券模板不可用」，不 finish 不投递")
+    void parseRejectsOffShelfTemplate() {
+        CouponTask task = parsingTask();
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of()));
+        CouponTemplate offShelf = usableTemplate();
+        offShelf.setStatus(0);
+        when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(offShelf);
+
+        worker.parse(TASK_ID);
+
+        verify(taskMapper, times(1)).failParsing(TASK_ID, "券模板不可用");
+        verify(taskMapper, never()).finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt());
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    @DisplayName("PW-25 模板已改成秒杀券（saleMode=2）：同样提前失败，不投递")
+    void parseRejectsNonTargetedTemplate() {
+        CouponTask task = parsingTask();
+        stubHappyPath(task, new CouponTaskExcelService.ScanResult(10, 10, 0, 0, List.of()));
+        CouponTemplate seckill = usableTemplate();
+        seckill.setSaleMode(2);
+        when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(seckill);
+
+        worker.parse(TASK_ID);
+
+        verify(taskMapper, times(1)).failParsing(TASK_ID, "券模板不可用");
+        verifyNoInteractions(publisher);
+    }
+
     private void stubHappyPath(CouponTask task, CouponTaskExcelService.ScanResult scan) {
         when(taskMapper.selectById(TASK_ID)).thenReturn(task);
         when(scanner.scan(task)).thenReturn(scan);
-        when(failMapper.deleteInvalid(TASK_ID)).thenReturn(1);
         when(templateMapper.remainingCount(TEMPLATE_ID)).thenReturn(100);
         when(taskMapper.updateParsingStats(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
         when(taskMapper.finishParsing(any(), anyInt(), anyInt(), anyInt(), anyInt())).thenReturn(1);
         when(taskMapper.failParsing(any(), anyString())).thenReturn(1);
-        when(failMapper.insertBatch(anyList())).thenReturn(1);
+    }
+
+    private static CouponTemplate usableTemplate() {
+        CouponTemplate template = new CouponTemplate();
+        template.setId(TEMPLATE_ID);
+        template.setStatus(1);
+        template.setSaleMode(3);
+        return template;
     }
 
     @SuppressWarnings("unchecked")
-    private static ArgumentCaptor<List<CouponTaskFail>> batchCaptor() {
+    private static ArgumentCaptor<List<CouponTaskExcelService.InvalidRow>> rowsCaptor() {
         return ArgumentCaptor.forClass(List.class);
+    }
+
+    private static List<CouponTaskExcelService.InvalidRow> invalidRows(int count) {
+        List<CouponTaskExcelService.InvalidRow> rows = new ArrayList<>();
+        for (int i = 1; i <= count; i++) {
+            rows.add(new CouponTaskExcelService.InvalidRow(i, "v" + i));
+        }
+        return rows;
     }
 
     private static CouponTask parsingTask() {
