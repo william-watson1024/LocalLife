@@ -71,6 +71,10 @@ public class AdminAccountService {
      * 状态校验放在密码校验之后，只有知道密码的人才会看到「已被禁用」。
      */
     public LoginResult login(String username, String password) {
+        if (!StringUtils.hasText(password)) {
+            // 空密码直接按凭证错误处理：真实 BCrypt 对 null 会抛 IllegalArgumentException
+            throw new BizException(ResultCode.LOGIN_FAILED, "账号或密码错误");
+        }
         String loginName = username == null ? "" : username.trim();
         AdminUser admin = adminUserMapper.selectOne(
                 new LambdaQueryWrapper<AdminUser>().eq(AdminUser::getUsername, loginName));
@@ -139,7 +143,9 @@ public class AdminAccountService {
     /**
      * 新建管理员：username 3-32 且唯一，password 6-32，name 1-32，role 1-3。
      * 唯一键冲突（并发创建同名）也转成可读的业务错误，不把 500 抛给前端。
+     * insert 与回读在同一事务里，回读失败会回滚，不会留下“账号已建但接口报错”。
      */
+    @Transactional
     public AdminRow create(String username, String password, String name, Integer role) {
         String loginName = requireUsername(username);
         requirePassword(password);
@@ -190,8 +196,13 @@ public class AdminAccountService {
         }
         int newRole = role == null ? currentRole : role;
         int newStatus = status == null ? currentStatus : status;
-        requireRole(newRole);
-        requireStatus(newStatus);
+        // 只校验本次真正请求修改的字段：历史脏数据（DDL NOT NULL，正常不可达）不该拦住只改姓名
+        if (role != null) {
+            requireRole(role);
+        }
+        if (status != null) {
+            requireStatus(status);
+        }
 
         boolean roleChanged = newRole != currentRole;
         boolean statusChanged = newStatus != currentStatus;

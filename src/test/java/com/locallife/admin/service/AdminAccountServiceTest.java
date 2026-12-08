@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -188,16 +189,12 @@ class AdminAccountServiceTest {
     }
 
     @Test
-    @DisplayName("LG-7 password 为 null：原样交给 PasswordEncoder 判定，服务层不拦截（S2 当前契约）")
-    void loginPassesNullPasswordToEncoder() {
-        when(adminUserMapper.selectOne(any())).thenReturn(
-                admin(1L, "admin", "管理员", AdminUser.ROLE_SUPER, AdminUser.STATUS_ENABLED));
-        when(passwordEncoder.matches(null, "hash")).thenReturn(false);
-
+    @DisplayName("LG-7 password 为 null/空白：直接 LOGIN_FAILED，不查库不调 encoder")
+    void loginRejectsBlankPassword() {
         assertBizError(ResultCode.LOGIN_FAILED, "账号或密码错误", () -> service.login("admin", null));
+        assertBizError(ResultCode.LOGIN_FAILED, "账号或密码错误", () -> service.login("admin", "   "));
 
-        verify(passwordEncoder, times(1)).matches(null, "hash");
-        verifyNoInteractions(jwtUtil);
+        verifyNoInteractions(adminUserMapper, passwordEncoder, jwtUtil);
     }
 
     // ---------------------------------------------------------------- profile
@@ -542,6 +539,14 @@ class AdminAccountServiceTest {
         verify(adminUserMapper, times(1)).insert(any(AdminUser.class));
     }
 
+    @Test
+    @DisplayName("CR-8 create 带事务：insert 与回读可整体回滚")
+    void createIsTransactional() throws NoSuchMethodException {
+        assertTrue(AdminAccountService.class
+                .getMethod("create", String.class, String.class, String.class, Integer.class)
+                .isAnnotationPresent(Transactional.class));
+    }
+
     // ----------------------------------------------------------------- update
 
     @Test
@@ -615,6 +620,26 @@ class AdminAccountServiceTest {
 
         verifyNoInteractions(updatePolicy);
         verify(adminUserMapper, never()).updateById(any(AdminUser.class));
+    }
+
+    @Test
+    @DisplayName("UP-5 当前 role/status 为脏 null：只改姓名不再被参数校验拦住")
+    void updateIgnoresDirtyCurrentRoleAndStatus() {
+        AdminUser target = new AdminUser();
+        target.setId(2L);
+        target.setUsername("ops");
+        target.setName("旧名");
+        AdminUser updated = new AdminUser();
+        updated.setId(2L);
+        updated.setUsername("ops");
+        updated.setName("新名");
+        when(adminUserMapper.selectById(2L)).thenReturn(target, updated);
+        when(adminUserMapper.updateById(any(AdminUser.class))).thenReturn(1);
+
+        AdminAccountService.AdminRow result = service.update(1L, 2L, " 新名 ", null, null);
+
+        assertEquals(rowOf(updated), result);
+        verify(adminUserMapper, times(1)).updateById(any(AdminUser.class));
     }
 
     @ParameterizedTest(name = "policyMessage={0}")
