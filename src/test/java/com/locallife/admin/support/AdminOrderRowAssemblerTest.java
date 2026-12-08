@@ -118,6 +118,38 @@ class AdminOrderRowAssemblerTest {
         assertTrue(result.hasMore());
     }
 
+    @Test
+    @DisplayName("RA-5 非 11 位手机号：统一脱敏为 ***")
+    void assembleMasksAbnormalPhoneLengths() {
+        when(merchantNameLookup.lookup(anyCollection(), any())).thenReturn(Map.of(5L, "商家A"));
+        when(userLookup.byIds(anyCollection(), any())).thenReturn(Map.of(
+                7L, user(7L, "昵称A", "1234567"),
+                8L, user(8L, "昵称B", "123456789012")));
+
+        PageResult<AdminOrderService.AdminOrderRow> result = assembler.assemble(page(1, 20, 2, List.of(
+                index("NO1", 5L, 7L, "商品A"),
+                index("NO2", 5L, 8L, "商品B"))));
+
+        assertEquals("***", result.records().get(0).userPhoneMasked());
+        assertEquals("***", result.records().get(1).userPhoneMasked());
+    }
+
+    @Test
+    @DisplayName("RA-6 merchantId 为 null + 空 Map：不 NPE，merchantName=null")
+    void assembleHandlesNullMerchantIdWithEmptyMap() {
+        when(merchantNameLookup.lookup(anyCollection(), any())).thenReturn(Map.of());
+        when(userLookup.byIds(anyCollection(), any())).thenReturn(Map.of(
+                7L, user(7L, "昵称A", "13800138000")));
+
+        PageResult<AdminOrderService.AdminOrderRow> result =
+                assembler.assemble(page(1, 20, 1, List.of(index("NO1", null, 7L, "商品A"))));
+
+        AdminOrderService.AdminOrderRow row = result.records().get(0);
+        assertNull(row.merchantName());
+        assertEquals("NO1", row.orderNo());
+        assertEquals("昵称A", row.userNickname());
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void assertLookupInputs(List<AdminOrderIndex> expected) {

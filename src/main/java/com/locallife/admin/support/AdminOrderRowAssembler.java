@@ -40,10 +40,12 @@ public class AdminOrderRowAssembler {
     private AdminOrderRow toRow(AdminOrderIndex row, Map<Long, String> merchantNames,
                                 Map<Long, User> users) {
         User user = row.getUserId() == null ? null : users.get(row.getUserId());
+        String merchantName = row.getMerchantId() == null
+                ? null : merchantNames.get(row.getMerchantId());
         return new AdminOrderRow(
                 row.getOrderNo(),
                 row.getMerchantId(),
-                merchantNames.get(row.getMerchantId()),
+                merchantName,
                 row.getUserId(),
                 user == null ? null : user.getNickname(),
                 user == null ? null : AdminPhoneMask.of(user.getPhone()),

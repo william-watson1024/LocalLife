@@ -104,6 +104,10 @@ public class VerificationService {
      */
     @Transactional
     public Result verify(Long merchantId, Long staffId, String rawCode) {
+        if (staffId == null) {
+            // 核销记录 staff_id 是 NOT NULL；先给可读错误，不把数据库约束异常抛给前端
+            throw new BizException(ResultCode.PARAM_ERROR, "核销员工不能为空");
+        }
         String code = normalizeCode(rawCode);
 
         Order probe = findByVoucherCode(code);
@@ -177,7 +181,10 @@ public class VerificationService {
         record.setPayAmount(order.getPayAmount());
         record.setPaidAt(order.getPaidAt());
         try {
-            verificationMapper.insert(record);
+            if (verificationMapper.insert(record) != 1) {
+                // 0 行说明记录没写成：订单不能留在 60，交给事务回滚
+                throw new BizException(ResultCode.SYSTEM_ERROR, "核销记录写入失败");
+            }
         } catch (DuplicateKeyException e) {
             // 正常重复请求在锁后读到 60 时就已经返回了，走不到这里。
             // 能撞 uk_order 说明订单是 20 但核销记录已存在——数据不一致，

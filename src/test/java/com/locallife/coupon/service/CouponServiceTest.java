@@ -154,13 +154,30 @@ class CouponServiceTest {
     }
 
     @Test
-    @DisplayName("CS-6 扣减 0 行：BIZ_ERROR「sold out」，不限领/不写券/不发事件")
+    @DisplayName("CS-6 扣减 0 行且模板仍上架：BIZ_ERROR「sold out」，不写券不发事件")
     void receiveRejectsSoldOutTemplate() {
         when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(template(1, 1, 2, 3, null));
         when(templateMapper.deductIssuedCount(TEMPLATE_ID)).thenReturn(0);
 
         assertBizError(ResultCode.BIZ_ERROR, "sold out", () -> service.receive(USER_ID, TEMPLATE_ID));
 
+        verify(templateMapper, times(2)).selectById(TEMPLATE_ID);
+        verify(userCouponMapper, never()).selectCount(any());
+        verify(userCouponMapper, never()).insert(any(UserCoupon.class));
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    @DisplayName("CS-6b 扣减 0 行且复读发现已下架：BIZ_ERROR「该券已下架」，不写券")
+    void receiveRejectsTemplateTakenOffShelfDuringDeduct() {
+        CouponTemplate onShelf = template(1, 1, 2, 3, null);
+        CouponTemplate offShelf = template(0, 1, 2, 3, null);
+        when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(onShelf, offShelf);
+        when(templateMapper.deductIssuedCount(TEMPLATE_ID)).thenReturn(0);
+
+        assertBizError(ResultCode.BIZ_ERROR, "该券已下架", () -> service.receive(USER_ID, TEMPLATE_ID));
+
+        verify(templateMapper, times(2)).selectById(TEMPLATE_ID);
         verify(userCouponMapper, never()).selectCount(any());
         verify(userCouponMapper, never()).insert(any(UserCoupon.class));
         verifyNoInteractions(events);
@@ -285,22 +302,24 @@ class CouponServiceTest {
     }
 
     @Test
-    @DisplayName("CS-14 validDays 为 null：LocalDateTime.plusDays 拆箱 NPE，不写券不发事件")
-    void receiveFailsWhenValidDaysNull() {
+    @DisplayName("CS-14 validDays 为 null：兜底 1 天，仍正常写券并发事件")
+    void receiveDefaultsNullValidDaysToOneDay() {
         CouponTemplate template = template(1, 1, 2, null, null);
-        when(templateMapper.selectById(TEMPLATE_ID)).thenReturn(template);
-        when(templateMapper.deductIssuedCount(TEMPLATE_ID)).thenReturn(1);
-        when(userCouponMapper.selectCount(any())).thenReturn(0L);
+        stubHappyPath(template);
 
-        assertThrows(NullPointerException.class, () -> service.receive(USER_ID, TEMPLATE_ID));
+        LocalDateTime before = LocalDateTime.now();
+        UserCoupon coupon = service.receive(USER_ID, TEMPLATE_ID);
+        LocalDateTime after = LocalDateTime.now();
 
-        verify(userCouponMapper, never()).insert(any(UserCoupon.class));
-        verifyNoInteractions(events);
+        assertFalse(coupon.getExpireAt().isBefore(before.plusDays(1)));
+        assertFalse(coupon.getExpireAt().isAfter(after.plusDays(1)));
+        verify(userCouponMapper, times(1)).insert(any(UserCoupon.class));
+        captureIssuedEvent(USER_ID, 100L, TEMPLATE_ID, TITLE);
     }
 
     @Test
-    @DisplayName("CS-15 validDays=0：不校验，expireAt≈now，正常写券")
-    void receiveAllowsZeroValidDays() {
+    @DisplayName("CS-15 validDays=0：兜底 1 天，expireAt≈now+1 天，正常写券")
+    void receiveDefaultsZeroValidDaysToOneDay() {
         CouponTemplate template = template(1, 1, 2, 0, null);
         stubHappyPath(template);
 
@@ -308,8 +327,8 @@ class CouponServiceTest {
         UserCoupon coupon = service.receive(USER_ID, TEMPLATE_ID);
         LocalDateTime after = LocalDateTime.now();
 
-        assertFalse(coupon.getExpireAt().isBefore(before));
-        assertFalse(coupon.getExpireAt().isAfter(after));
+        assertFalse(coupon.getExpireAt().isBefore(before.plusDays(1)));
+        assertFalse(coupon.getExpireAt().isAfter(after.plusDays(1)));
         verify(userCouponMapper, times(1)).insert(any(UserCoupon.class));
         captureIssuedEvent(USER_ID, 100L, TEMPLATE_ID, TITLE);
     }

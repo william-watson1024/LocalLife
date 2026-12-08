@@ -28,7 +28,6 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -423,8 +422,8 @@ class VerificationServiceTest {
     }
 
     @Test
-    @DisplayName("V-13 核销记录 insert 返回 0：当前契约忽略返回值，仍置 60 并发两条事件（S3）")
-    void verifyIgnoresZeroInsertResult() {
+    @DisplayName("V-13 核销记录 insert 返回 0：SYSTEM_ERROR「核销记录写入失败」，不发事件")
+    void verifyRejectsZeroInsertResult() {
         Order order = order(Order.PAID);
         when(voucherRouteMapper.find(VOUCHER_CODE)).thenReturn(route());
         when(orderMapper.selectByOrderNo(USER_ID, ORDER_NO)).thenReturn(order);
@@ -432,34 +431,22 @@ class VerificationServiceTest {
         when(orderMapper.update(isNull(), any())).thenReturn(1);
         when(verificationMapper.insert(any(OrderVerification.class))).thenReturn(0);
 
-        VerificationService.Result result = service.verify(MERCHANT_ID, STAFF_ID, VOUCHER_CODE);
+        assertBizError(ResultCode.SYSTEM_ERROR, "核销记录写入失败",
+                () -> service.verify(MERCHANT_ID, STAFF_ID, VOUCHER_CODE));
 
-        assertEquals(Integer.valueOf(Order.VERIFIED), result.status());
-        assertFalse(result.alreadyVerified());
-        ArgumentCaptor<OrderVerification> recordCaptor = ArgumentCaptor.forClass(OrderVerification.class);
-        verify(verificationMapper, times(1)).insert(recordCaptor.capture());
-        assertNull(recordCaptor.getValue().getId());
-        assertEquals(2, captureEvents(2).size());
+        verify(verificationMapper, times(1)).insert(any(OrderVerification.class));
+        verify(merchantNotifications, never()).notifyVerifyConflict(any(), any());
+        verifyNoInteractions(events);
     }
 
     @Test
-    @DisplayName("V-14 staffId 为 null：服务不校验，DB 约束异常原样传播（S2 当前契约）")
-    void verifyPropagatesDatabaseConstraintForNullStaffId() {
-        Order order = order(Order.PAID);
-        when(voucherRouteMapper.find(VOUCHER_CODE)).thenReturn(route());
-        when(orderMapper.selectByOrderNo(USER_ID, ORDER_NO)).thenReturn(order);
-        when(orderMapper.selectByOrderNoForUpdate(USER_ID, ORDER_NO)).thenReturn(order);
-        when(orderMapper.update(isNull(), any())).thenReturn(1);
-        DataIntegrityViolationException failure =
-                new DataIntegrityViolationException("staff_id cannot be null");
-        when(verificationMapper.insert(any(OrderVerification.class))).thenThrow(failure);
-
-        DataIntegrityViolationException thrown = assertThrows(DataIntegrityViolationException.class,
+    @DisplayName("V-14 staffId 为 null：PARAM_ERROR「核销员工不能为空」，不查库")
+    void verifyRejectsNullStaffId() {
+        assertBizError(ResultCode.PARAM_ERROR, "核销员工不能为空",
                 () -> service.verify(MERCHANT_ID, null, VOUCHER_CODE));
 
-        assertSame(failure, thrown);
-        verify(merchantNotifications, never()).notifyVerifyConflict(any(), any());
-        verifyNoInteractions(events);
+        verifyNoInteractions(orderMapper, voucherRouteMapper, verificationMapper,
+                merchantNotifications, events);
     }
 
     // ------------------------------------------------------------------- today

@@ -11,9 +11,9 @@ public final class AdminPhoneMask {
 
     private AdminPhoneMask() {}
 
-    /** 138****8000；空值/异常长度返回 ***。 */
+    /** 138****8000；空值或非 11 位号码返回 ***。 */
     public static String of(String phone) {
-        if (phone == null || phone.length() < 7) {
+        if (phone == null || phone.length() != 11) {
             return "***";
         }
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
