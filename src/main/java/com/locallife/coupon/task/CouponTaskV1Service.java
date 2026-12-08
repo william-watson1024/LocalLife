@@ -117,13 +117,15 @@ public class CouponTaskV1Service {
     /** 断点之前的行只补进重读集合；同一个人在本次执行里只处理一次。 */
     private static boolean shouldSkip(V1Execution run, CouponTaskExcelService.Row row) {
         if (row.rowNo() < run.startRow) {
+            // 断点之前的行也要进 seen：同一 userId 在断点后再次出现时不再处理
+            run.seen.add(row.userId());
             return true;
         }
         run.lastRow = row.rowNo();
         return !run.seen.add(row.userId());
     }
 
-    /** 每 100 行查一次任务状态；查询成本摊薄，取消能在一个批次内生效。 */
+    /** 每 100 行查一次任务状态：已接受“取消最坏延迟 100 行”，换取更少的 DB 点查。 */
     private boolean isCancelled(Long taskId, int rowNo) {
         if (rowNo % 100 != 0) {
             return false;
@@ -182,18 +184,24 @@ public class CouponTaskV1Service {
         UserCoupon coupon = buildCoupon(task, run.template, userId);
         try {
             userCouponMapper.insert(coupon);
-            // V1 是逐条 autocommit，上一条已经落库；通知失败只记日志，不影响计数
-            couponNotifications.pushReceived(userId, coupon.getId(),
-                    run.template.getId(), run.template.getTitle());
-            run.success++;
         } catch (DuplicateKeyException e) {
             // 同一 root 已经发过：把刚预扣的库存退回去，按成功处理
             returnIssuedStock(run);
             run.success++;
+            return;
         } catch (RuntimeException e) {
             returnIssuedStock(run);
             run.failed++;
             log.warn("[定向发券V1] 单用户发券失败 taskId={} userId={}", task.getId(), userId, e);
+            return;
+        }
+        run.success++;
+        // 通知是旁路：券已落库，通知失败只记日志，不能回补库存或改计数
+        try {
+            couponNotifications.pushReceived(userId, coupon.getId(),
+                    run.template.getId(), run.template.getTitle());
+        } catch (RuntimeException e) {
+            log.warn("[定向发券V1] 券到账通知失败 taskId={} userId={}", task.getId(), userId, e);
         }
         run.cost[5] += System.nanoTime() - t;
     }
