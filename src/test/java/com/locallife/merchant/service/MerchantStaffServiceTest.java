@@ -190,14 +190,14 @@ class MerchantStaffServiceTest {
     }
 
     @Test
-    @DisplayName("CR-3 唯一键并发兜底：DataIntegrityViolationException 转「该手机号已被使用」，不回读")
-    void createTranslatesUniqueKeyViolation() {
+    @DisplayName("CR-3 完整性异常兜底：非手机号冲突统一「数据冲突，请检查填写内容」")
+    void createTranslatesIntegrityViolationToGenericConflict() {
         when(staffMapper.selectCount(any())).thenReturn(0L);
         when(passwordEncoder.encode("secret1")).thenReturn("hash");
         doThrow(new DataIntegrityViolationException("uk_phone"))
                 .when(staffMapper).insert(any(MerchantStaff.class));
 
-        assertBizError(ResultCode.BIZ_ERROR, "该手机号已被使用",
+        assertBizError(ResultCode.BIZ_ERROR, "数据冲突，请检查填写内容",
                 () -> service.create(MERCHANT_ID, createRequest("13800138000", "张三")));
 
         verify(staffMapper, never()).selectById(any());
@@ -229,14 +229,14 @@ class MerchantStaffServiceTest {
     }
 
     @Test
-    @DisplayName("CR-6 非手机号完整性异常：宽口径 catch 仍转「该手机号已被使用」（S1 当前契约）")
-    void createMapsAnyIntegrityViolationToPhoneConflict() {
+    @DisplayName("CR-6 非手机号完整性异常：不再误报手机号，统一数据冲突文案")
+    void createMapsAnyIntegrityViolationToGenericConflict() {
         when(staffMapper.selectCount(any())).thenReturn(0L);
         when(passwordEncoder.encode("secret1")).thenReturn("hash");
         doThrow(new DataIntegrityViolationException("role cannot be null"))
                 .when(staffMapper).insert(any(MerchantStaff.class));
 
-        assertBizError(ResultCode.BIZ_ERROR, "该手机号已被使用",
+        assertBizError(ResultCode.BIZ_ERROR, "数据冲突，请检查填写内容",
                 () -> service.create(MERCHANT_ID, createRequest("13800138000", "张三")));
     }
 
@@ -343,18 +343,17 @@ class MerchantStaffServiceTest {
     }
 
     @Test
-    @DisplayName("UP-4b 店长给自己传相同的 role/status：允许继续更新，不误报“修改自己”")
-    void updateAllowsSelfWhenRoleAndStatusUnchanged() {
+    @DisplayName("UP-4b 店长给自己传相同的 role/status：视为无改动，不写库不误报")
+    void updateSkipsWhenSubmittedValuesUnchanged() {
         MerchantStaff target = owner(1L, MERCHANT_ID);
-        MerchantStaff updated = owner(1L, MERCHANT_ID);
-        when(staffMapper.selectById(1L)).thenReturn(target, updated);
-        when(staffMapper.updateById(any(MerchantStaff.class))).thenReturn(1);
+        when(staffMapper.selectById(1L)).thenReturn(target);
 
         MerchantStaffService.StaffRow row = service.update(MERCHANT_ID, 1L, 1L,
                 new MerchantStaffService.UpdateStaffRequest(null, MerchantStaff.ROLE_OWNER, MerchantStaff.ENABLED));
 
-        assertEquals(rowOf(updated), row);
-        verify(staffMapper, times(1)).updateById(any(MerchantStaff.class));
+        assertEquals(rowOf(target), row);
+        verify(staffMapper, times(1)).selectById(1L);
+        verify(staffMapper, never()).updateById(any(MerchantStaff.class));
         verify(staffMapper, never()).selectCount(any());
     }
 
@@ -374,6 +373,24 @@ class MerchantStaffServiceTest {
 
         verify(staffMapper, times(2)).selectCount(any());
         verify(staffMapper, never()).updateById(any(MerchantStaff.class));
+    }
+
+    @Test
+    @DisplayName("UP-5b 目标已是禁用店长：降级/禁用不再触发最后店长保护")
+    void updateAllowsDemotingDisabledOwner() {
+        MerchantStaff disabledOwner = staff(1L, MERCHANT_ID, "店长", "13800000001",
+                MerchantStaff.ROLE_OWNER, MerchantStaff.DISABLED);
+        MerchantStaff updated = staff(1L, MERCHANT_ID, "店长", "13800000001",
+                MerchantStaff.ROLE_STAFF, MerchantStaff.DISABLED);
+        when(staffMapper.selectById(1L)).thenReturn(disabledOwner, updated);
+        when(staffMapper.updateById(any(MerchantStaff.class))).thenReturn(1);
+
+        MerchantStaffService.StaffRow row = service.update(MERCHANT_ID, 9L, 1L,
+                new MerchantStaffService.UpdateStaffRequest(null, MerchantStaff.ROLE_STAFF, null));
+
+        assertEquals(rowOf(updated), row);
+        verify(staffMapper, never()).selectCount(any());
+        verify(staffMapper, times(1)).updateById(any(MerchantStaff.class));
     }
 
     @Test
