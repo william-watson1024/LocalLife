@@ -35,7 +35,7 @@ public class CouponTaskFollowUpService {
     private final CouponTaskPublisher publisher;
     private final CouponTaskProperties properties;
 
-    /** 由原任务派生一个新任务的入参；retryMode/suffix/admin 决定这次是哪种续传。 */
+    /** 由原任务派生一个新任务的入参；retryMode/suffix 决定这次是哪种续传。 */
     private record ResumeSpec(
             CouponTask parent,
             Long merchantId,
@@ -43,7 +43,8 @@ public class CouponTaskFollowUpService {
             int startRow,
             String retryMode,
             String suffix,
-            boolean admin) {}
+            Integer resumeFromBatch,
+            Long createdBy) {}
 
     public CouponTask continueTask(Long merchantId, Long staffId, Long parentId) {
         CouponTask parent = taskService.detail(merchantId, parentId);
@@ -59,7 +60,7 @@ public class CouponTaskFollowUpService {
             nextRow = Math.max(startRow, Math.min(nextRow, earliest));
         }
         return createFromRow(new ResumeSpec(parent, merchantId, staffId, nextRow,
-                CouponTask.RETRY_CONTINUE, "继续发放", false));
+                CouponTask.RETRY_CONTINUE, "继续发放", null, staffId));
     }
 
     public CouponTask retryFailed(Long merchantId, Long staffId, Long parentId) {
@@ -67,12 +68,18 @@ public class CouponTaskFollowUpService {
         if (taskService.isV1()) {
             throw new BizException(ResultCode.BIZ_ERROR, "V1 不支持失败重试");
         }
+        int maxRows = properties.getMaxUsers();
         List<CouponTaskFail> fails = failMapper.selectList(new LambdaQueryWrapper<CouponTaskFail>()
                 .eq(CouponTaskFail::getTaskId, parentId)
                 .eq(CouponTaskFail::getStatus, CouponTaskFail.OPEN)
                 .isNotNull(CouponTaskFail::getUserId)
                 .orderByAsc(CouponTaskFail::getId)
-                .last("LIMIT " + properties.getMaxUsers()));
+                .last("LIMIT " + (maxRows + 1)));
+        if (fails.size() > maxRows) {
+            // 宁可拒绝也不静默丢弃：超出部分仍是 OPEN，运营需要分批重试
+            throw new BizException(ResultCode.BIZ_ERROR,
+                    "失败用户过多，单次最多重试 " + maxRows + " 条，请分批重试");
+        }
         if (fails.isEmpty()) {
             throw new BizException(ResultCode.BIZ_ERROR, "没有可重试的失败用户");
         }
@@ -104,17 +111,13 @@ public class CouponTaskFollowUpService {
     public CouponTask adminResume(Long parentId, Integer fromRow, Integer fromBatch, Long adminUserId) {
         CouponTask parent = taskMapper.selectById(parentId);
         if (parent == null) throw new BizException(ResultCode.NOT_FOUND, "发券任务不存在");
-        if (parent.getStatus() == null || parent.getStatus() == CouponTask.SUCCESS
-                || parent.getStatus() == CouponTask.RUNNING) {
+        if (parent.getStatus() == null || parent.getStatus() != CouponTask.INTERRUPTED) {
+            // 与“继续发放”同一口径：只有已中断的任务才允许定点续传
             throw new BizException(ResultCode.BIZ_ERROR, "当前状态不能定点续传");
         }
         int row = resolveResumeRow(parent, fromBatch, fromRow);
-        CouponTask child = createFromRow(new ResumeSpec(parent, parent.getMerchantId(), null, row,
-                CouponTask.RETRY_RESUME, "定点续传", true));
-        child.setResumeFromBatch(fromBatch);
-        child.setCreatedBy(adminUserId);
-        taskMapper.updateById(child);
-        return child;
+        return createFromRow(new ResumeSpec(parent, parent.getMerchantId(), null, row,
+                CouponTask.RETRY_RESUME, "定点续传", fromBatch, adminUserId));
     }
 
     /**
@@ -156,8 +159,10 @@ public class CouponTaskFollowUpService {
         child.setInvalidRows(scan.invalidRows());
         child.setRetryMode(spec.retryMode());
         child.setResumeFromRow(spec.startRow());
+        child.setResumeFromBatch(spec.resumeFromBatch());
         child.setTitle(trimTitle(spec.parent().getTitle() + " " + spec.suffix()));
-        if (!spec.admin()) child.setCreatedBy(spec.staffId());
+        // 创建人、续传批次在 insert 前就确定，避免 insert 后再 update 造成非原子状态
+        child.setCreatedBy(spec.createdBy());
         insertAndPublish(child, null);
         return child;
     }

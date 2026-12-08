@@ -12,6 +12,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -33,12 +34,14 @@ import java.util.Objects;
  * 最后一个店长的保护在更新时做：禁用/降级店长前先数本店还有没有其他启用店长，
  * 没有就拒绝，避免把店铺管理权限锁死。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MerchantStaffService {
 
     private static final String STAFF_NOT_FOUND = "员工不存在";
     private static final String PHONE_TAKEN = "该手机号已被使用";
+    private static final String DATA_CONFLICT = "数据冲突，请检查填写内容";
     private static final String LAST_OWNER = "店铺至少需要保留一名店长";
 
     private final MerchantStaffMapper staffMapper;
@@ -109,8 +112,9 @@ public class MerchantStaffService {
         try {
             staffMapper.insert(staff);
         } catch (DataIntegrityViolationException e) {
-            // uk_phone 兜底：并发新增同一手机号时，转成和查重完全相同的提示
-            throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
+            // 完整性异常不一定是手机号唯一键（也可能是字段超长/空值），不能都报“手机号已被使用”
+            log.warn("[商家员工] 新增员工数据完整性冲突 merchantId={} phone={}", merchantId, phone, e);
+            throw new BizException(ResultCode.BIZ_ERROR, DATA_CONFLICT);
         }
         return toRow(staff);
     }
@@ -132,7 +136,7 @@ public class MerchantStaffService {
         requireAnotherOwnerRemains(merchantId, target, newRole, newStatus);
 
         // 没有任何改动就不写库，省掉一次无意义的 UPDATE
-        if (isNoChange(name, newRole, newStatus)) {
+        if (isNoChange(target, name, newRole, newStatus)) {
             return toRow(target);
         }
 
@@ -182,16 +186,24 @@ public class MerchantStaffService {
         }
     }
 
-    /** 本次修改是否会让目标员工不再是「启用状态的店长」。 */
+    /** 本次修改是否会让一个「当前启用的店长」不再是启用店长。 */
     private static boolean isLosingOwner(MerchantStaff target, Integer newRole, Integer newStatus) {
-        return target.getRole() != null
-                && target.getRole() == MerchantStaff.ROLE_OWNER
-                && ((newRole != null && newRole != MerchantStaff.ROLE_OWNER)
-                    || (newStatus != null && newStatus == MerchantStaff.DISABLED));
+        if (target.getRole() == null || target.getRole() != MerchantStaff.ROLE_OWNER
+                || target.getStatus() == null || target.getStatus() != MerchantStaff.ENABLED) {
+            // 目标本来就不是启用店长，降级/禁用不会减少可用店长数量
+            return false;
+        }
+        return (newRole != null && newRole != MerchantStaff.ROLE_OWNER)
+                || (newStatus != null && newStatus == MerchantStaff.DISABLED);
     }
 
-    private static boolean isNoChange(String name, Integer newRole, Integer newStatus) {
-        return name == null && newRole == null && newStatus == null;
+    /** 三个字段都没传，或传的值与当前值一致，都视为“没有改动”。 */
+    private static boolean isNoChange(MerchantStaff target, String name,
+                                      Integer newRole, Integer newStatus) {
+        boolean nameSame = name == null || name.equals(target.getName());
+        boolean roleSame = newRole == null || newRole.equals(target.getRole());
+        boolean statusSame = newStatus == null || newStatus.equals(target.getStatus());
+        return nameSame && roleSame && statusSame;
     }
 
     private static MerchantStaff buildPatch(Long id, String name, Integer role, Integer status) {
