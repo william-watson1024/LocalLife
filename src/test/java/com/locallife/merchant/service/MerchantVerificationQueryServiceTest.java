@@ -259,7 +259,7 @@ class MerchantVerificationQueryServiceTest {
     }
 
     @Test
-    @Disabled("疑似存量Bug，见 1110")
+    @Disabled("数据层死路径（schema.sql 中 merchant_verification.staff_id BIGINT NOT NULL），见 1110")
     @DisplayName("S-2 staffId 全为 null：不查库、两行 staffName=null（现状：Map.of().get(null) 抛 NPE）")
     void verificationsSkipsStaffLookupWhenAllNull() {
         when(verificationMapper.selectPage(any(), any())).thenReturn(page(1, 20, 2,

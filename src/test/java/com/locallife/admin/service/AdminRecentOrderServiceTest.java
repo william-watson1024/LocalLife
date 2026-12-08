@@ -210,7 +210,7 @@ class AdminRecentOrderServiceTest {
     }
 
     @Test
-    @Disabled("疑似存量Bug，见 1110")
+    @Disabled("数据层死路径（schema.sql 中 merchant_order.merchant_id BIGINT NOT NULL），见 1110")
     @DisplayName("M-4 merchantId 为 null：规格期望 name=null，现状 Map.of().get(null) 抛 NPE")
     void toleratesNullMerchantId() {
         when(merchantOrderMapper.selectList(any())).thenReturn(List.of(order(ORDER_NO, null)));
