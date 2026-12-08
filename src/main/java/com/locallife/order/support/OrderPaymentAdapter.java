@@ -84,9 +84,10 @@ public class OrderPaymentAdapter implements OrderPaymentPort {
         }
 
         markCouponUsed(order);
-        // 条件更新不会回填实体，给读模型事件补上提交后的状态与支付时间
+        // 条件更新不会回填实体，给读模型事件补上提交后的状态、支付时间与本次券码
         order.setStatus(OrderStatuses.PAID);
         order.setPaidAt(paidAt);
+        order.setVoucherCode(voucherCode);
         events.publishEvent(MerchantOrderEvent.paid(order));
         return new PaidResult(true, null);
     }
@@ -119,10 +120,12 @@ public class OrderPaymentAdapter implements OrderPaymentPort {
         }
         // 条件更新不会回填实体：给读模型事件补上 70
         order.setStatus(OrderStatuses.REFUNDING);
-        events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
-        events.publishEvent(new AfterSaleSubmittedEvent(
+        // 先把两个事件都构造好再发布：refund 为空时在发布前就失败，避免只发出一个事件
+        AfterSaleSubmittedEvent submittedEvent = new AfterSaleSubmittedEvent(
                 snapshot.orderNo(), order.getUserId(), order.getMerchantId(),
-                refund.id(), reasonCode, reasonText));
+                refund.id(), reasonCode, reasonText);
+        events.publishEvent(MerchantOrderEvent.refundApplied(order, refund));
+        events.publishEvent(submittedEvent);
     }
 
     @Override
@@ -195,7 +198,12 @@ public class OrderPaymentAdapter implements OrderPaymentPort {
 
     @Override
     public void publishRefundSettled(String orderNo, RefundSnapshot refund) {
-        events.publishEvent(MerchantOrderEvent.refundSettled(null, refund));
+        if (refund == null) {
+            throw new NullPointerException("refund");
+        }
+        // 形参是权威单号；调用方没给时才回落到退款单自身的单号
+        String no = orderNo == null || orderNo.isBlank() ? refund.orderNo() : orderNo;
+        events.publishEvent(new MerchantOrderEvent(no, null, refund, MerchantOrderEvent.Type.REFUND_SETTLED));
     }
 
     /** 订单收下了，抵扣券才算真正用掉：1 已锁定 → 2 已使用。 */
