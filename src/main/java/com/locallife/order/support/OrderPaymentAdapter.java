@@ -70,6 +70,10 @@ public class OrderPaymentAdapter implements OrderPaymentPort {
         if (order == null) {
             return new PaidResult(false, null);
         }
+        if (order.getStatus() == null || order.getStatus() != OrderStatuses.WAIT_PAY) {
+            // 非待支付不再占号：迟到/重复回调不消耗核销码
+            return new PaidResult(false, toSnapshot(order));
+        }
         String voucherCode = voucherService.reserve(order);
         int rows = orderMapper.update(null, new LambdaUpdateWrapper<Order>()
                 .eq(Order::getUserId, order.getUserId())
@@ -79,6 +83,8 @@ public class OrderPaymentAdapter implements OrderPaymentPort {
                 .set(Order::getPaidAt, paidAt)
                 .set(Order::getVoucherCode, voucherCode));
         if (rows == 0) {
+            // 订单没写成：尽力收回本次占的号；异常路径无法判断是否已提交，不删除
+            voucherService.release(voucherCode);
             Order current = orderMapper.selectByOrderNoForUpdate(snapshot.userId(), snapshot.orderNo());
             return new PaidResult(false, toSnapshot(current));
         }

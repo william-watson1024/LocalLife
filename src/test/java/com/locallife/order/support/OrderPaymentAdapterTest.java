@@ -357,6 +357,7 @@ class OrderPaymentAdapterTest {
                 () -> assertEquals(ORDER_NO, result.current().orderNo()));
         verify(orderMapper, times(2)).selectByOrderNoForUpdate(USER_ID, ORDER_NO);
         verify(orderMapper, times(1)).update(isNull(), any());
+        verify(voucherService, times(1)).release(VOUCHER_CODE);
         verify(userCouponMapper, never()).markUsed(anyString(), any());
         verifyNoInteractions(events);
     }
@@ -373,6 +374,22 @@ class OrderPaymentAdapterTest {
                 () -> assertNull(result.current()));
         verify(orderMapper, never()).update(any(), any());
         verifyNoInteractions(voucherService, userCouponMapper, events);
+    }
+
+    @Test
+    @DisplayName("锁到的订单已不是待支付：不占号、不更新，直接返回当前快照")
+    void markPaidSkipsReserveWhenOrderNoLongerWaitPay() {
+        Order closed = order(100L, USER_ID, OrderStatuses.TIMEOUT_CLOSED);
+        when(orderMapper.selectByOrderNoForUpdate(USER_ID, ORDER_NO)).thenReturn(closed);
+
+        PaidResult result = adapter.markPaid(paySnapshot(), PAID_AT);
+
+        assertAll(
+                () -> assertFalse(result.paid()),
+                () -> assertEquals(OrderStatuses.TIMEOUT_CLOSED, result.current().status()));
+        verifyNoInteractions(voucherService);
+        verify(orderMapper, never()).update(any(), any());
+        verifyNoInteractions(userCouponMapper, events);
     }
 
     @Test
@@ -396,6 +413,7 @@ class OrderPaymentAdapterTest {
                 () -> assertFalse(result.paid()),
                 () -> assertNull(result.current()));
         verify(orderMapper, times(2)).selectByOrderNoForUpdate(USER_ID, ORDER_NO);
+        verify(voucherService, times(1)).release(VOUCHER_CODE);
     }
 
     @Test
