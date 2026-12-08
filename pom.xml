@@ -27,6 +27,8 @@
         <pmd.plugin.version>3.28.0</pmd.plugin.version>
         <!-- 架构门禁：ArchUnit 1.3.0 对齐 Spring Boot 3.3.5 的 JUnit Platform 1.10.x -->
         <archunit.version>1.3.0</archunit.version>
+        <!-- 覆盖率报告：0.8.11+ 才支持 Java 21 字节码 -->
+        <jacoco.version>0.8.13</jacoco.version>
     </properties>
 
     <dependencies>
@@ -158,6 +160,28 @@
                                 <arg>-Werror</arg>
                             </compilerArgs>
                         </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 覆盖率报告：mvn test 后生成 target/site/jacoco，只做定位缺口，不作提交门槛 -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>jacoco-prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>jacoco-report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
                     </execution>
                 </executions>
             </plugin>
