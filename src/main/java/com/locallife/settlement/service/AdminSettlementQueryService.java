@@ -35,6 +35,8 @@ public class AdminSettlementQueryService {
 
     /** 异步导出单页上限：配置写成很大的值也不会一次把内存打满。 */
     private static final int MAX_EXPORT_BATCH = 5000;
+    /** 同步导出最多返回的账单行数；超过后提示改用异步导出。 */
+    private static final int MAX_EXPORT_ROWS = 10000;
 
     private final MerchantSettlementMapper settlementMapper;
     private final MerchantNameLookup merchantNameLookup;
@@ -67,7 +69,7 @@ public class AdminSettlementQueryService {
         Map<Long, String> merchantNames =
                 merchantNameLookup.lookup(result.getRecords(), MerchantSettlement::getMerchantId);
         return PageResults.map(result,
-                row -> toAdminRow(row, merchantNames.get(row.getMerchantId())));
+                row -> toAdminRow(row, merchantName(merchantNames, row.getMerchantId())));
     }
 
     /**
@@ -81,11 +83,16 @@ public class AdminSettlementQueryService {
                                                     LocalDate periodDate) {
         requireStatus(status);
         List<MerchantSettlement> rows = settlementMapper.selectList(
-                adminFilter(merchantId, status, periodDate));
+                adminFilter(merchantId, status, periodDate)
+                        .last("LIMIT " + (MAX_EXPORT_ROWS + 1)));
+        if (rows.size() > MAX_EXPORT_ROWS) {
+            throw new BizException(ResultCode.BIZ_ERROR,
+                    "导出数据超过 " + MAX_EXPORT_ROWS + " 条，请使用异步导出");
+        }
         Map<Long, String> merchantNames =
                 merchantNameLookup.lookup(rows, MerchantSettlement::getMerchantId);
         return rows.stream()
-                .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
+                .map(row -> toAdminRow(row, merchantName(merchantNames, row.getMerchantId())))
                 .toList();
     }
 
@@ -102,6 +109,9 @@ public class AdminSettlementQueryService {
      */
     public List<AdminSettlementRow> adminExportBatch(SettlementExportQuery query) {
         requireStatus(query.status());
+        if ((query.beforePeriodDate() == null) != (query.beforeId() == null)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "导出游标必须同时包含日期和 id");
+        }
         int size = Math.max(1, Math.min(query.limit(), MAX_EXPORT_BATCH));
         LambdaQueryWrapper<MerchantSettlement> wrapper =
                 adminFilter(query.merchantId(), query.status(), query.periodDate());
@@ -117,7 +127,7 @@ public class AdminSettlementQueryService {
         Map<Long, String> merchantNames =
                 merchantNameLookup.lookup(rows, MerchantSettlement::getMerchantId);
         return rows.stream()
-                .map(row -> toAdminRow(row, merchantNames.get(row.getMerchantId())))
+                .map(row -> toAdminRow(row, merchantName(merchantNames, row.getMerchantId())))
                 .toList();
     }
 
@@ -130,6 +140,15 @@ public class AdminSettlementQueryService {
                 .eq(periodDate != null, MerchantSettlement::getPeriodDate, periodDate)
                 .orderByDesc(MerchantSettlement::getPeriodDate)
                 .orderByDesc(MerchantSettlement::getId);
+    }
+
+    /** 商家名缺失时用可读占位，避免管理端列表出现空白；null merchantId 保持 null。 */
+    private static String merchantName(Map<Long, String> merchantNames, Long merchantId) {
+        if (merchantId == null) {
+            return null;
+        }
+        String name = merchantNames.get(merchantId);
+        return name != null ? name : "商家 #" + merchantId;
     }
 
     private AdminSettlementRow toAdminRow(MerchantSettlement row, String merchantName) {

@@ -158,8 +158,8 @@ class AdminSettlementQueryServiceTest {
     }
 
     @Test
-    @DisplayName("AL-5 商家名缺失：行仍返回，merchantName=null，不抛异常")
-    void adminListKeepsNullMerchantName() {
+    @DisplayName("AL-5 商家名缺失：回填「商家 #<merchantId>」，不抛异常")
+    void adminListFallsBackToMerchantIdPlaceholder() {
         MerchantSettlement row = settlement(1L, MERCHANT_ID, 0);
         when(settlementMapper.selectPage(any(), any())).thenReturn(page(1, 20, 1, List.of(row)));
         when(merchantNameLookup.lookup(anyCollection(), any())).thenReturn(Map.of());
@@ -167,7 +167,7 @@ class AdminSettlementQueryServiceTest {
         PageResult<AdminSettlementQueryService.AdminSettlementRow> result =
                 service.adminList(null, null, null, pageQuery("1", "20"));
 
-        assertEquals(List.of(row(row, null)), result.records());
+        assertEquals(List.of(row(row, "商家 #5")), result.records());
     }
 
     @Test
@@ -205,7 +205,7 @@ class AdminSettlementQueryServiceTest {
     // ---------------------------------------------------------- adminExportRows
 
     @Test
-    @DisplayName("AE-1 正常全量：两行映射完整、排序一致、不存在 LIMIT")
+    @DisplayName("AE-1 正常全量：两行映射完整、排序一致、LIMIT 10001")
     void adminExportRowsReturnsAllRows() {
         MerchantSettlement first = settlement(1L, MERCHANT_ID, 0);
         MerchantSettlement second = settlement(2L, 6L, 1);
@@ -222,7 +222,7 @@ class AdminSettlementQueryServiceTest {
         String where = detailOf(wrapperCaptor.getValue()).getSqlSegment().toUpperCase();
         assertTrue(where.contains("ORDER BY PERIOD_DATE DESC"));
         assertTrue(where.contains("ID DESC"));
-        assertFalse(where.contains("LIMIT"));
+        assertTrue(where.endsWith("LIMIT 10001"));
         assertLookupRows(List.of(first, second));
     }
 
@@ -245,6 +245,7 @@ class AdminSettlementQueryServiceTest {
         assertTrue(where.contains("merchant_id"));
         assertTrue(where.contains("status"));
         assertTrue(where.contains("period_date"));
+        assertTrue(where.toUpperCase().endsWith("LIMIT 10001"));
         assertEquals(3, params.size());
         assertTrue(params.containsValue(MERCHANT_ID));
         assertTrue(params.containsValue(1));
@@ -274,13 +275,27 @@ class AdminSettlementQueryServiceTest {
     }
 
     @Test
-    @DisplayName("AE-5 商家名缺失：行返回、merchantName=null，不报错")
-    void adminExportRowsKeepsNullMerchantName() {
+    @DisplayName("AE-5 商家名缺失：回填「商家 #<merchantId>」")
+    void adminExportRowsFallsBackToMerchantIdPlaceholder() {
         MerchantSettlement row = settlement(1L, MERCHANT_ID, 0);
         when(settlementMapper.selectList(any())).thenReturn(List.of(row));
         when(merchantNameLookup.lookup(anyCollection(), any())).thenReturn(Map.of());
 
-        assertEquals(List.of(row(row, null)), service.adminExportRows(null, null, null));
+        assertEquals(List.of(row(row, "商家 #5")), service.adminExportRows(null, null, null));
+    }
+
+    @Test
+    @DisplayName("AE-6 超过 10000 行：BIZ_ERROR「导出数据超过 10000 条，请使用异步导出」，不回填")
+    void adminExportRowsRejectsOversizedResult() {
+        List<MerchantSettlement> rows = java.util.stream.IntStream.rangeClosed(1, 10001)
+                .mapToObj(i -> settlement(i, MERCHANT_ID, 0))
+                .toList();
+        when(settlementMapper.selectList(any())).thenReturn(rows);
+
+        assertBizError(ResultCode.BIZ_ERROR, "导出数据超过 10000 条，请使用异步导出",
+                () -> service.adminExportRows(null, null, null));
+
+        verifyNoInteractions(merchantNameLookup);
     }
 
     // --------------------------------------------------------- adminExportBatch
@@ -345,30 +360,24 @@ class AdminSettlementQueryServiceTest {
         assertTrue(params.containsValue(beforeDate));
         assertTrue(params.containsValue(99L));
         String normalized = where.replaceAll("\\s+", " ").trim();
-        assertTrue(Pattern.compile("\\(\\s*PERIOD_DATE\\s*=\\s*\\S+\\s+AND\\s+ID\\s*<\\s*\\S+\\s*\\)",
+        assertTrue(Pattern.compile(
+                        "\\(\\s*PERIOD_DATE\\s*=\\s*[^\\s)]+\\s+AND\\s+ID\\s*<\\s*[^\\s)]+\\s*\\)",
                         Pattern.CASE_INSENSITIVE).matcher(normalized).find(),
                 "内层必须是 (period_date = ? AND id < ?)，id 不能挪到外层");
         assertTrue(Pattern.compile(
-                        "\\(\\s*PERIOD_DATE\\s*<\\s*\\S+\\s+OR\\s+\\(\\s*PERIOD_DATE\\s*=\\s*\\S+\\s+AND\\s+ID\\s*<\\s*\\S+\\s*\\)\\s*\\)",
+                        "\\(\\s*PERIOD_DATE\\s*<\\s*[^\\s)]+\\s+OR\\s+\\(\\s*PERIOD_DATE\\s*=\\s*[^\\s)]+\\s+AND\\s+ID\\s*<\\s*[^\\s)]+\\s*\\)\\s*\\)",
                         Pattern.CASE_INSENSITIVE).matcher(normalized).find(),
                 "外层必须是 (period_date < ? OR (period_date = ? AND id < ?))");
     }
 
     @ParameterizedTest(name = "beforeDate={0}, beforeId={1}")
     @MethodSource("singleCursorCases")
-    @DisplayName("AB-4 只给一个游标字段：不追加游标条件，按首页查询")
-    void adminExportBatchIgnoresSingleCursorSide(LocalDate beforeDate, Long beforeId) {
-        when(settlementMapper.selectList(any())).thenReturn(List.of());
-        when(merchantNameLookup.lookup(anyCollection(), any())).thenReturn(Map.of());
+    @DisplayName("AB-4 只给一个游标字段：PARAM_ERROR「导出游标必须同时包含日期和 id」")
+    void adminExportBatchRejectsSingleCursorSide(LocalDate beforeDate, Long beforeId) {
+        assertBizError(ResultCode.PARAM_ERROR, "导出游标必须同时包含日期和 id",
+                () -> service.adminExportBatch(exportQuery(null, null, null, beforeDate, beforeId, 100)));
 
-        service.adminExportBatch(exportQuery(null, null, null, beforeDate, beforeId, 100));
-
-        ArgumentCaptor<Wrapper<MerchantSettlement>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
-        verify(settlementMapper, times(1)).selectList(wrapperCaptor.capture());
-        String where = detailOf(wrapperCaptor.getValue()).getSqlSegment().toUpperCase();
-        assertFalse(where.contains("PERIOD_DATE <"));
-        assertFalse(where.contains("ID <"));
-        assertTrue(where.endsWith("LIMIT 100"));
+        verifyNoInteractions(settlementMapper, merchantNameLookup);
     }
 
     @Test
