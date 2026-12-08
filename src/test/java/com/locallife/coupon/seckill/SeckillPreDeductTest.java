@@ -236,8 +236,8 @@ class SeckillPreDeductTest {
     }
 
     @Test
-    @DisplayName("L-1b claimTtlHours 未注入（默认 0）：ARGV[5] 原样传 \"0\"（S3 当前契约）")
-    void attemptUsesZeroClaimTtlWhenNotInjected() {
+    @DisplayName("L-1b claimTtlHours 未注入（默认 0）：TTL 下限兜到 1 小时")
+    void attemptClampsZeroClaimTtlToOneHour() {
         when(metaStore.readMeta(TEMPLATE_ID, true)).thenReturn(activeMeta(2, 77L, 3, 0L));
         stubLuaResult(List.<Object>of(1, 4, 1));
         SeckillPreDeduct withoutInjectedTtl = new SeckillPreDeduct(redis, metaStore, script);
@@ -247,7 +247,7 @@ class SeckillPreDeductTest {
         ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
         verify(redis, times(1)).execute(eq(script), eq(EXPECTED_KEYS), argsCaptor.capture());
         assertAll(
-                () -> assertEquals("0", argsCaptor.getValue()[4]),
+                () -> assertEquals(String.valueOf(TimeUnit.HOURS.toMillis(1)), argsCaptor.getValue()[4]),
                 () -> assertEquals(result.now(), result.message().claimAt()));
     }
 
@@ -401,18 +401,15 @@ class SeckillPreDeductTest {
     }
 
     @Test
-    @DisplayName("L-10 -1 后重建抛异常：原 RuntimeException 直接传播，不包装成 BizException")
-    void attemptPropagatesRebuildFailureUnwrapped() {
+    @DisplayName("L-10 -1 后重建抛异常：包装为 SYSTEM_ERROR UNAVAILABLE，与首次读取一致")
+    void attemptWrapsRebuildFailure() {
         when(metaStore.readMeta(TEMPLATE_ID, true))
                 .thenReturn(activeMeta(2, 77L, 3, 0L))
                 .thenThrow(new RuntimeException("db down"));
         stubLuaResult(List.<Object>of(-1, 0, 0));
 
-        RuntimeException thrown = assertThrows(RuntimeException.class, () -> service.attempt(context));
+        assertBizError(ResultCode.SYSTEM_ERROR, UNAVAILABLE, () -> service.attempt(context));
 
-        assertAll(
-                () -> assertFalse(thrown instanceof BizException),
-                () -> assertEquals("db down", thrown.getMessage()));
         verify(redis, times(1)).execute(eq(script), anyList(), any(Object[].class));
     }
 
@@ -481,14 +478,14 @@ class SeckillPreDeductTest {
     }
 
     @Test
-    @DisplayName("G-2 validDays=0：expireAt 下限 1 天，但消息 validDays 保留原值 0")
-    void messageClampsExpireAtButKeepsRawZeroValidDays() {
+    @DisplayName("G-2 validDays=0：expireAt 与消息 validDays 都兜到 1 天")
+    void messageClampsZeroValidDaysToSameFloor() {
         assertExpireAtUsesOneDayFloor(0);
     }
 
     @Test
-    @DisplayName("G-3 validDays=-2：expireAt 下限 1 天，但消息 validDays 保留原值 -2")
-    void messageClampsExpireAtButKeepsRawNegativeValidDays() {
+    @DisplayName("G-3 validDays=-2：expireAt 与消息 validDays 都兜到 1 天")
+    void messageClampsNegativeValidDaysToSameFloor() {
         assertExpireAtUsesOneDayFloor(-2);
     }
 
@@ -504,7 +501,7 @@ class SeckillPreDeductTest {
         assertAll(
                 () -> assertEquals(message.claimAt() + TimeUnit.DAYS.toMillis(1), message.expireAt()),
                 () -> assertEquals(result.now(), message.claimAt()),
-                () -> assertEquals(validDays, message.validDays()));
+                () -> assertEquals(1, message.validDays(), "消息 validDays 必须与 expireAt 用同一份下限"));
     }
 
     private void stubLuaResult(List<Object> values) {
