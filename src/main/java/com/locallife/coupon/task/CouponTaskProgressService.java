@@ -69,15 +69,6 @@ public class CouponTaskProgressService {
         }
     }
 
-    public Integer readRow(Long taskId) {
-        try {
-            Object value = redis.opsForHash().get(progressKey(taskId), "row");
-            return value == null ? null : Integer.valueOf(String.valueOf(value));
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
     public void markReadRow(Long taskId, int row) {
         try {
             redis.opsForHash().put(progressKey(taskId), "row", String.valueOf(row));
@@ -150,12 +141,17 @@ public class CouponTaskProgressService {
     }
 
     public void clear(Long taskId) {
+        // 三个 key 各自独立清理：单个 delete 失败不能跳过其余 key，否则锁/取消标记可能长期滞留
+        deleteQuietly(progressKey(taskId));
+        deleteQuietly(cancelKey(taskId));
+        deleteQuietly(lockKey(taskId));
+    }
+
+    private void deleteQuietly(String key) {
         try {
-            redis.delete(progressKey(taskId));
-            redis.delete(cancelKey(taskId));
-            redis.delete(lockKey(taskId));
+            redis.delete(key);
         } catch (RuntimeException e) {
-            log.warn("[定向发券V2] 清理任务缓存失败 taskId={}", taskId, e);
+            log.warn("[定向发券V2] 清理缓存失败 key={}", key, e);
         }
     }
 }
