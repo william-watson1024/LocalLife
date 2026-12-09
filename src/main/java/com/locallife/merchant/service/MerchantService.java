@@ -59,6 +59,17 @@ public class MerchantService {
         return merchantMapper.selectCategories();
     }
 
+    /**
+     * 入驻待审核列表：只查 {@code audit_status=0}，新提交的在前（id DESC）。
+     * 不加关键词过滤：待审核队列本来就短，管理员按提交顺序处理即可。
+     */
+    public PageResult<Merchant> pendingAudit(PageQuery page) {
+        return PageResult.of(merchantMapper.selectPage(page.toPage(),
+                new LambdaQueryWrapper<Merchant>()
+                        .eq(Merchant::getAuditStatus, Merchant.AUDIT_PENDING)
+                        .orderByDesc(Merchant::getId)));
+    }
+
     public Merchant detail(Long id) {
         Merchant m = merchantMapper.selectById(id);
         // 停用、待开业、停业对 C 端都是「不存在」，不暴露商家的账号状态

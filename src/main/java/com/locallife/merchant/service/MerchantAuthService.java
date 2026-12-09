@@ -44,6 +44,12 @@ public class MerchantAuthService {
             String name,
             Integer role) {}
 
+    /**
+     * 注册结果：入驻需要平台审核，<b>注册不再签发 token</b>，只回待审核状态。
+     * 前端据此展示「审核中」，审核通过后再走登录拿 token。
+     */
+    public record RegisterResult(Long merchantId, String merchantName, Integer auditStatus) {}
+
     /** 自助注册入参：验证码与门店基础资料，校验仍在 Controller 的 {@code RegisterReq} 上做。 */
     public record RegisterCommand(
             String phone,
@@ -58,6 +64,8 @@ public class MerchantAuthService {
         // 密码对了才给「被禁用」这类更具体的提示，否则等于告诉别人这个号存在
         requireStaffEnabled(staff);
         Merchant merchant = requireActiveMerchant(staff.getMerchantId());
+        // 入住审核在账号状态之后：审核未通过的店也不该能进后台
+        requireAudited(merchant);
 
         String token = jwtUtil.generateMerchant(staff.getId(), staff.getMerchantId(), staff.getPhone());
         return new LoginResult(token, staff.getId(), staff.getMerchantId(),
@@ -90,6 +98,27 @@ public class MerchantAuthService {
     }
 
     /**
+     * 入驻审核闸门：只放行 {@link Merchant#AUDIT_APPROVED}。
+     * <p>
+     * {@code auditStatus} 为 null 时放行：这一列是后加的，历史数据由迁移脚本回填成 1，
+     * 正常不会读到 null；真的读到就按「加列之前就存在的老商家」处理，不能把老店挡在门外。
+     * 待审核给「请耐心等待」，驳回把管理员填的原因带出来，商家才知道要改什么。
+     * 错误码用 BIZ_ERROR，与「商户已停用」同为商户维度状态，不额外泄露账号是否存在。
+     */
+    private static void requireAudited(Merchant merchant) {
+        Integer auditStatus = merchant.getAuditStatus();
+        if (auditStatus == null || auditStatus == Merchant.AUDIT_APPROVED) {
+            return;
+        }
+        if (auditStatus == Merchant.AUDIT_REJECTED) {
+            String remark = merchant.getAuditRemark();
+            String suffix = remark == null || remark.isBlank() ? "" : "：" + remark;
+            throw new BizException(ResultCode.BIZ_ERROR, "入驻申请已被驳回" + suffix);
+        }
+        throw new BizException(ResultCode.BIZ_ERROR, "入驻申请审核中，请耐心等待");
+    }
+
+    /**
      * 修改当前员工密码。
      * <p>
      * 只认 token 里的 staffId：入参没有 id，避免改到别人。旧密码用 {@code matches} 校验，
@@ -118,10 +147,10 @@ public class MerchantAuthService {
     }
 
     /**
-     * 商家自助注册：不领 C 端账号、不经管理员审核，建完店铺即可登录并直接签发商户 token。
+     * 商家自助注册：注册后进入<b>待审核</b>，不签发 token，审核通过后才能登录。
      * <p>
-     * 账号状态直接是 1（能登录），但开业状态是 0（待开业）：新店没有评价、资料也可能不全，
-     * 需要商家在门店资料页完善后自己点「开业」，C 端才会展示。这两个状态互不替代。
+     * 账号状态直接是 1（账号本身不封禁），但入驻审核是 0（待审核）、开业状态是 0（待开业）：
+     * 审核管「能不能进后台」，开业管「C 端能不能看到」，三个状态各管一段，互不替代。
      * <p>
      * 顺序是先验码、再查重：验证码一次性，没拿到码的人没法从「手机号已注册」这个提示里
      * 探测别人是否已经开店；这也和 C 端 {@code UserService.register} 保持一致。
@@ -131,7 +160,7 @@ public class MerchantAuthService {
      * 撞键时转成和查重完全相同的提示，不让 1062 以 500 的形态漏出去。
      */
     @Transactional
-    public LoginResult register(RegisterCommand cmd) {
+    public RegisterResult register(RegisterCommand cmd) {
         smsService.verifyCode(cmd.phone(), cmd.code());
 
         Long exists = staffMapper.selectCount(
@@ -153,8 +182,10 @@ public class MerchantAuthService {
         merchant.setHasPrivateRoom(0);
         merchant.setMetroDistanceM(0);
         merchant.setSpicyLevel(0);
-        // status 是平台账号状态：注册即正常，允许登录完善资料
+        // status 是平台账号状态：账号本身正常，但入驻还没审核，进不进得来看 audit_status
         merchant.setStatus(1);
+        // 入驻审核：注册即待审核，管理端 /api/admin/merchants/{id}/audit 决定通过还是驳回
+        merchant.setAuditStatus(Merchant.AUDIT_PENDING);
         // 开业状态待完善：C 端在商家点击「开业」前不展示
         merchant.setOpenStatus(0);
         merchantMapper.insert(merchant);
@@ -175,8 +206,7 @@ public class MerchantAuthService {
             throw new BizException(ResultCode.BIZ_ERROR, PHONE_TAKEN);
         }
 
-        String token = jwtUtil.generateMerchant(staff.getId(), merchant.getId(), cmd.phone());
-        return new LoginResult(token, staff.getId(), merchant.getId(),
-                merchant.getName(), staff.getName(), staff.getRole());
+        // 审核通过前不签 token：这里只回待审核状态，登录统一由 login 把关
+        return new RegisterResult(merchant.getId(), merchant.getName(), Merchant.AUDIT_PENDING);
     }
 }

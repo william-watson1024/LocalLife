@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,7 +26,7 @@ import java.math.BigDecimal;
 /**
  * 平台后台商家管理。
  * <p>
- * 做查询、启停和单店佣金率设置：不做审核/新增/删除，也不改商家其它字段。
+ * 做查询、启停、单店佣金率设置和入驻审核：不做新增/删除，也不改商家其它字段。
  * 这里的 merchantId 只用于管理端查询，不涉及商户 token；商户侧身份仍由
  * {@code MerchantAuthInterceptor} / {@code MerchantGuard} 校验。
  * <p>
@@ -49,6 +50,11 @@ public class AdminMerchantController {
 
     /** 单店佣金率：null 表示恢复全局 settlement.commission-rate。 */
     public record UpdateCommissionRequest(BigDecimal commissionRate) {}
+
+    /** 入驻审核：approved=true 通过、false 驳回；remark 是给商家看的驳回原因，≤200 字。 */
+    public record AuditRequest(
+            @NotNull(message = "请选择审核结果") Boolean approved,
+            String remark) {}
 
     /** 列表：keyword 匹配 name/address，status/openStatus 为空表示全部；按 id DESC。 */
     @GetMapping
@@ -88,5 +94,25 @@ public class AdminMerchantController {
                                     @RequestBody @Valid UpdateStatusRequest req) {
         adminGuard.require();
         return R.ok(merchantService.adminUpdateStatus(id, req.status()));
+    }
+
+    /** 入驻待审核列表：只返回 audit_status=0 的商家，新提交的在前。 */
+    @GetMapping("/audit/pending")
+    public R<PageResult<Merchant>> pendingAudit(PageQuery page) {
+        adminGuard.require();
+        return R.ok(merchantService.pendingAudit(page));
+    }
+
+    /**
+     * 入驻审核：通过或驳回，并记录审核时间与备注；返回更新后的商家。
+     * <p>
+     * 已通过审核的商家不允许重复审核（PARAM_ERROR「该商家已通过审核」），
+     * 以免把正在经营的店改成驳回、让商家下次登录直接被拦。驳回后可再审核为通过。
+     */
+    @PostMapping("/{id}/audit")
+    public R<Merchant> audit(@PathVariable Long id,
+                             @RequestBody @Valid AuditRequest req) {
+        adminGuard.require();
+        return R.ok(adminMerchantService.audit(id, req.approved(), req.remark()));
     }
 }

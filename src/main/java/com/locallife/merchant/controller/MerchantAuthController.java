@@ -106,16 +106,17 @@ public class MerchantAuthController {
     }
 
     /**
-     * 商家自助注册：注册即生效，返回和登录完全一致的 {@code LoginResult}，前端直接拿它自动登录。
+     * 商家自助注册：注册后进入<b>待审核</b>，返回 {@code RegisterResult}（不含 token），
+     * 审核通过后前端再走登录拿 token。
      * <p>
      * IP 配额只读检查放在最前面，成功落库后才计数；验证码错、手机号重复这些失败尝试不占额度。
      */
     @PostMapping("/register")
-    public R<MerchantAuthService.LoginResult> register(@RequestBody @Valid RegisterReq req,
-                                                       HttpServletRequest request) {
+    public R<MerchantAuthService.RegisterResult> register(@RequestBody @Valid RegisterReq req,
+                                                          HttpServletRequest request) {
         String ip = clientIpResolver.resolve(request);
         authRateLimiter.assertRegisterIpAllowed(ip);
-        MerchantAuthService.LoginResult result = merchantAuthService.register(
+        MerchantAuthService.RegisterResult result = merchantAuthService.register(
                 new MerchantAuthService.RegisterCommand(req.phone(), req.code(), req.password(),
                         req.storeName(), req.category(), req.address()));
         authRateLimiter.onRegisterSuccess(ip);

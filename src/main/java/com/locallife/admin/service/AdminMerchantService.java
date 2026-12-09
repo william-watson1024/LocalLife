@@ -28,6 +28,9 @@ public class AdminMerchantService {
     /** 佣金率落库/展示的小数位：和 merchant_settlement.commission_rate 的 DECIMAL(5,4) 一致。 */
     private static final int RATE_SCALE = 4;
 
+    /** 审核备注上限：和 merchant.audit_remark 的 VARCHAR(200) 一致，超长在服务层就拦掉。 */
+    private static final int AUDIT_REMARK_MAX = 200;
+
     private final MerchantMapper merchantMapper;
     private final AdminMerchantMapper adminMerchantMapper;
 
@@ -99,6 +102,43 @@ public class AdminMerchantService {
                 .eq(Merchant::getId, id)
                 .set(Merchant::getCommissionRate, normalized));
         return detail(id);
+    }
+
+    /**
+     * 入驻审核：通过=1、驳回=2，同时落备注与审核时间，返回更新后的商家。
+     * <p>
+     * 已通过的商家不允许再审核：否则可能把正在经营的店改成驳回，让商家下次登录就被拦下。
+     * 驳回之后允许再审为通过，给误判留一条恢复路径。
+     * 备注超过 200 字（{@code audit_remark} 的列宽）在服务层拦掉，不让数据库静默截断。
+     */
+    public Merchant audit(Long id, boolean approved, String remark) {
+        Merchant merchant = id == null ? null : merchantMapper.selectById(id);
+        if (merchant == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "商家不存在");
+        }
+        if (merchant.getAuditStatus() != null && merchant.getAuditStatus() == Merchant.AUDIT_APPROVED) {
+            throw new BizException(ResultCode.PARAM_ERROR, "该商家已通过审核");
+        }
+        String normalized = normalizeAuditRemark(remark);
+        merchantMapper.update(null, new LambdaUpdateWrapper<Merchant>()
+                .eq(Merchant::getId, id)
+                .set(Merchant::getAuditStatus,
+                        approved ? Merchant.AUDIT_APPROVED : Merchant.AUDIT_REJECTED)
+                .set(Merchant::getAuditRemark, normalized)
+                .set(Merchant::getAuditAt, LocalDateTime.now()));
+        return merchantMapper.selectById(id);
+    }
+
+    /** 审核备注：null 原样（表示清空），空白归一为 null 避免存空串，超长按 200 字拦下。 */
+    private static String normalizeAuditRemark(String remark) {
+        if (remark == null) {
+            return null;
+        }
+        String trimmed = remark.trim();
+        if (trimmed.length() > AUDIT_REMARK_MAX) {
+            throw new BizException(ResultCode.PARAM_ERROR, "审核备注最多 200 字");
+        }
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /** 生效佣金率：单店覆盖优先，否则全局配置；全局配置越界时明确报配置错误。 */
