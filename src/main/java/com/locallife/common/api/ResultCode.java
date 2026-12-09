@@ -6,6 +6,7 @@ public enum ResultCode {
     UNAUTHORIZED(401, "unauthorized"),
     FORBIDDEN(403, "forbidden"),
     NOT_FOUND(404, "not found"),
+    METHOD_NOT_ALLOWED(405, "method not allowed"),
     CAPTCHA_REQUIRED(428, "captcha required"),
     TOO_MANY_REQUESTS(429, "too many requests"),
 
