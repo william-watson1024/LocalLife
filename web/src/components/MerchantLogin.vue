@@ -65,7 +65,8 @@ async function submit() {
           </el-form-item>
         </el-form>
 
-        <button type="button" class="btn-primary auth-submit" :disabled="loggingIn" @click="submit">
+        <button type="button" class="btn-primary auth-submit" :disabled="loggingIn"
+                data-testid="merchant-login-submit" @click="submit">
           {{ loggingIn ? '登录中…' : '登录' }}
         </button>
 

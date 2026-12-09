@@ -103,7 +103,8 @@ async function submit(loginPassToken) {
 
         <p v-if="errorText" class="login-error" role="alert">{{ errorText }}</p>
 
-        <button type="button" class="btn-primary auth-submit" :disabled="loading" @click="submit()">
+        <button type="button" class="btn-primary auth-submit" :disabled="loading"
+                data-testid="admin-login-submit" @click="submit()">
           {{ loading ? '登录中…' : '进入管理端' }}
         </button>
 
