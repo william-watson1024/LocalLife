@@ -45,9 +45,6 @@ const couponGroups = computed(() => splitCheckoutCoupons(coupons.value, couponCo
 const couponViews = computed(() => couponGroups.value.usable)
 const unusableViews = computed(() => couponGroups.value.unusable)
 const usableCount = computed(() => couponViews.value.length)
-const visibleCouponViews = computed(() => (
-  showUnusable.value ? couponViews.value.concat(unusableViews.value) : couponViews.value
-))
 
 const selectedCoupon = computed(() => {
   const hit = couponViews.value.find((v) => v.coupon.id === selectedCouponId.value)
@@ -170,9 +167,12 @@ onMounted(load)
           <section class="panel ck-block">
             <div class="ck-block-head">
               <h3>优惠券</h3>
-              <span class="ck-hint">{{ usableCount }} 张可用于本单</span>
             </div>
 
+            <div class="ck-group-head">
+              <span class="ck-group-title">可用优惠券</span>
+              <span class="ck-group-count">{{ usableCount }} 张</span>
+            </div>
             <div class="ck-coupons">
               <button type="button" class="ck-coupon" :class="{ on: !selectedCouponId }"
                       @click="pickCoupon(null)">
@@ -180,7 +180,7 @@ onMounted(load)
                 <span class="ck-coupon-plain">不使用优惠券</span>
               </button>
 
-              <button v-for="v in visibleCouponViews" :key="v.coupon.id" type="button" class="ck-coupon"
+              <button v-for="v in couponViews" :key="v.coupon.id" type="button" class="ck-coupon"
                       :class="{ on: selectedCouponId === v.coupon.id, off: !!v.reason }"
                       :disabled="!!v.reason"
                       @click="pickCoupon(v.coupon.id)">
@@ -200,11 +200,35 @@ onMounted(load)
               <p v-if="!couponViews.length" class="ck-coupon-empty">本单暂无可用优惠券</p>
             </div>
 
-            <button v-if="unusableViews.length" type="button" class="ck-fold"
-                    :aria-expanded="showUnusable" @click="showUnusable = !showUnusable">
-              <span>不可用的券（{{ unusableViews.length }}）</span>
-              <span class="ck-fold-action">{{ showUnusable ? '收起' : '展开' }}</span>
-            </button>
+            <!-- 不可用优惠券单独成组：标题行是开关，券卡只在展开后出现在标题下方 -->
+            <template v-if="unusableViews.length">
+              <button type="button" class="ck-group-head ck-group-toggle"
+                      :aria-expanded="showUnusable" aria-controls="ck-unusable"
+                      @click="showUnusable = !showUnusable">
+                <span class="ck-group-title">不可用优惠券</span>
+                <span class="ck-group-count">
+                  {{ unusableViews.length }} 张
+                  <span class="ck-group-action">{{ showUnusable ? '收起' : '展开' }}</span>
+                </span>
+              </button>
+
+              <div v-if="showUnusable" id="ck-unusable" class="ck-coupons ck-coupons-unusable">
+                <button v-for="v in unusableViews" :key="v.coupon.id" type="button" class="ck-coupon off"
+                        disabled>
+                  <span class="ck-radio"></span>
+                  <span class="ck-coupon-main">
+                    <b>¥{{ Number(v.coupon.discountAmount).toFixed(0) }}</b>
+                    <span class="ck-coupon-text">
+                      <span class="ck-coupon-name">{{ couponName(v.coupon) }}</span>
+                      <span class="ck-coupon-sub">
+                        满 {{ Number(v.coupon.thresholdAmount).toFixed(0) }} 可用 · {{ couponScope(v.coupon) }}
+                      </span>
+                    </span>
+                  </span>
+                  <span class="ck-coupon-note">{{ v.reason }}</span>
+                </button>
+              </div>
+            </template>
           </section>
         </div>
 
@@ -315,11 +339,6 @@ onMounted(load)
 .ck-block-head.is-tight {
   align-items: center;
   margin-bottom: 0;
-}
-.ck-hint {
-  font-size: 13px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
 }
 
 .ck-stepper {
@@ -451,28 +470,37 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.7;
 }
-/* 不可用券折叠开关：不占券卡的位置，只露一行入口 */
-.ck-fold {
+/* 优惠券按「可用 / 不可用」两组展示：不可用组标题行就是展开开关 */
+.ck-group-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 16px;
   width: 100%;
-  margin-top: 10px;
-  padding: 10px 16px;
-  border: 2px solid var(--line-2);
+  margin: 0 0 10px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line-2);
+}
+.ck-group-toggle {
+  margin-top: 18px;
+  border: 0;
   border-radius: 0;
-  background: var(--ink-1);
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 13px;
+  text-align: left;
   cursor: pointer;
-  transition: border-color .16s ease, background .16s ease;
 }
-.ck-fold:hover { border-color: var(--ink); background: var(--ink-3); }
-.ck-fold:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.ck-fold-action { color: var(--ink-mute); font-size: 12px; }
-.ck-fold:hover .ck-fold-action { color: var(--ink); }
+.ck-group-toggle:hover .ck-group-title { box-shadow: inset 0 -2px 0 var(--lime); }
+.ck-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.ck-group-title { font-size: 14px; font-weight: 700; letter-spacing: .02em; }
+.ck-group-count {
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ck-group-action { margin-left: 10px; color: var(--ink); font-weight: 600; }
 
 /* ---------- 金额 ---------- */
 .ck-summary {

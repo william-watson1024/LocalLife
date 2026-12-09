@@ -244,46 +244,58 @@ onUnmounted(() => {
 
       <section id="my-coupons" class="c-sec c-mine">
         <div class="c-sec-head is-mine">
-          <h2 class="c-h2">我的券<span class="c-sec-note">可用 {{ mineLoading || initialLoading ? '—' : mineTotal }} 张</span></h2>
+          <h2 class="c-h2">我的券</h2>
         </div>
 
         <PageState :loading="mineLoading || unusableLoading"
                    :empty="!mine.length && !unusableTotal"
                    empty-text="这里还没有券，先领一张试试">
-          <p v-if="!mine.length" class="c-none">暂时没有可用的券。</p>
-          <div v-else class="tickets c-tickets">
-            <article v-for="c in mine" :key="c.id" class="ticket c-ticket">
-              <div class="ticket-left">
-                <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
-                <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
-              </div>
-              <span class="ticket-notch"></span>
-              <span class="ticket-notch b"></span>
-              <div class="ticket-right">
-                <div class="c-ticket-main">
-                  <h3 class="ticket-title">{{ titleOf(c) }}</h3>
-                  <p class="ticket-meta">{{ scopeText(c) }}</p>
-                  <p class="ticket-meta">有效期至 {{ expireText(c) }}</p>
+          <div class="c-group">
+            <div class="c-group-head">
+              <h3 class="c-group-title">可用优惠券</h3>
+              <span class="c-group-count">{{ mineLoading || initialLoading ? '—' : mineTotal }} 张</span>
+            </div>
+
+            <p v-if="!mine.length" class="c-none">暂时没有可用的券。</p>
+            <div v-else class="tickets c-tickets">
+              <article v-for="c in mine" :key="c.id" class="ticket c-ticket">
+                <div class="ticket-left">
+                  <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
+                  <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
                 </div>
-              </div>
-            </article>
+                <span class="ticket-notch"></span>
+                <span class="ticket-notch b"></span>
+                <div class="ticket-right">
+                  <div class="c-ticket-main">
+                    <h3 class="ticket-title">{{ titleOf(c) }}</h3>
+                    <p class="ticket-meta">{{ scopeText(c) }}</p>
+                    <p class="ticket-meta">有效期至 {{ expireText(c) }}</p>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <div v-if="mineHasMore" class="c-more">
+              <button class="btn-ghost" :disabled="mineLoadingMore" @click="loadMine(false)">
+                {{ mineLoadingMore ? '加载中…' : '加载更多' }}
+              </button>
+            </div>
           </div>
 
-          <div v-if="mineHasMore" class="c-more">
-            <button class="btn-ghost" :disabled="mineLoadingMore" @click="loadMine(false)">
-              {{ mineLoadingMore ? '加载中…' : '加载更多' }}
+          <!-- 不可用优惠券独立成组：标题行就是开关，券卡只在展开后出现在标题下方。
+               已使用的券不进入这里，也不占这里的人数。 -->
+          <div v-if="unusableTotal" class="c-group c-group-unusable">
+            <button type="button" class="c-group-head c-group-toggle"
+                    :aria-expanded="unusableOpen" aria-controls="unusable-coupons"
+                    @click="toggleUnusable">
+              <span class="c-group-title">不可用优惠券</span>
+              <span class="c-group-count">
+                {{ unusableLoading ? '—' : unusableTotal }} 张
+                <span class="c-group-action">{{ unusableOpen ? '收起' : '展开' }}</span>
+              </span>
             </button>
-          </div>
 
-          <!-- 不可用的券默认折叠：已使用的券不进入这个列表，也不占这里的计数 -->
-          <section v-if="unusableTotal" class="c-unusable">
-            <button type="button" class="c-fold" :aria-expanded="unusableOpen"
-                    aria-controls="unusable-coupons" @click="toggleUnusable">
-              <span class="c-fold-title">不可用的券<template v-if="!unusableLoading">（{{ unusableTotal }}）</template></span>
-              <span class="c-fold-action">{{ unusableOpen ? '收起' : '展开' }}</span>
-            </button>
-
-            <div v-if="unusableOpen" id="unusable-coupons" class="c-unusable-body">
+            <div v-if="unusableOpen" id="unusable-coupons">
               <PageState :loading="unusableLoading" :empty="!unusable.length" empty-text="没有不可用的券">
                 <div class="tickets c-tickets">
                   <article v-for="c in unusable" :key="c.id" class="ticket c-ticket is-past">
@@ -313,7 +325,7 @@ onUnmounted(() => {
                 </div>
               </PageState>
             </div>
-          </section>
+          </div>
         </PageState>
       </section>
     </PageState>
@@ -413,8 +425,46 @@ onUnmounted(() => {
 }
 .c-status.is-past { background: transparent; border-color: var(--line-2); color: var(--ink-mute); }
 
-/* ---------- 我的券 ---------- */
+/* ---------- 我的券：可用 / 不可用两组 ---------- */
 .c-sec-head.is-mine { flex-wrap: wrap; row-gap: 12px; }
+.c-group + .c-group { margin-top: 36px; }
+.c-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 16px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line-2);
+}
+.c-group-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .02em;
+}
+.c-group-count {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.c-group-toggle {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--line-2);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.c-group-toggle:hover .c-group-title { box-shadow: inset 0 -2px 0 var(--lime); }
+.c-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.c-group-action { margin-left: 10px; color: var(--ink); font-weight: 600; }
 .c-none {
   margin: 0;
   padding: 8px 0 4px;
@@ -422,30 +472,6 @@ onUnmounted(() => {
   font-size: 14px;
   line-height: 1.8;
 }
-
-/* 不可用券折叠区：标题行就是开关，默认只露这一行 */
-.c-unusable { margin-top: 32px; padding-top: 16px; border-top: 2px solid var(--ink); }
-.c-fold {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  width: 100%;
-  padding: 12px 16px;
-  border: 2px solid var(--line-2);
-  border-radius: 0;
-  background: var(--ink-1);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  cursor: pointer;
-  transition: border-color .16s ease, background .16s ease;
-}
-.c-fold:hover { border-color: var(--ink); background: var(--ink-3); }
-.c-fold:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.c-fold-title { font-size: 14px; font-weight: 700; letter-spacing: .02em; }
-.c-fold-action { font-size: 12px; color: var(--ink-mute); }
-.c-fold:hover .c-fold-action { color: var(--ink); }
-.c-unusable-body { margin-top: 16px; }
 
 .c-more { display: flex; justify-content: center; margin-top: 28px; }
 
