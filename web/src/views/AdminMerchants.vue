@@ -33,12 +33,15 @@ const OPEN_STATUS = {
   2: { text: '停业', cls: 'status-30' }
 }
 
-// 入驻审核：已通过不额外占位（正常态），待审核/已驳回才显示 pill
+// 入驻审核：已通过不额外占位（正常态），待审核/已驳回才显示 pill。
+// 用「明确等于 0/2」而不是「不等于 1」：旧后端返回的实体还没有 auditStatus，
+// 拿不到字段时应当什么都不显示，不能把全部商家都标成待审核。
 const AUDIT_STATUS = {
   0: { text: '待审核', cls: 'status-10' },
   1: { text: '已通过', cls: '' },
   2: { text: '已驳回', cls: 'status-20' }
 }
+const needsAudit = (row) => row.auditStatus === 0 || row.auditStatus === 2
 
 const keyword = ref('')
 const status = ref('')
@@ -271,7 +274,7 @@ onBeforeUnmount(() => {
                   <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
                     {{ PLATFORM_STATUS[row.status]?.text || '—' }}
                   </span>
-                  <span v-if="row.auditStatus !== 1" class="status-pill"
+                  <span v-if="needsAudit(row)" class="status-pill"
                         :class="AUDIT_STATUS[row.auditStatus]?.cls">
                     {{ AUDIT_STATUS[row.auditStatus]?.text || '待审核' }}
                   </span>
@@ -290,7 +293,7 @@ onBeforeUnmount(() => {
           <el-table-column label="操作" width="190">
             <template #default="{ row }">
               <button class="btn-text" @click="openDetail(row)">详情</button>
-              <button v-if="row.auditStatus !== 1" class="btn-ghost btn-sm row-action"
+              <button v-if="needsAudit(row)" class="btn-ghost btn-sm row-action"
                       :disabled="updatingId !== null" @click="openAudit(row)">
                 {{ row.auditStatus === 2 ? '复审' : '审核' }}
               </button>
@@ -331,7 +334,7 @@ onBeforeUnmount(() => {
                   {{ PLATFORM_STATUS[row.status]?.text || '—' }}
                 </span>
                 <span class="open-state">{{ OPEN_STATUS[row.openStatus]?.text || '—' }}</span>
-                <span v-if="row.auditStatus !== 1" class="status-pill"
+                <span v-if="needsAudit(row)" class="status-pill"
                       :class="AUDIT_STATUS[row.auditStatus]?.cls">
                   {{ AUDIT_STATUS[row.auditStatus]?.text || '待审核' }}
                 </span>
@@ -342,7 +345,7 @@ onBeforeUnmount(() => {
           <el-table-column label="操作" width="210" fixed="right">
             <template #default="{ row }">
               <button class="btn-text" @click="openDetail(row)">详情</button>
-              <button v-if="row.auditStatus !== 1" class="btn-ghost btn-sm row-action"
+              <button v-if="needsAudit(row)" class="btn-ghost btn-sm row-action"
                       :disabled="updatingId !== null" @click="openAudit(row)">
                 {{ row.auditStatus === 2 ? '复审' : '审核' }}
               </button>
