@@ -3,11 +3,22 @@ import { reactive } from 'vue'
 const KEY = 'll_token'
 const USER_KEY = 'll_user'
 
-const saved = localStorage.getItem(USER_KEY)
+function readUser(raw) {
+  if (!raw) return null
+  try {
+    const saved = JSON.parse(raw)
+    if (!saved || typeof saved !== 'object') throw new Error('bad user cache')
+    return saved
+  } catch {
+    // 本地缓存坏了就当没登录，别让整个页面白屏
+    localStorage.removeItem(USER_KEY)
+    return null
+  }
+}
 
 export const auth = reactive({
   token: localStorage.getItem(KEY) || '',
-  user: saved ? JSON.parse(saved) : null,
+  user: readUser(localStorage.getItem(USER_KEY)),
 
   login(data) {
     this.token = data.token
