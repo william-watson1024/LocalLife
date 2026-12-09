@@ -1,11 +1,13 @@
 package com.locallife.payment;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.gateway.MockPaymentGateway;
 import com.locallife.payment.job.RefundJob;
 import com.locallife.payment.mapper.PaymentRefundMapper;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +31,18 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>
  * 每条用例自己造退款单，并把 {@code updated_at} 往前拨，
  * 否则会被 {@code min-age-seconds}（默认 30 秒）挡住，任务一条都捞不到。
+ * <p>
+ * 已知干扰源：{@code @EnableScheduling} 在 {@code LocalLifeApplication} 上，
+ * 整套测试跑几分钟时后台线程会反复触发 {@code runOnce()}，与本类手工触发的
+ * {@code runOnce()} 抢同一张表和同一个 {@code MockPaymentGateway} 单例。
+ * 这里用 {@code @BeforeEach} 先把 MOCK 渠道的退款单清空、把网关档位复位，
+ * 保证任务每批只捞到本用例造的行。
+ * <p>
+ * 不要用 {@code @SpringBootTest(properties = ...)} 去调大 {@code payment.refund.interval-ms}：
+ * properties 会生成第二个 Spring 上下文，两套 ShardingSphere + Hikari 连接池会互相耗尽
+ * （实测 {@code HikariPool-2 total=10 active=10}，插入直接 30 秒超时）。
+ * 彻底的做法是把 {@code @Scheduled} 收进带 {@code @ConditionalOnProperty} 的配置类，
+ * 让测试能整体关掉调度；那属于产品代码改动，留待单独评审。
  */
 @SpringBootTest
 class RefundJobTest {
@@ -38,6 +52,18 @@ class RefundJobTest {
     @Autowired MockPaymentGateway gateway;
 
     private final List<Long> created = new ArrayList<>();
+
+    /**
+     * 开跑前先清空 MOCK 渠道的退款单并复位网关档位：
+     * 后台定时任务会捞「所有到期」的退款单，别的用例/别的测试类留下的行
+     * 一旦混进同一批，就会影响本类对「这批处理了几条」的判断。
+     */
+    @BeforeEach
+    void resetRefunds() {
+        refundMapper.delete(new LambdaQueryWrapper<PaymentRefund>()
+                .eq(PaymentRefund::getChannel, MockPaymentGateway.CHANNEL));
+        gateway.resetRefundState(MockPaymentGateway.Mode.OK);
+    }
 
     @AfterEach
     void cleanup() {
