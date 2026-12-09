@@ -233,6 +233,12 @@ export const api = {
     method: 'PATCH',
     body: { status }
   }),
+  // 入驻审核：待审列表 + 通过/驳回（remark 会原样展示给商家登录时看）
+  adminMerchantAuditPending: (params) => adminRequest('/admin/merchants/audit/pending?' + qs(params)),
+  adminMerchantAudit: (id, approved, remark) => adminRequest('/admin/merchants/' + id + '/audit', {
+    method: 'POST',
+    body: { approved, remark }
+  }),
 
   // 平台后台：商家结算账单（列表 + 手动补生成 + 标记已打款，只记账不划款）
   adminSettlements: (params) => adminRequest('/admin/settlements?' + qs(params)),

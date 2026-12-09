@@ -33,6 +33,13 @@ const OPEN_STATUS = {
   2: { text: '停业', cls: 'status-30' }
 }
 
+// 入驻审核：已通过不额外占位（正常态），待审核/已驳回才显示 pill
+const AUDIT_STATUS = {
+  0: { text: '待审核', cls: 'status-10' },
+  1: { text: '已通过', cls: '' },
+  2: { text: '已驳回', cls: 'status-20' }
+}
+
 const keyword = ref('')
 const status = ref('')
 const openStatus = ref('')
@@ -151,6 +158,37 @@ async function toggleStatus(row) {
 
 const rating = (v) => (v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(1))
 
+/* ---------------- 入驻审核 ---------------- */
+const auditVisible = ref(false)
+const auditRow = ref(null)
+const auditing = ref(false)
+const auditForm = ref({ approved: true, remark: '' })
+
+function openAudit(row) {
+  if (row?.id == null) return
+  auditRow.value = row
+  // 复审已驳回的店默认还是「通过」，避免手快又驳回一次
+  auditForm.value = { approved: true, remark: '' }
+  auditVisible.value = true
+}
+
+async function submitAudit() {
+  if (auditing.value || !auditRow.value) return
+  auditing.value = true
+  try {
+    await api.adminMerchantAudit(
+      auditRow.value.id,
+      auditForm.value.approved,
+      auditForm.value.remark.trim() || undefined
+    )
+    ElMessage.success(auditForm.value.approved ? '已通过审核' : '已驳回入驻申请')
+    auditVisible.value = false
+    await load()
+  } catch { /* 已提示 */ } finally {
+    auditing.value = false
+  }
+}
+
 function openDetail(row) {
   if (row?.id == null) return
   router.push('/admin/merchants/' + row.id)
@@ -233,6 +271,10 @@ onBeforeUnmount(() => {
                   <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
                     {{ PLATFORM_STATUS[row.status]?.text || '—' }}
                   </span>
+                  <span v-if="row.auditStatus !== 1" class="status-pill"
+                        :class="AUDIT_STATUS[row.auditStatus]?.cls">
+                    {{ AUDIT_STATUS[row.auditStatus]?.text || '待审核' }}
+                  </span>
                 </span>
                 <span class="merchant-cell-meta dim">
                   {{ row.category || '未分类' }} · #{{ row.id }} · 评分 {{ rating(row.rating) }}
@@ -245,9 +287,13 @@ onBeforeUnmount(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="116">
+          <el-table-column label="操作" width="190">
             <template #default="{ row }">
               <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button v-if="row.auditStatus !== 1" class="btn-ghost btn-sm row-action"
+                      :disabled="updatingId !== null" @click="openAudit(row)">
+                {{ row.auditStatus === 2 ? '复审' : '审核' }}
+              </button>
               <button class="btn-ghost btn-sm row-action" :class="{ 'is-danger': row.status === 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '停用' : '启用' }}
@@ -278,20 +324,28 @@ onBeforeUnmount(() => {
             <template #default="{ row }"><span class="dim">{{ row.phone || '—' }}</span></template>
           </el-table-column>
 
-          <el-table-column label="状态" width="150">
+          <el-table-column label="状态" width="210">
             <template #default="{ row }">
               <div class="status-cell">
                 <span class="status-pill" :class="PLATFORM_STATUS[row.status]?.cls">
                   {{ PLATFORM_STATUS[row.status]?.text || '—' }}
                 </span>
                 <span class="open-state">{{ OPEN_STATUS[row.openStatus]?.text || '—' }}</span>
+                <span v-if="row.auditStatus !== 1" class="status-pill"
+                      :class="AUDIT_STATUS[row.auditStatus]?.cls">
+                  {{ AUDIT_STATUS[row.auditStatus]?.text || '待审核' }}
+                </span>
               </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="150" fixed="right">
+          <el-table-column label="操作" width="210" fixed="right">
             <template #default="{ row }">
               <button class="btn-text" @click="openDetail(row)">详情</button>
+              <button v-if="row.auditStatus !== 1" class="btn-ghost btn-sm row-action"
+                      :disabled="updatingId !== null" @click="openAudit(row)">
+                {{ row.auditStatus === 2 ? '复审' : '审核' }}
+              </button>
               <button class="btn-ghost btn-sm row-action" :class="{ 'is-danger': row.status === 1 }"
                       :disabled="updatingId !== null" @click="toggleStatus(row)">
                 {{ row.status === 1 ? '停用' : '启用' }}
@@ -308,10 +362,40 @@ onBeforeUnmount(() => {
                      :page-sizes="[10, 20, 50]"
                      @current-change="onPage" @size-change="onSize" />
     </div>
+
+    <!-- 入驻审核：通过=1 可登录；驳回=2 商家登录时会看到这里填的原因，之后仍可复审为通过 -->
+    <el-dialog v-model="auditVisible" width="min(440px, 92vw)" align-center
+               title="入驻审核" class="audit-dialog">
+      <p class="audit-merchant">
+        {{ auditRow?.name }} <span class="dim">#{{ auditRow?.id }}</span>
+      </p>
+      <el-radio-group v-model="auditForm.approved" class="audit-radios">
+        <el-radio :value="true">通过</el-radio>
+        <el-radio :value="false">驳回</el-radio>
+      </el-radio-group>
+      <el-input v-model="auditForm.remark" type="textarea" :rows="3" maxlength="200" show-word-limit
+                :placeholder="auditForm.approved ? '审核备注（可选）' : '驳回原因，商家登录时能看到（可选）'" />
+      <p class="audit-hint">
+        {{ auditForm.approved
+          ? '通过后该商家可以用手机号和密码登录商家后台。'
+          : '驳回后该商家下次登录会看到这里填写的原因。' }}
+      </p>
+      <template #footer>
+        <button class="btn-text" @click="auditVisible = false">取消</button>
+        <button class="btn-primary" :disabled="auditing" @click="submitAudit">
+          {{ auditing ? '提交中…' : '确定' }}
+        </button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+/* ---------- 入驻审核弹窗 ---------- */
+.audit-merchant { margin: 0 0 14px; font-size: 15px; font-weight: 700; }
+.audit-radios { margin-bottom: 12px; }
+.audit-hint { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-3); }
+
 /* ---------- 页头 ---------- */
 .page-head {
   display: flex;
