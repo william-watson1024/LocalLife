@@ -101,7 +101,7 @@ watch(() => route.path, scrollActiveIntoView, { immediate: true })
   <div class="admin-tabs">
     <nav class="admin-groups" aria-label="管理端分区">
       <router-link v-for="group in groups" :key="group.key" :to="group.items[0].path"
-                   class="admin-group"
+                   class="admin-group" :data-testid="'admin-tab-group-' + group.key"
                    :class="{ active: activeGroup && activeGroup.key === group.key }"
                    :aria-current="group.items.length === 1 && isActive(group.items[0].path) ? 'page' : undefined">
         {{ groupLabel(group) }}
@@ -110,7 +110,8 @@ watch(() => route.path, scrollActiveIntoView, { immediate: true })
 
     <nav v-if="subItems.length" ref="subNav" class="admin-sub" aria-label="管理端导航">
       <router-link v-for="tab in subItems" :key="tab.path" :to="tab.path"
-                   class="admin-tab" :class="{ active: isActive(tab.path) }"
+                   class="admin-tab" :data-testid="'admin-tab-' + tab.path.split('/').pop()"
+                   :class="{ active: isActive(tab.path) }"
                    :aria-current="isActive(tab.path) ? 'page' : undefined">
         {{ tab.label }}
       </router-link>
