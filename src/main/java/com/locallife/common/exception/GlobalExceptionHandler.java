@@ -6,9 +6,15 @@ import com.locallife.common.security.AuditAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常 → 统一响应体。
@@ -33,6 +39,42 @@ public class GlobalExceptionHandler {
                 .map(f -> f.getDefaultMessage()).reduce((a, b) -> a + "; " + b).orElse("param error");
         mark(request, ResultCode.PARAM_ERROR.getCode(), msg);
         return R.fail(ResultCode.PARAM_ERROR, msg);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public R<Void> notFound(NoResourceFoundException e, HttpServletRequest request) {
+        mark(request, ResultCode.NOT_FOUND.getCode(), "接口不存在");
+        return R.fail(ResultCode.NOT_FOUND, "接口不存在");
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public R<Void> methodNotAllowed(HttpRequestMethodNotSupportedException e, HttpServletRequest request) {
+        mark(request, ResultCode.METHOD_NOT_ALLOWED.getCode(), "请求方法不支持");
+        return R.fail(ResultCode.METHOD_NOT_ALLOWED, "请求方法不支持");
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public R<Void> unreadable(HttpMessageNotReadableException e, HttpServletRequest request) {
+        mark(request, ResultCode.PARAM_ERROR.getCode(), "请求体格式不正确");
+        return R.fail(ResultCode.PARAM_ERROR, "请求体格式不正确");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public R<Void> typeMismatch(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
+        mark(request, ResultCode.PARAM_ERROR.getCode(), "参数格式不正确");
+        return R.fail(ResultCode.PARAM_ERROR, "参数格式不正确");
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public R<Void> mediaType(HttpMediaTypeNotSupportedException e, HttpServletRequest request) {
+        mark(request, ResultCode.PARAM_ERROR.getCode(), "Content-Type 不支持");
+        return R.fail(ResultCode.PARAM_ERROR, "Content-Type 不支持");
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public R<Void> missingParam(MissingServletRequestParameterException e, HttpServletRequest request) {
+        mark(request, ResultCode.PARAM_ERROR.getCode(), "缺少必要参数");
+        return R.fail(ResultCode.PARAM_ERROR, "缺少必要参数");
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
