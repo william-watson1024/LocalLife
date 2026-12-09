@@ -12,6 +12,16 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   outputDir: '../target/playwright-results',
+  // 业务顺序固定为 01 → 02 → 04 → 05 → 03；秒杀依赖异步 MQ，放最后。
+  // 每个 project 只匹配一个 spec，用 dependencies 串起来，避免 Playwright
+  // 默认按文件名字典序把 03 排到 04/05 前面。单独跑某条时可加 --no-deps。
+  projects: [
+    { name: '01-identity', testMatch: '01-identity.spec.js' },
+    { name: '02-order-verify', testMatch: '02-order-verify.spec.js', dependencies: ['01-identity'] },
+    { name: '04-refund', testMatch: '04-refund.spec.js', dependencies: ['02-order-verify'] },
+    { name: '05-admin-rbac', testMatch: '05-admin-rbac.spec.js', dependencies: ['04-refund'] },
+    { name: '03-seckill', testMatch: '03-seckill.spec.js', dependencies: ['05-admin-rbac'] }
+  ],
   use: {
     baseURL: 'http://127.0.0.1:5173',
     channel: 'msedge',

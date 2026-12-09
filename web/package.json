@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test e2e/01-identity.spec.js e2e/02-order-verify.spec.js e2e/04-refund.spec.js e2e/05-admin-rbac.spec.js e2e/03-seckill.spec.js"
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
