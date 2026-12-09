@@ -2,7 +2,7 @@ SET NAMES utf8mb4;
 USE locallife;
 
 -- 种子数据：30 家商家、30 个商家店长、100 个在售套餐（含 6 个售罄样例）+ 30 个下架样例、10 张券模板、
--- 1 个管理员、1 个普通用户演示账号、8 个评价用户、181 条商家评价（各商家 6 条，商家 19 为 7 条）。
+-- 1 个管理员、1 个普通用户演示账号、8 个评价用户、186 条商家评价（基础 30 家各 6 条、商家 19 为 7 条，另补 5 条关键词/差评/隐藏评价）。
 
 -- 30 家商户：火锅 5 / 烧烤 4 / 咖啡 5 / 江浙菜 4 / 日料 4 / 西餐 3 / 甜品 3 / 亲子 2
 -- 坐标统一落在北京朝阳区（纬度 39.90-39.99，经度 116.43-116.50）
@@ -244,7 +244,8 @@ ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash);
 
 -- ===== 演示评价数据 =====
 
--- 30 家商家各 6 条演示评价（商家 19 为 7 条，共 181 条），用于商家详情页展示评分与评价列表。
+-- 30 家商家各 6 条演示评价（商家 19 为 7 条），另补 5 条：包间/地铁关键词各 1 条、
+-- 3 星差评 2 条、1 条隐藏评价，共 186 条，用于商家详情页展示评分与评价列表。
 -- 评价用户 13900000002-13900000009 只用于回填昵称，密码是随机串的 BCrypt，不提供登录说明。
 -- order_no 用 MOCK- 前缀占位，与真实订单号不冲突；重复执行按 order_no 幂等。
 -- 已有数据卷可单独执行本段（user 按手机号、review 按 order_no 幂等），不需要重跑整个 seed。
@@ -451,7 +452,13 @@ INSERT INTO review (user_id, order_no, merchant_id, product_id, rating, content,
 (@review_user_1, 'MOCK-2026-3003', 30, 99, 4, '工作日中午来的，买了儿童烹饪课，场地安全做得不错，座位间距偏小，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 2254 HOUR)),
 (@review_user_2, 'MOCK-2026-3004', 30, 100, 4, '提前订了位置，买了亲子烘焙四次卡，孩子玩得很开心，就是离满分还差一点，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2571 HOUR)),
 (@review_user_3, 'MOCK-2026-3005', 30, 97, 4, '朋友推荐了这家，买了亲子 DIY 烘焙套餐，场地很干净，团购券核销等了会儿，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 288 HOUR)),
-(@review_user_4, 'MOCK-2026-3006', 30, 98, 4, '第一次来这家，买了亲子披萨 DIY 套餐，场地很干净，这道菜口味偏咸，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 605 HOUR))
+(@review_user_4, 'MOCK-2026-3006', 30, 98, 4, '第一次来这家，买了亲子披萨 DIY 套餐，场地很干净，这道菜口味偏咸，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 605 HOUR)),
+-- 补充：可检索关键词（包间/地铁）、3 星差评与隐藏评价（status=1 只在管理端可见）。
+(@review_user_1, 'MOCK-AGENT-0001', 1, 1, 5, '订的包间，隔音不错，适合边吃边聊，毛肚很新鲜。', 0, DATE_SUB(NOW(), INTERVAL 60 HOUR)),
+(@review_user_2, 'MOCK-AGENT-0003', 3, 9, 5, '地铁合生汇站出来走两分钟就到，牛肉很新鲜，带朋友来很方便。', 0, DATE_SUB(NOW(), INTERVAL 100 HOUR)),
+(@review_user_3, 'MOCK-AGENT-0009', 9, 29, 3, '周末排了一个小时队，串上来有点凉，服务也一般，不太值。', 0, DATE_SUB(NOW(), INTERVAL 140 HOUR)),
+(@review_user_4, 'MOCK-AGENT-0025', 25, 81, 3, '意面偏硬，等餐时间长，性价比一般。', 0, DATE_SUB(NOW(), INTERVAL 180 HOUR)),
+(@review_user_5, 'MOCK-AGENT-0002', 2, 5, 2, '服务态度很差，不会再来了。', 1, DATE_SUB(NOW(), INTERVAL 220 HOUR))
 ON DUPLICATE KEY UPDATE rating = VALUES(rating), content = VALUES(content), created_at = VALUES(created_at);
 
 -- 评分与评价列表保持一致：按可见评价重算，四舍五入 1 位（与 ReviewMerchantRatingRefresher 同口径）。
