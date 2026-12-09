@@ -10,6 +10,7 @@ import com.locallife.payment.entity.ReconDiff;
 import com.locallife.payment.mapper.ReconDiffMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 
@@ -45,7 +46,11 @@ public class ReconQueryService {
      * <p>
      * 条件里同时带 id 和 status=0：重复点击、或差异已被别人处理时受影响行数为 0，
      * 不会把「已处理」覆盖成「已忽略」。这里只改标记，不自动修订单/流水。
+     * <p>
+     * 加事务是为了让「更新」和「回读」在同一个事务里：更新拿到的行锁会一直持有到提交，
+     * 并发删除必须等我们提交后才能执行，因此回读不会读到 null（否则会回 200 + data:null）。
      */
+    @Transactional
     public ReconDiff markStatus(Long id, int status) {
         if (status != ReconDiff.HANDLED && status != ReconDiff.IGNORED) {
             throw new BizException(ResultCode.PARAM_ERROR, "只能标记为已处理或已忽略");
