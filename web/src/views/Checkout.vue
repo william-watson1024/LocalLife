@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
 import { fetchAllPages } from '../composables/usePagedList'
+import { couponUnavailableReason, splitCheckoutCoupons } from '../composables/couponGroups'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +16,8 @@ const product = ref(null)
 const coupons = ref([])
 const quantity = ref(1)
 const selectedCouponId = ref(null)
+// 本单不可用的券默认折叠；已使用的券在 splitCheckoutCoupons 里直接丢弃
+const showUnusable = ref(false)
 
 /* 幂等键：本页生命周期内不变。下单失败时后端会把认领释放掉，
    所以「改了数量再提交」复用同一个也不会出错单；成功后再进来是新页面、新键。 */
@@ -33,11 +36,15 @@ const originalAmount = computed(() =>
 
 /* 每张券先算一遍「现在能不能用 + 为什么不能」，只用于展示；
    最终能不能用由服务端的条件 UPDATE 决定。 */
-const couponViews = computed(() =>
-  coupons.value.map((c) => ({ coupon: c, reason: unusableReason(c) }))
-)
+const couponContext = computed(() => ({
+  merchantId: product.value?.merchantId,
+  originalAmount: originalAmount.value
+}))
 
-const usableCount = computed(() => couponViews.value.filter((v) => !v.reason).length)
+const couponGroups = computed(() => splitCheckoutCoupons(coupons.value, couponContext.value))
+const couponViews = computed(() => couponGroups.value.usable)
+const unusableViews = computed(() => couponGroups.value.unusable)
+const usableCount = computed(() => couponViews.value.length)
 
 const selectedCoupon = computed(() => {
   const hit = couponViews.value.find((v) => v.coupon.id === selectedCouponId.value)
@@ -49,17 +56,6 @@ const discountAmount = computed(() =>
 )
 
 const payAmount = computed(() => Math.max(0, originalAmount.value - discountAmount.value))
-
-function unusableReason(c) {
-  if (c.status !== 0) return '已使用'
-  if (!c.expireAt || new Date(String(c.expireAt)) <= new Date()) return '已过期'
-  if (c.merchantId != null && String(c.merchantId) !== String(product.value?.merchantId)) {
-    return c.merchantName ? `仅限「${c.merchantName}」使用` : '不适用此商家'
-  }
-  const gap = Number(c.thresholdAmount) - originalAmount.value
-  if (gap > 0) return '差 ¥' + gap.toFixed(2) + ' 可用'
-  return null
-}
 
 /* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
 function couponName(c) {
@@ -79,7 +75,7 @@ function pickCoupon(id) {
 watch(quantity, () => {
   // 数量改小了，原来选的券可能不够门槛了
   const picked = coupons.value.find((c) => c.id === selectedCouponId.value)
-  if (picked && unusableReason(picked)) selectedCouponId.value = null
+  if (picked && couponUnavailableReason(picked, couponContext.value)) selectedCouponId.value = null
 })
 
 async function loadProduct() {
@@ -91,10 +87,11 @@ async function loadProduct() {
 async function load() {
   loading.value = true
   try {
-    // 券必须取齐：只拿第一页会让「可用券」少几张，用户不知道自己还有券可用
+    // 券必须取齐：只拿第一页会让「可用券」少几张，用户不知道自己还有券可用。
+    // status 不含 2：已使用的券不再展示，不可用的（锁定/过期）由页面折叠。
     const [p, c] = await Promise.all([
       api.product(route.params.productId),
-      fetchAllPages((page, size) => api.myCoupons({ page, size }))
+      fetchAllPages((page, size) => api.myCoupons({ status: '0,1,3', page, size }))
     ])
     product.value = p
     coupons.value = c
@@ -170,9 +167,12 @@ onMounted(load)
           <section class="panel ck-block">
             <div class="ck-block-head">
               <h3>优惠券</h3>
-              <span class="ck-hint">{{ usableCount }} 张可用于本单</span>
             </div>
 
+            <div class="ck-group-head">
+              <span class="ck-group-title">可用优惠券</span>
+              <span class="ck-group-count">{{ usableCount }} 张</span>
+            </div>
             <div class="ck-coupons">
               <button type="button" class="ck-coupon" :class="{ on: !selectedCouponId }"
                       @click="pickCoupon(null)">
@@ -196,7 +196,39 @@ onMounted(load)
                 </span>
                 <span class="ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
               </button>
+
+              <p v-if="!couponViews.length" class="ck-coupon-empty">本单暂无可用优惠券</p>
             </div>
+
+            <!-- 不可用优惠券单独成组：标题行是开关，券卡只在展开后出现在标题下方 -->
+            <template v-if="unusableViews.length">
+              <button type="button" class="ck-group-head ck-group-toggle"
+                      :aria-expanded="showUnusable" aria-controls="ck-unusable"
+                      @click="showUnusable = !showUnusable">
+                <span class="ck-group-title">不可用优惠券</span>
+                <span class="ck-group-count">
+                  {{ unusableViews.length }} 张
+                  <span class="ck-group-action">{{ showUnusable ? '收起' : '展开' }}</span>
+                </span>
+              </button>
+
+              <div v-if="showUnusable" id="ck-unusable" class="ck-coupons ck-coupons-unusable">
+                <button v-for="v in unusableViews" :key="v.coupon.id" type="button" class="ck-coupon off"
+                        disabled>
+                  <span class="ck-radio"></span>
+                  <span class="ck-coupon-main">
+                    <b>¥{{ Number(v.coupon.discountAmount).toFixed(0) }}</b>
+                    <span class="ck-coupon-text">
+                      <span class="ck-coupon-name">{{ couponName(v.coupon) }}</span>
+                      <span class="ck-coupon-sub">
+                        满 {{ Number(v.coupon.thresholdAmount).toFixed(0) }} 可用 · {{ couponScope(v.coupon) }}
+                      </span>
+                    </span>
+                  </span>
+                  <span class="ck-coupon-note">{{ v.reason }}</span>
+                </button>
+              </div>
+            </template>
           </section>
         </div>
 
@@ -307,11 +339,6 @@ onMounted(load)
 .ck-block-head.is-tight {
   align-items: center;
   margin-bottom: 0;
-}
-.ck-hint {
-  font-size: 13px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
 }
 
 .ck-stepper {
@@ -436,6 +463,44 @@ onMounted(load)
   text-align: right;
   line-height: 1.5;
 }
+.ck-coupon-empty {
+  margin: 4px 0 0;
+  padding: 10px 16px;
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+/* 优惠券按「可用 / 不可用」两组展示：不可用组标题行就是展开开关 */
+.ck-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line-2);
+}
+.ck-group-toggle {
+  margin-top: 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.ck-group-toggle:hover .ck-group-title { box-shadow: inset 0 -2px 0 var(--lime); }
+.ck-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.ck-group-title { font-size: 14px; font-weight: 700; letter-spacing: .02em; }
+.ck-group-count {
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ck-group-action { margin-left: 10px; color: var(--ink); font-weight: 600; }
 
 /* ---------- 金额 ---------- */
 .ck-summary {

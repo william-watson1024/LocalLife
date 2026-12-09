@@ -6,6 +6,7 @@ import { api, cartApi, orderApi } from '../api'
 import { cart } from '../store/cart'
 import PageState from '../components/PageState.vue'
 import { fetchAllPages } from '../composables/usePagedList'
+import { splitCheckoutCoupons } from '../composables/couponGroups'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,8 @@ const group = ref(null)
 const coupons = ref([])
 const couponsLoading = ref(true)
 const selectedCouponId = ref(null)
+// 本单不可用的券默认折叠；已使用的券在 splitCheckoutCoupons 里直接丢弃
+const showUnusable = ref(false)
 const quote = ref(null)
 const quoting = ref(false)
 const quoteFailed = ref(false)
@@ -72,24 +75,18 @@ const totalItems = computed(() => {
   return items.value.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
 })
 
-/* 券的可用性先在本地过滤：/coupons/mine 不带商家/金额参数，
+/* 券的可用性先在本地过滤：/coupons/mine 不带金额参数，
    这里按当前商家 + 购物车原价算门槛，最终能不能用仍由 quote 校验。 */
-const couponViews = computed(() => coupons.value.map((c) => ({ coupon: c, reason: unusableReason(c) })))
-const usableCount = computed(() => couponViews.value.filter((v) => !v.reason).length)
+const couponGroups = computed(() => splitCheckoutCoupons(coupons.value, {
+  merchantId,
+  originalAmount: originalAmount.value
+}))
+const couponViews = computed(() => couponGroups.value.usable)
+const unusableViews = computed(() => couponGroups.value.unusable)
+const usableCount = computed(() => couponViews.value.length)
 
 const canSubmit = computed(() => !!group.value && isOpen.value
   && !!quote.value && inStock.value && !quoting.value && !submitting.value)
-
-function unusableReason(c) {
-  if (c.status !== 0) return '已使用'
-  if (!c.expireAt || new Date(String(c.expireAt)) <= new Date()) return '已过期'
-  if (c.merchantId != null && String(c.merchantId) !== String(merchantId)) {
-    return c.merchantName ? `仅限「${c.merchantName}」使用` : '不适用此商家'
-  }
-  const gap = Number(c.thresholdAmount) - originalAmount.value
-  if (gap > 0) return '差 ¥' + gap.toFixed(2) + ' 可用'
-  return null
-}
 
 /* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
 function couponName(c) {
@@ -123,8 +120,9 @@ async function fetchCartGroup() {
 async function loadCoupons() {
   couponsLoading.value = true
   try {
-    // 券必须取齐：只拿第一页会让可用券少几张
-    coupons.value = await fetchAllPages((page, size) => api.myCoupons({ page, size }))
+    // 券必须取齐：只拿第一页会让可用券少几张。
+    // status 不含 2：已使用的券不再展示，不可用的（锁定/过期）由页面折叠。
+    coupons.value = await fetchAllPages((page, size) => api.myCoupons({ status: '0,1,3', page, size }))
   } catch {
     // 券加载失败不挡结算：没有券也能下单，request 已提示
     coupons.value = []
@@ -303,9 +301,12 @@ onMounted(load)
             <section v-if="isOpen" class="panel cc-block">
               <div class="cc-block-head">
                 <h3>优惠券</h3>
-                <span class="cc-hint">{{ couponsLoading ? '加载中…' : usableCount + ' 张可用于本单' }}</span>
               </div>
 
+              <div class="cc-group-head">
+                <span class="cc-group-title">可用优惠券</span>
+                <span class="cc-group-count">{{ couponsLoading ? '加载中…' : usableCount + ' 张' }}</span>
+              </div>
               <div class="cc-coupons">
                 <button type="button" class="cc-coupon" :class="{ on: !selectedCouponId }"
                         :disabled="quoting || submitting" @click="pickCoupon(null)">
@@ -330,8 +331,40 @@ onMounted(load)
                   <span class="cc-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
                 </button>
 
+                <p v-if="!couponViews.length" class="cc-coupon-empty">本单暂无可用优惠券</p>
+
                 <p v-if="couponReason" class="cc-coupon-reason">{{ couponReason }}</p>
               </div>
+
+              <!-- 不可用优惠券单独成组：标题行是开关，券卡只在展开后出现在标题下方 -->
+              <template v-if="unusableViews.length">
+                <button type="button" class="cc-group-head cc-group-toggle"
+                        :aria-expanded="showUnusable" aria-controls="cc-unusable"
+                        @click="showUnusable = !showUnusable">
+                  <span class="cc-group-title">不可用优惠券</span>
+                  <span class="cc-group-count">
+                    {{ unusableViews.length }} 张
+                    <span class="cc-group-action">{{ showUnusable ? '收起' : '展开' }}</span>
+                  </span>
+                </button>
+
+                <div v-if="showUnusable" id="cc-unusable" class="cc-coupons cc-coupons-unusable">
+                  <button v-for="v in unusableViews" :key="v.coupon.id" type="button" class="cc-coupon off"
+                          disabled>
+                    <span class="cc-radio"></span>
+                    <span class="cc-coupon-main">
+                      <b>¥{{ Number(v.coupon.discountAmount).toFixed(0) }}</b>
+                      <span class="cc-coupon-text">
+                        <span class="cc-coupon-name">{{ couponName(v.coupon) }}</span>
+                        <span class="cc-coupon-sub">
+                          满 {{ Number(v.coupon.thresholdAmount).toFixed(0) }} 可用 · {{ couponScope(v.coupon) }}
+                        </span>
+                      </span>
+                    </span>
+                    <span class="cc-coupon-note">{{ v.reason }}</span>
+                  </button>
+                </div>
+              </template>
             </section>
           </div>
 
@@ -533,11 +566,6 @@ onMounted(load)
   font-size: 18px;
   letter-spacing: .02em;
 }
-.cc-hint {
-  font-size: 13px;
-  color: var(--ink-mute);
-  font-variant-numeric: tabular-nums;
-}
 
 /* ---------- 优惠券 ---------- */
 .cc-coupons {
@@ -637,6 +665,44 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.7;
 }
+.cc-coupon-empty {
+  margin: 4px 0 0;
+  padding: 10px 16px;
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+/* 优惠券按「可用 / 不可用」两组展示：不可用组标题行就是展开开关 */
+.cc-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--line-2);
+}
+.cc-group-toggle {
+  margin-top: 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.cc-group-toggle:hover .cc-group-title { box-shadow: inset 0 -2px 0 var(--lime); }
+.cc-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.cc-group-title { font-size: 14px; font-weight: 700; letter-spacing: .02em; }
+.cc-group-count {
+  color: var(--ink-mute);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cc-group-action { margin-left: 10px; color: var(--ink); font-weight: 600; }
 
 /* ---------- 金额 ---------- */
 .cc-summary {

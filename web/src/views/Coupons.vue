@@ -4,13 +4,13 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
-import { usePagedList, fetchAllPages } from '../composables/usePagedList'
+import { fetchAllPages } from '../composables/usePagedList'
+import { useMineCoupons } from '../composables/useMineCoupons'
 
 const templates = ref([])
 const initialLoading = ref(true)
 const receiving = ref(null)
 const route = useRoute()
-const tab = ref('available')
 // 一个模板可能领多张，这里记「模板 id → 已领数量」，不能再用 Set 只看有没有领过
 const claimedCounts = ref({})
 const now = ref(Date.now())
@@ -19,38 +19,41 @@ let clock = null
 
 const statusText = { 0: '未使用', 1: '已锁定', 2: '已使用', 3: '已过期' }
 
-const statusFilter = computed(() => {
-  if (tab.value === 'available') return '0'
-  if (tab.value === 'used') return '2,3'
-  return ''
-})
-
 const {
-  list: mine, total: mineTotal, hasMore, loading, loadingMore, load: loadMine
-} = usePagedList((page, size) => api.myCoupons({ status: statusFilter.value, page, size }), 10)
+  mine,
+  mineTotal,
+  mineHasMore,
+  mineLoading,
+  mineLoadingMore,
+  loadMine,
+  unusable,
+  unusableTotal,
+  unusableHasMore,
+  unusableLoading,
+  unusableLoadingMore,
+  loadUnusable,
+  unusableOpen,
+  loadAll,
+  toggleUnusable
+} = useMineCoupons((params) => api.myCoupons(params), 10)
 
 const flashTemplates = computed(() => templates.value.filter((t) => t.saleMode === 2))
 const normalTemplates = computed(() => templates.value.filter((t) => t.saleMode !== 2))
-
-const tabs = [
-  { key: 'available', label: '可用' },
-  { key: 'used', label: '已用 / 过期' },
-  { key: 'all', label: '全部' }
-]
 
 async function loadTemplates() {
   templates.value = await fetchAllPages((page, size) => api.couponTemplates({ page, size }))
 }
 
 async function loadOwned() {
-  const all = await fetchAllPages((page, size) => api.myCoupons({ page, size }))
+  // 领券计数要算上已使用的券（用掉也占每人限领），所以这里显式取全量状态
+  const all = await fetchAllPages((page, size) => api.myCoupons({ status: '0,1,2,3', page, size }))
   const counts = {}
   for (const c of all) counts[c.templateId] = (counts[c.templateId] || 0) + 1
   claimedCounts.value = counts
 }
 
 async function refreshAll() {
-  await Promise.all([loadTemplates(), loadOwned(), loadMine(true)])
+  await Promise.all([loadTemplates(), loadOwned(), loadAll()])
 }
 
 async function firstLoad() {
@@ -60,11 +63,6 @@ async function firstLoad() {
   } finally {
     initialLoading.value = false
   }
-}
-
-function pickTab(value) {
-  tab.value = value
-  loadMine(true)
 }
 
 const claimed = (t) => claimedCounts.value[t.id] || 0
@@ -182,7 +180,9 @@ onUnmounted(() => {
       <h1 class="c-h1">领一张，<span class="accent-text">省一笔</span>。</h1>
     </header>
 
-    <PageState :loading="initialLoading" :empty="!templates.length && !mine.length" empty-text="暂时没有可领取的券">
+    <PageState :loading="initialLoading"
+               :empty="!templates.length && !mine.length && !unusableTotal"
+               empty-text="暂时没有可领取的券">
       <section v-if="flashTemplates.length" class="c-sec">
         <div class="c-sec-head">
           <h2 class="c-h2">限时秒杀</h2>
@@ -244,43 +244,87 @@ onUnmounted(() => {
 
       <section id="my-coupons" class="c-sec c-mine">
         <div class="c-sec-head is-mine">
-          <h2 class="c-h2">我的券<span class="c-sec-note">共 {{ loading || initialLoading ? '—' : mineTotal }} 张</span></h2>
-          <div class="c-tabs" role="group" aria-label="按状态筛选我的券">
-            <button v-for="tb in tabs" :key="tb.key" type="button" class="c-tab"
-                    :class="{ on: tab === tb.key }" :aria-pressed="tab === tb.key"
-                    @click="pickTab(tb.key)">
-              {{ tb.label }}
-            </button>
-          </div>
+          <h2 class="c-h2">我的券</h2>
         </div>
 
-        <PageState :loading="loading" :empty="!mine.length" empty-text="这里还没有券，先领一张试试">
-          <div class="tickets c-tickets">
-            <article v-for="c in mine" :key="c.id" class="ticket c-ticket"
-                     :class="{ owned: c.status !== 0, 'is-past': c.status !== 0 }">
-              <div class="ticket-left">
-                <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
-                <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
-              </div>
-              <span class="ticket-notch"></span>
-              <span class="ticket-notch b"></span>
-              <div class="ticket-right">
-                <div class="c-ticket-main">
-                  <h3 class="ticket-title">
-                    {{ titleOf(c) }}
-                    <span class="c-status" :class="{ 'is-past': c.status !== 0 }">{{ statusText[c.status] }}</span>
-                  </h3>
-                  <p class="ticket-meta">{{ scopeText(c) }}</p>
-                  <p class="ticket-meta">有效期至 {{ expireText(c) }}</p>
+        <PageState :loading="mineLoading || unusableLoading"
+                   :empty="!mine.length && !unusableTotal"
+                   empty-text="这里还没有券，先领一张试试">
+          <div class="c-group">
+            <div class="c-group-head">
+              <h3 class="c-group-title">可用优惠券</h3>
+              <span class="c-group-count">{{ mineLoading || initialLoading ? '—' : mineTotal }} 张</span>
+            </div>
+
+            <p v-if="!mine.length" class="c-none">暂时没有可用的券。</p>
+            <div v-else class="tickets c-tickets">
+              <article v-for="c in mine" :key="c.id" class="ticket c-ticket">
+                <div class="ticket-left">
+                  <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
+                  <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
                 </div>
-              </div>
-            </article>
+                <span class="ticket-notch"></span>
+                <span class="ticket-notch b"></span>
+                <div class="ticket-right">
+                  <div class="c-ticket-main">
+                    <h3 class="ticket-title">{{ titleOf(c) }}</h3>
+                    <p class="ticket-meta">{{ scopeText(c) }}</p>
+                    <p class="ticket-meta">有效期至 {{ expireText(c) }}</p>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <div v-if="mineHasMore" class="c-more">
+              <button class="btn-ghost" :disabled="mineLoadingMore" @click="loadMine(false)">
+                {{ mineLoadingMore ? '加载中…' : '加载更多' }}
+              </button>
+            </div>
           </div>
 
-          <div v-if="hasMore" class="c-more">
-            <button class="btn-ghost" :disabled="loadingMore" @click="loadMine(false)">
-              {{ loadingMore ? '加载中…' : '加载更多' }}
+          <!-- 不可用优惠券独立成组：标题行就是开关，券卡只在展开后出现在标题下方。
+               已使用的券不进入这里，也不占这里的人数。 -->
+          <div v-if="unusableTotal" class="c-group c-group-unusable">
+            <button type="button" class="c-group-head c-group-toggle"
+                    :aria-expanded="unusableOpen" aria-controls="unusable-coupons"
+                    @click="toggleUnusable">
+              <span class="c-group-title">不可用优惠券</span>
+              <span class="c-group-count">
+                {{ unusableLoading ? '—' : unusableTotal }} 张
+                <span class="c-group-action">{{ unusableOpen ? '收起' : '展开' }}</span>
+              </span>
             </button>
+
+            <div v-if="unusableOpen" id="unusable-coupons">
+              <PageState :loading="unusableLoading" :empty="!unusable.length" empty-text="没有不可用的券">
+                <div class="tickets c-tickets">
+                  <article v-for="c in unusable" :key="c.id" class="ticket c-ticket is-past">
+                    <div class="ticket-left">
+                      <div class="ticket-amount"><small>¥</small>{{ c.discountAmount }}</div>
+                      <div class="ticket-cond">满 {{ c.thresholdAmount }} 可用</div>
+                    </div>
+                    <span class="ticket-notch"></span>
+                    <span class="ticket-notch b"></span>
+                    <div class="ticket-right">
+                      <div class="c-ticket-main">
+                        <h3 class="ticket-title">
+                          {{ titleOf(c) }}
+                          <span class="c-status is-past">{{ statusText[c.status] }}</span>
+                        </h3>
+                        <p class="ticket-meta">{{ scopeText(c) }}</p>
+                        <p class="ticket-meta">有效期至 {{ expireText(c) }}</p>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+
+                <div v-if="unusableHasMore" class="c-more">
+                  <button class="btn-ghost" :disabled="unusableLoadingMore" @click="loadUnusable(false)">
+                    {{ unusableLoadingMore ? '加载中…' : '加载更多' }}
+                  </button>
+                </div>
+              </PageState>
+            </div>
           </div>
         </PageState>
       </section>
@@ -362,7 +406,7 @@ onUnmounted(() => {
 /* 已领满 / 已用：褪成灰票，但文字保持可读（不用 .5 透明度） */
 .c-tickets .ticket.owned { opacity: .72; }
 .c-tickets .ticket.owned .ticket-title { color: var(--ink-soft); }
-/* 我的券里的已用 / 过期：靠灰底和灰印章表示状态，日期仍然要看得清 */
+/* 我的券里不可用的券：靠灰底和灰印章表示状态，日期仍然要看得清 */
 .c-tickets .ticket.is-past { opacity: 1; }
 .c-tickets .ticket.is-past .ticket-meta { color: var(--ink-mute); }
 
@@ -381,30 +425,53 @@ onUnmounted(() => {
 }
 .c-status.is-past { background: transparent; border-color: var(--line-2); color: var(--ink-mute); }
 
-/* ---------- 我的券 ---------- */
+/* ---------- 我的券：可用 / 不可用两组 ---------- */
 .c-sec-head.is-mine { flex-wrap: wrap; row-gap: 12px; }
-.c-tabs {
+.c-group + .c-group { margin-top: 36px; }
+.c-group-head {
   display: flex;
-  border: 2px solid var(--ink);
-  background: var(--ink-1);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 16px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line-2);
 }
-.c-tab {
-  padding: 7px 15px;
+.c-group-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .02em;
+}
+.c-group-count {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--ink-mute);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.c-group-toggle {
+  width: 100%;
   border: 0;
-  border-right: 2px solid var(--ink);
+  border-bottom: 1px solid var(--line-2);
   border-radius: 0;
-  background: #fff;
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .02em;
+  text-align: left;
   cursor: pointer;
-  transition: background .16s ease, color .16s ease;
 }
-.c-tab:last-child { border-right: 0; }
-.c-tab:hover { background: var(--lime); }
-.c-tab.on { background: var(--ink); color: #fff; }
+.c-group-toggle:hover .c-group-title { box-shadow: inset 0 -2px 0 var(--lime); }
+.c-group-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.c-group-action { margin-left: 10px; color: var(--ink); font-weight: 600; }
+.c-none {
+  margin: 0;
+  padding: 8px 0 4px;
+  color: var(--ink-mute);
+  font-size: 14px;
+  line-height: 1.8;
+}
 
 .c-more { display: flex; justify-content: center; margin-top: 28px; }
 
@@ -422,7 +489,5 @@ onUnmounted(() => {
   .c-ticket .ticket-title { font-size: 17px; }
   .c-ticket .ticket-right { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
   .c-claim { align-self: stretch; }
-  .c-tabs { width: 100%; }
-  .c-tab { flex: 1; padding: 7px 8px; font-size: 12px; }
 }
 </style>

@@ -70,7 +70,7 @@ public class CouponController {
         return R.ok(seckillService.status(UserContext.userId(), claimId));
     }
 
-    /** status 可重复也可逗号分隔（{@code status=2,3}），不传就是全部 */
+    /** status 可重复也可逗号分隔（{@code status=2,3}），不传默认不含已使用 */
     @GetMapping("/mine")
     public R<PageResult<UserCoupon>> mine(@RequestParam(required = false) List<Integer> status,
                                           PageQuery page) {
