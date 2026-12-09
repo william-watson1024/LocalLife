@@ -356,15 +356,15 @@ class ReconQueryServiceTest {
     }
 
     @Test
-    @DisplayName("C-2 无事务：类上与两个方法上都没有 @Transactional")
-    void serviceIsNotTransactional() throws NoSuchMethodException {
+    @DisplayName("C-2 事务边界：类上与 adminList 无 @Transactional，markStatus 有")
+    void markStatusIsTransactionalOnly() throws NoSuchMethodException {
         assertFalse(ReconQueryService.class.isAnnotationPresent(Transactional.class), "类上不应有事务");
         assertFalse(ReconQueryService.class
                 .getMethod("adminList", Integer.class, LocalDate.class, PageQuery.class)
                 .isAnnotationPresent(Transactional.class), "adminList 不应有事务");
-        assertFalse(ReconQueryService.class
+        assertTrue(ReconQueryService.class
                 .getMethod("markStatus", Long.class, int.class)
-                .isAnnotationPresent(Transactional.class), "markStatus 不应有事务");
+                .isAnnotationPresent(Transactional.class), "markStatus 应有事务：更新与回读必须同一事务");
     }
 
     @Test
