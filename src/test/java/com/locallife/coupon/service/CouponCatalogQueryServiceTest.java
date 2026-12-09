@@ -231,7 +231,7 @@ class CouponCatalogQueryServiceTest {
     // --------------------------------------------------------------- myCoupons
 
     @Test
-    @DisplayName("U-1 无状态过滤：wrapper 只含 user_id，领取时间/id 倒序，回填 1 次")
+    @DisplayName("U-1 无状态过滤：默认排除已使用（status <> 2），领取时间/id 倒序，回填 1 次")
     void myCouponsWithoutStatusFilter() {
         when(userCouponMapper.selectPage(any(), any()))
                 .thenReturn(page(1, 20, 2, List.of(userCoupon(1L), userCoupon(2L))));
@@ -243,9 +243,11 @@ class CouponCatalogQueryServiceTest {
         AbstractWrapper<UserCoupon, ?, ?> wrapper = captureUserCouponWrapper();
         String where = wrapper.getSqlSegment();
         assertEquals(USER_ID, conditionValue(wrapper, "user_id", "="));
+        assertEquals(UserCoupon.USED, conditionValue(wrapper, "status", "<>"),
+                () -> "默认列表必须排除已使用的券：" + where);
         assertFalse(where.toUpperCase().contains("STATUS IN"), () -> "无状态过滤不应有 IN：" + where);
         assertEquals(List.of("CREATED_AT DESC", "ID DESC"), orderByColumns(where));
-        assertEquals(1, paramsOf(wrapper).size(), () -> "只绑定 user_id：" + paramsOf(wrapper));
+        assertEquals(2, paramsOf(wrapper).size(), () -> "只绑定 user_id 与 status<>2：" + paramsOf(wrapper));
         List<UserCoupon> targets = capturedUserCouponTargets();
         assertEquals(2, targets.size(), "回填入参应是本页两条");
         assertSame(result.records().get(0), targets.get(0));
@@ -253,20 +255,22 @@ class CouponCatalogQueryServiceTest {
     }
 
     @Test
-    @DisplayName("U-2 多状态过滤：status IN 绑定 2、3")
+    @DisplayName("U-2 显式多状态：status IN 绑定 2、3，不再附加默认排除（领券计数要查已使用）")
     void myCouponsFiltersMultipleStatuses() {
         when(userCouponMapper.selectPage(any(), any())).thenReturn(page(1, 20, 0, List.of()));
 
         service.myCoupons(USER_ID, List.of(2, 3), pageQuery("1", "20"));
 
         AbstractWrapper<UserCoupon, ?, ?> wrapper = captureUserCouponWrapper();
-        assertTrue(wrapper.getSqlSegment().toUpperCase().contains("STATUS IN"));
+        String where = wrapper.getSqlSegment();
+        assertTrue(where.toUpperCase().contains("STATUS IN"));
+        assertFalse(where.toUpperCase().contains("STATUS <>"), () -> "显式 status 不应再排除 2：" + where);
         Map<String, Object> params = paramsOf(wrapper);
         assertTrue(params.containsValue(2) && params.containsValue(3), () -> "IN 应绑 2/3：" + params);
     }
 
     @Test
-    @DisplayName("U-3 空状态列表：视为不过滤，仍只查一次")
+    @DisplayName("U-3 空状态列表：等同无状态，默认排除已使用，仍只查一次")
     void myCouponsTreatsEmptyStatusesAsNoFilter() {
         when(userCouponMapper.selectPage(any(), any())).thenReturn(page(1, 20, 0, List.of()));
 
@@ -274,7 +278,22 @@ class CouponCatalogQueryServiceTest {
 
         AbstractWrapper<UserCoupon, ?, ?> wrapper = captureUserCouponWrapper();
         assertFalse(wrapper.getSqlSegment().toUpperCase().contains("STATUS IN"));
-        assertEquals(1, paramsOf(wrapper).size());
+        assertEquals(UserCoupon.USED, conditionValue(wrapper, "status", "<>"));
+        assertEquals(2, paramsOf(wrapper).size());
+    }
+
+    @Test
+    @DisplayName("U-11 只查已使用：status IN 绑定 2，不附加默认排除，供领券计数取全量")
+    void myCouponsCanQueryUsedExplicitly() {
+        when(userCouponMapper.selectPage(any(), any())).thenReturn(page(1, 20, 0, List.of()));
+
+        service.myCoupons(USER_ID, List.of(2), pageQuery("1", "20"));
+
+        AbstractWrapper<UserCoupon, ?, ?> wrapper = captureUserCouponWrapper();
+        String where = wrapper.getSqlSegment();
+        assertTrue(where.toUpperCase().contains("STATUS IN"));
+        assertFalse(where.toUpperCase().contains("STATUS <>"), () -> "显式查 2 时不应再排除 2：" + where);
+        assertEquals(2, paramsOf(wrapper).size(), () -> "只绑定 user_id 与 status IN：" + paramsOf(wrapper));
     }
 
     @Test

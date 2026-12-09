@@ -48,8 +48,11 @@ public class CouponCatalogQueryService {
     }
 
     /**
-     * 我的券。status 可选、可多值（{@code status=2,3}），方便页面按「可用 / 已用+过期 / 全部」切 tab；
-     * 切 tab 必须走服务端过滤，否则只能过滤当前页，翻页之后结果就错。
+     * 我的券。status 可选、可多值（{@code status=2,3}），方便页面按「可用 / 不可用」取数；
+     * 切分组必须走服务端过滤，否则只能过滤当前页，翻页之后结果就错。
+     * <p>
+     * 不传 status 是用户默认视图：已使用（2）不返回——用户列表不再展示用过的券。
+     * 显式传 status 时原样过滤，领券计数需要一次取全量（含已使用）来对齐每人限领。
      */
     public PageResult<UserCoupon> myCoupons(Long userId, List<Integer> statuses, PageQuery query) {
         boolean filterStatus = statuses != null && !statuses.isEmpty();
@@ -57,6 +60,7 @@ public class CouponCatalogQueryService {
                 new LambdaQueryWrapper<UserCoupon>()
                         .eq(UserCoupon::getUserId, userId)
                         .in(filterStatus, UserCoupon::getStatus, statuses)
+                        .ne(!filterStatus, UserCoupon::getStatus, UserCoupon.USED)
                         .orderByDesc(UserCoupon::getCreatedAt)
                         .orderByDesc(UserCoupon::getId)));
         display.fillUserCoupons(result.records());
