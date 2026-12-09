@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { api } from '../api'
 import PageState from '../components/PageState.vue'
 import { fetchAllPages } from '../composables/usePagedList'
+import { couponUnavailableReason, splitCheckoutCoupons } from '../composables/couponGroups'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +16,8 @@ const product = ref(null)
 const coupons = ref([])
 const quantity = ref(1)
 const selectedCouponId = ref(null)
+// 本单不可用的券默认折叠；已使用的券在 splitCheckoutCoupons 里直接丢弃
+const showUnusable = ref(false)
 
 /* 幂等键：本页生命周期内不变。下单失败时后端会把认领释放掉，
    所以「改了数量再提交」复用同一个也不会出错单；成功后再进来是新页面、新键。 */
@@ -33,11 +36,18 @@ const originalAmount = computed(() =>
 
 /* 每张券先算一遍「现在能不能用 + 为什么不能」，只用于展示；
    最终能不能用由服务端的条件 UPDATE 决定。 */
-const couponViews = computed(() =>
-  coupons.value.map((c) => ({ coupon: c, reason: unusableReason(c) }))
-)
+const couponContext = computed(() => ({
+  merchantId: product.value?.merchantId,
+  originalAmount: originalAmount.value
+}))
 
-const usableCount = computed(() => couponViews.value.filter((v) => !v.reason).length)
+const couponGroups = computed(() => splitCheckoutCoupons(coupons.value, couponContext.value))
+const couponViews = computed(() => couponGroups.value.usable)
+const unusableViews = computed(() => couponGroups.value.unusable)
+const usableCount = computed(() => couponViews.value.length)
+const visibleCouponViews = computed(() => (
+  showUnusable.value ? couponViews.value.concat(unusableViews.value) : couponViews.value
+))
 
 const selectedCoupon = computed(() => {
   const hit = couponViews.value.find((v) => v.coupon.id === selectedCouponId.value)
@@ -49,17 +59,6 @@ const discountAmount = computed(() =>
 )
 
 const payAmount = computed(() => Math.max(0, originalAmount.value - discountAmount.value))
-
-function unusableReason(c) {
-  if (c.status !== 0) return '已使用'
-  if (!c.expireAt || new Date(String(c.expireAt)) <= new Date()) return '已过期'
-  if (c.merchantId != null && String(c.merchantId) !== String(product.value?.merchantId)) {
-    return c.merchantName ? `仅限「${c.merchantName}」使用` : '不适用此商家'
-  }
-  const gap = Number(c.thresholdAmount) - originalAmount.value
-  if (gap > 0) return '差 ¥' + gap.toFixed(2) + ' 可用'
-  return null
-}
 
 /* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
 function couponName(c) {
@@ -79,7 +78,7 @@ function pickCoupon(id) {
 watch(quantity, () => {
   // 数量改小了，原来选的券可能不够门槛了
   const picked = coupons.value.find((c) => c.id === selectedCouponId.value)
-  if (picked && unusableReason(picked)) selectedCouponId.value = null
+  if (picked && couponUnavailableReason(picked, couponContext.value)) selectedCouponId.value = null
 })
 
 async function loadProduct() {
@@ -91,10 +90,11 @@ async function loadProduct() {
 async function load() {
   loading.value = true
   try {
-    // 券必须取齐：只拿第一页会让「可用券」少几张，用户不知道自己还有券可用
+    // 券必须取齐：只拿第一页会让「可用券」少几张，用户不知道自己还有券可用。
+    // status 不含 2：已使用的券不再展示，不可用的（锁定/过期）由页面折叠。
     const [p, c] = await Promise.all([
       api.product(route.params.productId),
-      fetchAllPages((page, size) => api.myCoupons({ page, size }))
+      fetchAllPages((page, size) => api.myCoupons({ status: '0,1,3', page, size }))
     ])
     product.value = p
     coupons.value = c
@@ -180,7 +180,7 @@ onMounted(load)
                 <span class="ck-coupon-plain">不使用优惠券</span>
               </button>
 
-              <button v-for="v in couponViews" :key="v.coupon.id" type="button" class="ck-coupon"
+              <button v-for="v in visibleCouponViews" :key="v.coupon.id" type="button" class="ck-coupon"
                       :class="{ on: selectedCouponId === v.coupon.id, off: !!v.reason }"
                       :disabled="!!v.reason"
                       @click="pickCoupon(v.coupon.id)">
@@ -196,7 +196,15 @@ onMounted(load)
                 </span>
                 <span class="ck-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
               </button>
+
+              <p v-if="!couponViews.length" class="ck-coupon-empty">本单暂无可用优惠券</p>
             </div>
+
+            <button v-if="unusableViews.length" type="button" class="ck-fold"
+                    :aria-expanded="showUnusable" @click="showUnusable = !showUnusable">
+              <span>不可用的券（{{ unusableViews.length }}）</span>
+              <span class="ck-fold-action">{{ showUnusable ? '收起' : '展开' }}</span>
+            </button>
           </section>
         </div>
 
@@ -436,6 +444,35 @@ onMounted(load)
   text-align: right;
   line-height: 1.5;
 }
+.ck-coupon-empty {
+  margin: 4px 0 0;
+  padding: 10px 16px;
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+/* 不可用券折叠开关：不占券卡的位置，只露一行入口 */
+.ck-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border: 2px solid var(--line-2);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease;
+}
+.ck-fold:hover { border-color: var(--ink); background: var(--ink-3); }
+.ck-fold:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.ck-fold-action { color: var(--ink-mute); font-size: 12px; }
+.ck-fold:hover .ck-fold-action { color: var(--ink); }
 
 /* ---------- 金额 ---------- */
 .ck-summary {

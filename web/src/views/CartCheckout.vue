@@ -6,6 +6,7 @@ import { api, cartApi, orderApi } from '../api'
 import { cart } from '../store/cart'
 import PageState from '../components/PageState.vue'
 import { fetchAllPages } from '../composables/usePagedList'
+import { splitCheckoutCoupons } from '../composables/couponGroups'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,8 @@ const group = ref(null)
 const coupons = ref([])
 const couponsLoading = ref(true)
 const selectedCouponId = ref(null)
+// 本单不可用的券默认折叠；已使用的券在 splitCheckoutCoupons 里直接丢弃
+const showUnusable = ref(false)
 const quote = ref(null)
 const quoting = ref(false)
 const quoteFailed = ref(false)
@@ -72,24 +75,21 @@ const totalItems = computed(() => {
   return items.value.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0)
 })
 
-/* 券的可用性先在本地过滤：/coupons/mine 不带商家/金额参数，
+/* 券的可用性先在本地过滤：/coupons/mine 不带金额参数，
    这里按当前商家 + 购物车原价算门槛，最终能不能用仍由 quote 校验。 */
-const couponViews = computed(() => coupons.value.map((c) => ({ coupon: c, reason: unusableReason(c) })))
-const usableCount = computed(() => couponViews.value.filter((v) => !v.reason).length)
+const couponGroups = computed(() => splitCheckoutCoupons(coupons.value, {
+  merchantId,
+  originalAmount: originalAmount.value
+}))
+const couponViews = computed(() => couponGroups.value.usable)
+const unusableViews = computed(() => couponGroups.value.unusable)
+const usableCount = computed(() => couponViews.value.length)
+const visibleCouponViews = computed(() => (
+  showUnusable.value ? couponViews.value.concat(unusableViews.value) : couponViews.value
+))
 
 const canSubmit = computed(() => !!group.value && isOpen.value
   && !!quote.value && inStock.value && !quoting.value && !submitting.value)
-
-function unusableReason(c) {
-  if (c.status !== 0) return '已使用'
-  if (!c.expireAt || new Date(String(c.expireAt)) <= new Date()) return '已过期'
-  if (c.merchantId != null && String(c.merchantId) !== String(merchantId)) {
-    return c.merchantName ? `仅限「${c.merchantName}」使用` : '不适用此商家'
-  }
-  const gap = Number(c.thresholdAmount) - originalAmount.value
-  if (gap > 0) return '差 ¥' + gap.toFixed(2) + ' 可用'
-  return null
-}
 
 /* 券名和适用商家由后端从模板 / 商家表回填；模板被删时退回按面额拼一个名字。 */
 function couponName(c) {
@@ -123,8 +123,9 @@ async function fetchCartGroup() {
 async function loadCoupons() {
   couponsLoading.value = true
   try {
-    // 券必须取齐：只拿第一页会让可用券少几张
-    coupons.value = await fetchAllPages((page, size) => api.myCoupons({ page, size }))
+    // 券必须取齐：只拿第一页会让可用券少几张。
+    // status 不含 2：已使用的券不再展示，不可用的（锁定/过期）由页面折叠。
+    coupons.value = await fetchAllPages((page, size) => api.myCoupons({ status: '0,1,3', page, size }))
   } catch {
     // 券加载失败不挡结算：没有券也能下单，request 已提示
     coupons.value = []
@@ -313,7 +314,7 @@ onMounted(load)
                   <span class="cc-coupon-plain">不使用优惠券</span>
                 </button>
 
-                <button v-for="v in couponViews" :key="v.coupon.id" type="button" class="cc-coupon"
+                <button v-for="v in visibleCouponViews" :key="v.coupon.id" type="button" class="cc-coupon"
                         :class="{ on: selectedCouponId === v.coupon.id, off: !!v.reason }"
                         :disabled="!!v.reason || quoting || submitting"
                         @click="pickCoupon(v.coupon.id)">
@@ -330,8 +331,16 @@ onMounted(load)
                   <span class="cc-coupon-note">{{ v.reason || '至 ' + String(v.coupon.expireAt).slice(0, 10) }}</span>
                 </button>
 
+                <p v-if="!couponViews.length" class="cc-coupon-empty">本单暂无可用优惠券</p>
+
                 <p v-if="couponReason" class="cc-coupon-reason">{{ couponReason }}</p>
               </div>
+
+              <button v-if="unusableViews.length" type="button" class="cc-fold"
+                      :aria-expanded="showUnusable" @click="showUnusable = !showUnusable">
+                <span>不可用的券（{{ unusableViews.length }}）</span>
+                <span class="cc-fold-action">{{ showUnusable ? '收起' : '展开' }}</span>
+              </button>
             </section>
           </div>
 
@@ -637,6 +646,35 @@ onMounted(load)
   font-size: 13px;
   line-height: 1.7;
 }
+.cc-coupon-empty {
+  margin: 4px 0 0;
+  padding: 10px 16px;
+  color: var(--ink-mute);
+  font-size: 13px;
+  line-height: 1.7;
+}
+/* 不可用券折叠开关：默认只露一行入口，点开才渲染券卡 */
+.cc-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 16px;
+  border: 2px solid var(--line-2);
+  border-radius: 0;
+  background: var(--ink-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease;
+}
+.cc-fold:hover { border-color: var(--ink); background: var(--ink-3); }
+.cc-fold:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.cc-fold-action { color: var(--ink-mute); font-size: 12px; }
+.cc-fold:hover .cc-fold-action { color: var(--ink); }
 
 /* ---------- 金额 ---------- */
 .cc-summary {
