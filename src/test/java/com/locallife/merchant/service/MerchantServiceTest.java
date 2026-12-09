@@ -534,6 +534,22 @@ class MerchantServiceTest {
         assertTrue(paramsOf(wrapper).containsValue(null), () -> "id 应绑定 null：" + paramsOf(wrapper));
     }
 
+    @Test
+    @DisplayName("PA-1 待审核列表：audit_status = ?(0) 且 id 倒序")
+    void pendingAuditFiltersPendingStatus() {
+        when(merchantMapper.selectPage(any(), any()))
+                .thenReturn(page(1, 20, 1, List.of(merchant(Merchant.AUDIT_PENDING, 1))));
+
+        PageResult<Merchant> result = service.pendingAudit(pageQuery("1", "20"));
+
+        AbstractWrapper<Merchant, ?, ?> wrapper = captureListWrapper();
+        String where = wrapper.getSqlSegment();
+        assertEquals(0, conditionValue(wrapper, "audit_status", "="));
+        assertEquals(List.of("ID DESC"), orderByColumns(where));
+        assertEquals(1L, result.total());
+        assertEquals(1, paramsOf(wrapper).size(), () -> "只绑定 audit_status：" + paramsOf(wrapper));
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private static BizException assertBizError(ResultCode code, String message, Executable action) {

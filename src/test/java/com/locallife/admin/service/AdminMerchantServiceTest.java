@@ -36,6 +36,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -427,6 +428,65 @@ class AdminMerchantServiceTest {
         verify(merchantMapper, times(1)).update(isNull(), any());
     }
 
+    @Test
+    @DisplayName("A-1 通过审核：SET audit_status=1、audit_remark(trim)、audit_at，selectById 2 次（存在性 + 回读）")
+    void auditApprovesMerchant() {
+        Merchant pending = pendingMerchant();
+        Merchant approved = auditedMerchant(Merchant.AUDIT_APPROVED, "资料齐全");
+        when(merchantMapper.selectById(MERCHANT_ID)).thenReturn(pending, approved);
+        when(merchantMapper.update(isNull(), any())).thenReturn(1);
+
+        Merchant result = service.audit(MERCHANT_ID, true, " 资料齐全 ");
+
+        Map<String, Object> set = setValues(captureUpdateWrapper());
+        assertEquals(1, set.get("audit_status"));
+        assertEquals("资料齐全", set.get("audit_remark"));
+        assertTrue(set.get("audit_at") instanceof LocalDateTime, () -> "audit_at 应为服务器时间：" + set);
+        assertSame(approved, result);
+        verify(merchantMapper, times(2)).selectById(MERCHANT_ID);
+    }
+
+    @Test
+    @DisplayName("A-2 驳回：SET audit_status=2，备注 trim 后落库")
+    void auditRejectsMerchantWithTrimmedRemark() {
+        when(merchantMapper.selectById(MERCHANT_ID))
+                .thenReturn(pendingMerchant(), auditedMerchant(Merchant.AUDIT_REJECTED, "执照不清"));
+        when(merchantMapper.update(isNull(), any())).thenReturn(1);
+
+        service.audit(MERCHANT_ID, false, " 执照不清 ");
+
+        Map<String, Object> set = setValues(captureUpdateWrapper());
+        assertEquals(2, set.get("audit_status"));
+        assertEquals("执照不清", set.get("audit_remark"));
+    }
+
+    @Test
+    @DisplayName("A-3 重复审核（已通过）：PARAM_ERROR「该商家已通过审核」，不 update")
+    void auditRejectsAlreadyApproved() {
+        when(merchantMapper.selectById(MERCHANT_ID))
+                .thenReturn(auditedMerchant(Merchant.AUDIT_APPROVED, "资料齐全"));
+
+        assertBizError(ResultCode.PARAM_ERROR, "该商家已通过审核",
+                () -> service.audit(MERCHANT_ID, true, "再通过一次"));
+
+        verify(merchantMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("A-4 备注 201 字 → 400「审核备注最多 200 字」；id 查不到 → 404「商家不存在」")
+    void auditRejectsInvalidRemarkAndMissingMerchant() {
+        when(merchantMapper.selectById(MERCHANT_ID)).thenReturn(pendingMerchant());
+
+        assertBizError(ResultCode.PARAM_ERROR, "审核备注最多 200 字",
+                () -> service.audit(MERCHANT_ID, true, "k".repeat(201)));
+        verify(merchantMapper, never()).update(any(), any());
+
+        when(merchantMapper.selectById(999L)).thenReturn(null);
+
+        assertBizError(ResultCode.NOT_FOUND, "商家不存在", () -> service.audit(999L, true, "资料齐全"));
+        verify(merchantMapper, never()).update(any(), any());
+    }
+
     // ---------------------------------------------------------------- 契约
 
     @Test
@@ -529,6 +589,20 @@ class AdminMerchantServiceTest {
         merchant.setRating(new BigDecimal("4.5"));
         merchant.setCommissionRate(commissionRate);
         merchant.setCreatedAt(CREATED_AT);
+        return merchant;
+    }
+
+    private static Merchant pendingMerchant() {
+        Merchant merchant = merchant(null);
+        merchant.setAuditStatus(Merchant.AUDIT_PENDING);
+        return merchant;
+    }
+
+    private static Merchant auditedMerchant(int auditStatus, String auditRemark) {
+        Merchant merchant = merchant(null);
+        merchant.setAuditStatus(auditStatus);
+        merchant.setAuditRemark(auditRemark);
+        merchant.setAuditAt(LocalDateTime.of(2026, 12, 9, 10, 0));
         return merchant;
     }
 

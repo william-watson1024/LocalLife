@@ -228,6 +228,43 @@ class MerchantAuthServiceTest {
         assertEquals(MERCHANT_NAME, result.merchantName());
     }
 
+    @Test
+    @DisplayName("L-10 入驻待审核（auditStatus=0）：BIZ_ERROR「入驻申请审核中，请耐心等待」，不签 token")
+    void loginRejectsPendingAudit() {
+        when(staffMapper.selectOne(any())).thenReturn(staff(MerchantStaff.ENABLED, MerchantStaff.ROLE_OWNER, "店长"));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(merchantMapper.selectById(MERCHANT_ID)).thenReturn(auditedMerchant(Merchant.AUDIT_PENDING, null));
+
+        assertBizError(ResultCode.BIZ_ERROR, "入驻申请审核中，请耐心等待", () -> service.login(PHONE, PASSWORD));
+
+        verifyNoInteractions(jwtUtil);
+    }
+
+    @Test
+    @DisplayName("L-11 入驻已驳回且有备注：文案为「入驻申请已被驳回：」+ 备注")
+    void loginRejectsRejectedAuditWithRemark() {
+        when(staffMapper.selectOne(any())).thenReturn(staff(MerchantStaff.ENABLED, MerchantStaff.ROLE_OWNER, "店长"));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(merchantMapper.selectById(MERCHANT_ID))
+                .thenReturn(auditedMerchant(Merchant.AUDIT_REJECTED, "资料不全"));
+
+        assertBizError(ResultCode.BIZ_ERROR, "入驻申请已被驳回：资料不全", () -> service.login(PHONE, PASSWORD));
+
+        verifyNoInteractions(jwtUtil);
+    }
+
+    @Test
+    @DisplayName("L-12 入驻已驳回但备注为空白：文案不带冒号（判空按 trim）")
+    void loginRejectsRejectedAuditWithoutRemark() {
+        when(staffMapper.selectOne(any())).thenReturn(staff(MerchantStaff.ENABLED, MerchantStaff.ROLE_OWNER, "店长"));
+        when(passwordEncoder.matches(PASSWORD, HASH)).thenReturn(true);
+        when(merchantMapper.selectById(MERCHANT_ID)).thenReturn(auditedMerchant(Merchant.AUDIT_REJECTED, "  "));
+
+        assertBizError(ResultCode.BIZ_ERROR, "入驻申请已被驳回", () -> service.login(PHONE, PASSWORD));
+
+        verifyNoInteractions(jwtUtil);
+    }
+
     // ---------------------------------------------------------- changePassword
 
     @Test
@@ -319,25 +356,44 @@ class MerchantAuthServiceTest {
     // -------------------------------------------------------------- register
 
     @Test
-    @DisplayName("R-1 正常注册：建店 → 建店长 → 直接签 token，文本 trim 后落库")
+    @DisplayName("R-1 正常注册：建店 → 建店长 → 返回待审核（不签 token），文本 trim 后落库")
     void registerCreatesMerchantAndOwner() {
         when(staffMapper.selectCount(any())).thenReturn(0L);
         stubMerchantInsert(MERCHANT_ID);
         stubStaffInsert(STAFF_ID);
 
-        MerchantAuthService.LoginResult result = service.register(
+        MerchantAuthService.RegisterResult result = service.register(
                 command(PHONE, CODE, PASSWORD, " 老王饭店 ", " 美食 ", " 中山路1号 "));
 
-        assertEquals(new MerchantAuthService.LoginResult(MTOKEN, STAFF_ID, MERCHANT_ID, MERCHANT_NAME, "店长",
-                MerchantStaff.ROLE_OWNER), result);
+        assertEquals(new MerchantAuthService.RegisterResult(MERCHANT_ID, MERCHANT_NAME,
+                Merchant.AUDIT_PENDING), result);
         verify(smsService, times(1)).verifyCode(PHONE, CODE);
         verify(merchantMapper, times(1)).insert(any(Merchant.class));
         verify(staffMapper, times(1)).insert(any(MerchantStaff.class));
-        verify(jwtUtil, times(1)).generateMerchant(STAFF_ID, MERCHANT_ID, PHONE);
+        // 入驻待审核：注册不再签发 token，登录要等审核通过
+        verifyNoInteractions(jwtUtil);
         ArgumentCaptor<Wrapper<MerchantStaff>> wrapperCaptor = ArgumentCaptor.forClass(Wrapper.class);
         verify(staffMapper, times(1)).selectCount(wrapperCaptor.capture());
         assertTrue(hasExactCondition(wrapperCaptor.getValue().getSqlSegment(), "phone"),
                 () -> "查重必须按 phone 过滤：" + wrapperCaptor.getValue().getSqlSegment());
+    }
+
+    @Test
+    @DisplayName("R-1b 建店即待审核：插入实体的 auditStatus=AUDIT_PENDING，备注与时间留空")
+    void registerPersistsPendingAuditStatus() {
+        when(staffMapper.selectCount(any())).thenReturn(0L);
+        stubMerchantInsert(MERCHANT_ID);
+        stubStaffInsert(STAFF_ID);
+
+        service.register(command(PHONE, CODE, PASSWORD, MERCHANT_NAME, "美食", "中山路1号"));
+
+        ArgumentCaptor<Merchant> merchantCaptor = ArgumentCaptor.forClass(Merchant.class);
+        verify(merchantMapper, times(1)).insert(merchantCaptor.capture());
+        Merchant merchant = merchantCaptor.getValue();
+        assertEquals(Integer.valueOf(Merchant.AUDIT_PENDING), merchant.getAuditStatus());
+        assertEquals(0, merchant.getAuditStatus().intValue());
+        assertNull(merchant.getAuditRemark());
+        assertNull(merchant.getAuditAt());
     }
 
     @ParameterizedTest(name = "case={1}")
@@ -494,20 +550,20 @@ class MerchantAuthServiceTest {
     }
 
     @Test
-    @DisplayName("R-11 建店未回填 id：staff.merchantId 与返回值 merchantId 均为 null")
+    @DisplayName("R-11 建店未回填 id：staff.merchantId 与返回值 merchantId 均为 null，审核状态仍为待审核")
     void registerToleratesMerchantWithoutBackfilledId() {
         when(staffMapper.selectCount(any())).thenReturn(0L);
         when(merchantMapper.insert(any(Merchant.class))).thenReturn(1);
         stubStaffInsert(STAFF_ID);
 
-        MerchantAuthService.LoginResult result = service.register(
+        MerchantAuthService.RegisterResult result = service.register(
                 command(PHONE, CODE, PASSWORD, MERCHANT_NAME, "美食", "中山路1号"));
 
         ArgumentCaptor<MerchantStaff> staffCaptor = ArgumentCaptor.forClass(MerchantStaff.class);
         verify(staffMapper, times(1)).insert(staffCaptor.capture());
         assertNull(staffCaptor.getValue().getMerchantId(), "建店 id 未回填时店长挂不上商户");
         assertNull(result.merchantId());
-        assertEquals(STAFF_ID, result.staffId());
+        assertEquals(Merchant.AUDIT_PENDING, result.auditStatus());
     }
 
     @Test
@@ -594,6 +650,13 @@ class MerchantAuthServiceTest {
         merchant.setName(MERCHANT_NAME);
         merchant.setStatus(status);
         merchant.setOpenStatus(openStatus);
+        return merchant;
+    }
+
+    private static Merchant auditedMerchant(Integer auditStatus, String auditRemark) {
+        Merchant merchant = merchant(1, 1);
+        merchant.setAuditStatus(auditStatus);
+        merchant.setAuditRemark(auditRemark);
         return merchant;
     }
 
