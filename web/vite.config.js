@@ -5,6 +5,12 @@ import { fileURLToPath, URL } from 'node:url'
 export default defineConfig({
   plugins: [vue()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  test: {
+    environment: 'jsdom',
+    include: ['test/**/*.spec.js'],
+    restoreMocks: true,
+    clearMocks: true
+  },
   server: {
     port: 5173,
     proxy: {
