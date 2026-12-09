@@ -218,7 +218,7 @@ onMounted(load)
               <b>¥{{ payAmount.toFixed(2) }}</b>
             </div>
 
-            <button class="btn-primary ck-submit"
+            <button class="btn-primary ck-submit" data-testid="checkout-submit"
                     :disabled="submitting || product.stock <= 0" @click="submit">
               {{ product.stock <= 0 ? '已售罄' : submitting ? '提交中…' : '提交订单' }}
             </button>

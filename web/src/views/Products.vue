@@ -118,7 +118,8 @@ onMounted(() => load(true))
                       @click.stop="addToCart(p)">
                 {{ adding[p.id] ? '加入中…' : '加入购物车' }}
               </button>
-              <button type="button" class="p-act is-main" @click.stop="buy(p)">立即购买</button>
+              <button type="button" class="p-act is-main" data-testid="product-buy"
+                      @click.stop="buy(p)">立即购买</button>
             </template>
             <button v-else type="button" class="p-act is-main" disabled>已售罄</button>
           </div>
