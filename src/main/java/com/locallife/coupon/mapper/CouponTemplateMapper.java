@@ -49,6 +49,14 @@ public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
             "AND (end_at IS NULL OR end_at > NOW())")
     int deductIssuedCountForSeckill(@Param("templateId") Long templateId);
 
+    @Update("UPDATE coupon_template SET issued_count = issued_count + #{count} " +
+            "WHERE id = #{templateId} AND status = 1 AND sale_mode = 2 " +
+            "AND issued_count + #{count} <= total_count " +
+            "AND (start_at IS NULL OR start_at <= NOW()) " +
+            "AND (end_at IS NULL OR end_at > NOW())")
+    int deductIssuedCountForSeckillBatch(@Param("templateId") Long templateId,
+                                         @Param("count") int count);
+
     /** 定向券单条扣减：V1 和分发阶段的兜底，sale_mode=3 才允许。 */
     @Update("UPDATE coupon_template SET issued_count = issued_count + 1 " +
             "WHERE id = #{templateId} AND status = 1 AND sale_mode = 3 " +

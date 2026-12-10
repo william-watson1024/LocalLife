@@ -28,6 +28,7 @@ public class SeckillClaimListener implements RocketMQListener<String> {
 
     private final ObjectMapper objectMapper;
     private final SeckillClaimService claimService;
+    private final SeckillClaimOutbox outbox;
 
     @Override
     public void onMessage(String payload) {
@@ -45,6 +46,11 @@ public class SeckillClaimListener implements RocketMQListener<String> {
         }
         if (message.claimId() == null || message.userId() == null || message.templateId() == null) {
             log.warn("[秒杀] 消息缺少必要字段，忽略 claimId={}", message.claimId());
+            return;
+        }
+        if (outbox.enabled()) {
+            // 先写 Redis outbox，再返回 ACK；后台 worker 批量落库
+            outbox.enqueue(message);
             return;
         }
         claimService.handle(message);

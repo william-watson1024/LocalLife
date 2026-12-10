@@ -116,6 +116,11 @@ coupon:
     pending-batch-size: 100
     pending-scan-interval-ms: 30000
     pending-initial-delay-ms: 20000
+    outbox:
+      enabled: false
+      batch-size: 50
+      scan-interval-ms: 5
+      ttl-hours: 168
     reconcile:
       interval-ms: 30000
       initial-delay-ms: 15000
