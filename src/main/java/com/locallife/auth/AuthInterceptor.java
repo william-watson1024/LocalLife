@@ -13,6 +13,9 @@ import org.springframework.web.servlet.HandlerMapping;
 @RequiredArgsConstructor
 public class AuthInterceptor implements HandlerInterceptor {
 
+    /** 秒杀入口不再回库查用户状态；其他 C 端接口保持原行为。 */
+    private static final String SECKILL_PATTERN = "/api/coupons/{templateId}/seckill";
+
     private final JwtUtil jwtUtil;
     private final UserGuard userGuard;
     private final AbuseGuard abuseGuard;
@@ -31,8 +34,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             abuseGuard.checkOrderCreate(login.userId());
         }
 
-        // 放在 try 外面：账号被禁用抛的 401 不能被当成「token 坏了」吞掉
-        userGuard.check(login);
+        // 秒杀是高频热路径：只验 JWT，不回库查用户状态；其他入口保持禁用即时生效。
+        // 关闭即时生效是业务取舍，见 docs/1300-决策记录/1330-秒杀幂等查询取舍.md。
+        if (!SECKILL_PATTERN.equals(pattern)) {
+            // 放在 try 外面：账号被禁用抛的 401 不能被当成「token 坏了」吞掉
+            userGuard.check(login);
+        }
         UserContext.set(login);
         return true;
     }

@@ -8,8 +8,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * 预扣成功后的落地方向：DB 已有终态就先对账回放，否则投递 MQ。
+ * 预扣成功后的落地方向：直接投递 MQ。
  * <p>
+ * 预扣成功后不再回查 claim 终态；DB 冲突由 consumer 的 {@code uk_claim_id} 兜底。
  * 投递失败时先在 MySQL 竞争终态（SEND_FAILED）：赢了就回补这次预扣并把结果返回给用户；
  * 连终态都写不了则保留 QUEUED 交给看门狗，绝不能单方面回补 Redis。
  */
@@ -25,10 +26,8 @@ class SeckillClaimDispatcher {
 
     SeckillStartResult dispatch(SeckillPreDeductResult preDeduct, SeckillClaimContext context) {
         if (preDeduct.preDeducted()) {
-            SeckillStartResult existing = lookup.resolveExistingAfterPreDeduct(context);
-            if (existing != null) {
-                return existing;
-            }
+            // 预扣成功后不再回查 claim 终态：直接发 MQ，冲突交给 consumer 的
+            // uk_claim_id 与补偿处理。取舍见 docs/1300-决策记录/1330-秒杀幂等查询取舍.md。
             return enqueue(context, preDeduct.message(), preDeduct.remaining());
         }
         if (preDeduct.alreadyQueued()) {

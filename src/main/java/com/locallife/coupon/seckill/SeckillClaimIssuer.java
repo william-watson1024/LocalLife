@@ -45,13 +45,8 @@ public class SeckillClaimIssuer {
         if (replayed != null) {
             return replayed;
         }
-        // 缓存缺失不代表是新请求：先按 claimId 查 MySQL 终态，再决定是否接受。
-        // 这样即使已经领满/售罄/下架，同一 requestId 仍返回原来的 SUCCESS/FAILED，
-        // 不会在业务校验处被 1000 挡住，也不会再预扣。
-        replayed = lookup.replayDbTerminal(context);
-        if (replayed != null) {
-            return replayed;
-        }
+        // 缓存 miss 后不再查 DB 终态：抢券回执按 best-effort 处理，最终以用户券列表为准。
+        // 取舍见 docs/1300-决策记录/1330-秒杀幂等查询取舍.md。
         abuseGuard.checkCouponSeckill(userId);
         return dispatcher.dispatch(preDeduct.attempt(context), context);
     }
