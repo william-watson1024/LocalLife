@@ -118,8 +118,9 @@ coupon:
     pending-initial-delay-ms: 20000
     outbox:
       enabled: true
-      batch-size: 50
-      scan-interval-ms: 5
+      group: seckill-batch
+      batch-size: 100
+      block-ms: 1000
       ttl-hours: 168
     reconcile:
       interval-ms: 30000
