@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "hot-5000",
+    "mode":  "hot",
+    "targetRps":  5000,
+    "durationSec":  45,
+    "warmupSec":  10,
+    "requests":  224984,
+    "actualRps":  4999.4,
+    "dropped":  16,
+    "ok":  224891,
+    "notFound":  0,
+    "retry":  0,
+    "other":  93,
+    "avgMs":  2.29,
+    "p50Ms":  1.68,
+    "p95Ms":  5.86,
+    "p99Ms":  11.64,
+    "maxMs":  71.87,
+    "sqlDetail":  0,
+    "redisHmget":  225091,
+    "generalLog":  "/var/lib/mysql/general-hot-5000-220342.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results\\summary-hot-5000.json"
+}
