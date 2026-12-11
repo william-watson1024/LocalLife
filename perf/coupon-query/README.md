@@ -17,8 +17,9 @@
 | 冷缓存击穿 200 / 500 / 1,000 QPS | 每档只回源 **1 次**，0 可重试错误 |
 | 不存在券 500 / 1,000 QPS | 全部 404，详情 SQL **0** |
 | accept 队列放大后 5,000 / 6,000 QPS | p95 35.8 / 62.7ms，k6 丢弃上升 |
+| 基线对照 `/api/health` | 实测上限约 5,800–6,300 QPS |
 
-单机稳定工作点：**4,000 QPS 左右（3,500–4,500 区间）**。5,000 以上本轮没测准：同配置单轮 p95 波动约 ±30%，更像是压测端连接爬坡，但不足以排除应用侧排队。
+单机稳定工作点：**4,000 QPS 左右（3,500–4,500 区间）**，约为同机 `/api/health` 上限（约 6,000 QPS）的 70%，**不是应用极限**。5,000 以上本轮没测准：同配置单轮 p95 波动约 ±30%，更像是压测端连接爬坡，但不足以排除应用侧排队。
 
 ## 二、脚本
 
@@ -27,6 +28,7 @@ perf/coupon-query/
   seed.mjs            # 200 张秒杀券 + 1 个手签 JWT
   run-ladder.ps1      # 阶梯执行 + MySQL general log 计数 + Redis 计数
   k6/detail.js        # constant-arrival-rate，hot / cold / miss 三种模式
+  k6/health.js        # 基线对照：同机 /api/health 的上限
   results/            # 默认配置 10 档结果
   results-tuned/      # accept-count=1000 / max-connections=16384 归因实验
 ```
