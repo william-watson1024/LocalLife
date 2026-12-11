@@ -1,0 +1,36 @@
+﻿{
+    "label":  "V2",
+    "templateId":  880002,
+    "taskId":  "2131256641652998145",
+    "createMs":  387.4,
+    "execMs":  4790.4,
+    "totalMs":  5177.8,
+    "dbExecMs":  3000,
+    "status":  3,
+    "successCount":  10000,
+    "failedCount":  0,
+    "totalCount":  10000,
+    "duplicateRows":  0,
+    "invalidRows":  0,
+    "readRow":  10000,
+    "startedAt":  "2026-12-11T13:15:56",
+    "finishedAt":  "2026-12-11T13:15:59",
+    "timeline":  [
+                     {
+                         "t":  0,
+                         "status":  7
+                     },
+                     {
+                         "t":  1077,
+                         "status":  0
+                     },
+                     {
+                         "t":  1616,
+                         "status":  1
+                     },
+                     {
+                         "t":  4789,
+                         "status":  3
+                     }
+                 ]
+}
