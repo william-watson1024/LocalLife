@@ -5,8 +5,8 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
-import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
-import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
+import org.apache.rocketmq.client.consumer.listener.ConsumeOrderlyStatus;
+import org.apache.rocketmq.client.consumer.listener.MessageListenerOrderly;
 import org.apache.rocketmq.client.exception.MQClientException;
 import org.apache.rocketmq.common.message.MessageExt;
 import org.springframework.beans.factory.annotation.Value;
@@ -51,10 +51,11 @@ class SeckillMqBatchConsumer {
         DefaultMQPushConsumer pushConsumer = new DefaultMQPushConsumer(consumerGroup);
         pushConsumer.setNamesrvAddr(nameServer);
         pushConsumer.setConsumeMessageBatchMaxSize(batchSize);
+        pushConsumer.setPullBatchSize(batchSize);
         pushConsumer.setConsumeThreadMin(threads);
         pushConsumer.setConsumeThreadMax(threads);
         pushConsumer.registerMessageListener(
-                (MessageListenerConcurrently) (messages, context) -> consume(messages));
+                (MessageListenerOrderly) (messages, context) -> consume(messages));
         try {
             pushConsumer.subscribe(topic, tag);
             pushConsumer.start();
@@ -66,13 +67,13 @@ class SeckillMqBatchConsumer {
                 consumerGroup, topic, tag, batchSize, threads);
     }
 
-    private ConsumeConcurrentlyStatus consume(List<MessageExt> messages) {
+    private ConsumeOrderlyStatus consume(List<MessageExt> messages) {
         List<String> payloads = messages.stream()
                 .map(message -> new String(message.getBody(), StandardCharsets.UTF_8))
                 .toList();
         return handler.handle(payloads)
-                ? ConsumeConcurrentlyStatus.CONSUME_SUCCESS
-                : ConsumeConcurrentlyStatus.RECONSUME_LATER;
+                ? ConsumeOrderlyStatus.SUCCESS
+                : ConsumeOrderlyStatus.SUSPEND_CURRENT_QUEUE_A_MOMENT;
     }
 
     @PreDestroy
