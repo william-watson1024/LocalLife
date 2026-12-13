@@ -1,7 +1,8 @@
 SET NAMES utf8mb4;
 USE locallife;
 
--- 种子数据：30 家商家、30 个商家店长、100 个在售套餐（含 6 个售罄样例）+ 30 个下架样例、10 张券模板、1 个管理员、1 个普通用户演示账号。
+-- 种子数据：30 家商家、30 个商家店长、100 个在售套餐（含 6 个售罄样例）+ 30 个下架样例、10 张券模板、
+-- 1 个管理员、1 个普通用户演示账号、8 个评价用户、186 条商家评价（基础 30 家各 6 条、商家 19 为 7 条，另补 5 条关键词/差评/隐藏评价）。
 
 -- 30 家商户：火锅 5 / 烧烤 4 / 咖啡 5 / 江浙菜 4 / 日料 4 / 西餐 3 / 甜品 3 / 亲子 2
 -- 坐标统一落在北京朝阳区（纬度 39.90-39.99，经度 116.43-116.50）
@@ -240,3 +241,229 @@ ON DUPLICATE KEY UPDATE username = username;
 INSERT INTO `user` (phone, nickname, password_hash, status, is_admin)
 VALUES ('13900000001', '演示用户', '$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK', 0, 0)
 ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash);
+
+-- ===== 演示评价数据 =====
+
+-- 30 家商家各 6 条演示评价（商家 19 为 7 条），另补 5 条：包间/地铁关键词各 1 条、
+-- 3 星差评 2 条、1 条隐藏评价，共 186 条，用于商家详情页展示评分与评价列表。
+-- 评价用户 13900000002-13900000009 只用于回填昵称，密码是随机串的 BCrypt，不提供登录说明。
+-- order_no 用 MOCK- 前缀占位，与真实订单号不冲突；重复执行按 order_no 幂等。
+-- 已有数据卷可单独执行本段（user 按手机号、review 按 order_no 幂等），不需要重跑整个 seed。
+SET NAMES utf8mb4;
+USE locallife;
+INSERT INTO `user` (phone, nickname, password_hash, status, is_admin) VALUES
+('13900000002', '小鹿乱撞', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000003', '干饭人阿伟', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000004', 'Momo', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000005', '芝士蛋糕控', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000006', '周末探店', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000007', '阿柚', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000008', '北纬三十九', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0),
+('13900000009', '一碗小甜水', '$2b$10$fsiS3J3M5SAC0LQu9V36KOyCnKbBzfjsUZBEVYOL.vxzH5v1N1eTm', 0, 0)
+ON DUPLICATE KEY UPDATE phone = phone;
+
+SET @review_user_1 = (SELECT id FROM `user` WHERE phone = '13900000002');
+SET @review_user_2 = (SELECT id FROM `user` WHERE phone = '13900000003');
+SET @review_user_3 = (SELECT id FROM `user` WHERE phone = '13900000004');
+SET @review_user_4 = (SELECT id FROM `user` WHERE phone = '13900000005');
+SET @review_user_5 = (SELECT id FROM `user` WHERE phone = '13900000006');
+SET @review_user_6 = (SELECT id FROM `user` WHERE phone = '13900000007');
+SET @review_user_7 = (SELECT id FROM `user` WHERE phone = '13900000008');
+SET @review_user_8 = (SELECT id FROM `user` WHERE phone = '13900000009');
+
+INSERT INTO review (user_id, order_no, merchant_id, product_id, rating, content, status, created_at) VALUES
+(@review_user_6, 'MOCK-2026-0101', 1, 1, 5, '在附近办事，就顺路过来了，买了双人牛油火锅套餐，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 83 HOUR)),
+(@review_user_7, 'MOCK-2026-0102', 1, 2, 5, '朋友推荐了这家，买了四人聚餐套餐，味道很正，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 400 HOUR)),
+(@review_user_8, 'MOCK-2026-0103', 1, 3, 5, '刷到评价不错，特意来试试，买了单人午市套餐，分量给得实在，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 717 HOUR)),
+(@review_user_1, 'MOCK-2026-0104', 1, 4, 5, '下班顺路过来，买了毛肚黄喉双拼，味道很正，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1034 HOUR)),
+(@review_user_2, 'MOCK-2026-0105', 1, 1, 4, '周末和朋友过来的，买了双人牛油火锅套餐，牛肉口感很好，停车不太方便，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1351 HOUR)),
+(@review_user_3, 'MOCK-2026-0106', 1, 2, 4, '第一次来这家，买了四人聚餐套餐，味道很正，差一点点就满分了，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1668 HOUR)),
+(@review_user_3, 'MOCK-2026-0201', 2, 5, 5, '工作日中午来的，买了双人麻辣套餐，食材新鲜，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 136 HOUR)),
+(@review_user_4, 'MOCK-2026-0202', 2, 6, 5, '朋友推荐了这家，买了三人家庭套餐，出品稳定，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 453 HOUR)),
+(@review_user_5, 'MOCK-2026-0203', 2, 7, 5, '周末和朋友过来的，买了巴蜀九宫格套餐，味道很正，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 770 HOUR)),
+(@review_user_6, 'MOCK-2026-0204', 2, 8, 4, '刷到评价不错，特意来试试，买了巴蜀小吃拼盘，分量给得实在，这道菜口味偏咸，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1087 HOUR)),
+(@review_user_7, 'MOCK-2026-0205', 2, 5, 4, '提前订了位置，买了双人麻辣套餐，食材新鲜，离满分只差一点，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1404 HOUR)),
+(@review_user_8, 'MOCK-2026-0206', 2, 6, 4, '第一次来这家，买了三人家庭套餐，出品稳定，上菜稍慢，其他都好，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1721 HOUR)),
+(@review_user_8, 'MOCK-2026-0301', 3, 9, 5, '刷到评价不错，特意来试试，买了潮汕牛肉双人餐，分量给得实在，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 189 HOUR)),
+(@review_user_1, 'MOCK-2026-0302', 3, 10, 5, '朋友推荐了这家，买了全牛宴四人餐，食材新鲜，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 506 HOUR)),
+(@review_user_2, 'MOCK-2026-0303', 3, 11, 5, '下班顺路过来，买了鲜切牛肉单人餐，出品稳定，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 823 HOUR)),
+(@review_user_3, 'MOCK-2026-0304', 3, 9, 5, '工作日中午来的，买了潮汕牛肉双人餐，牛肉很新鲜，切得也薄，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1140 HOUR)),
+(@review_user_4, 'MOCK-2026-0305', 3, 10, 4, '在附近办事，就顺路过来了，买了全牛宴四人餐，牛肉口感很好，团购券核销等了会儿，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1457 HOUR)),
+(@review_user_5, 'MOCK-2026-0306', 3, 11, 4, '第二次来了，买了鲜切牛肉单人餐，味道很正，这道菜口味偏咸，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1774 HOUR)),
+(@review_user_5, 'MOCK-2026-0401', 4, 12, 5, '工作日中午来的，买了双人畅吃套餐，味道很正，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 242 HOUR)),
+(@review_user_6, 'MOCK-2026-0402', 4, 13, 5, '下班顺路过来，买了四人聚会套餐，分量给得实在，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 559 HOUR)),
+(@review_user_7, 'MOCK-2026-0403', 4, 14, 5, '朋友推荐了这家，买了工作日单人餐，食材新鲜，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 876 HOUR)),
+(@review_user_8, 'MOCK-2026-0404', 4, 15, 5, '带家里人一起来的，买了捞派毛肚套餐，毛肚处理得很干净，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1193 HOUR)),
+(@review_user_1, 'MOCK-2026-0405', 4, 12, 5, '在附近办事，就顺路过来了，买了双人畅吃套餐，味道很正，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1510 HOUR)),
+(@review_user_2, 'MOCK-2026-0406', 4, 13, 4, '第一次来这家，买了四人聚会套餐，分量给得实在，差一点点就满分了，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1827 HOUR)),
+(@review_user_2, 'MOCK-2026-0501', 5, 16, 5, '第一次来这家，买了老北京双人涮肉，出品稳定，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 295 HOUR)),
+(@review_user_3, 'MOCK-2026-0502', 5, 17, 5, '朋友推荐了这家，买了四人铜锅套餐，锅底香而不燥，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 612 HOUR)),
+(@review_user_4, 'MOCK-2026-0503', 5, 18, 4, '带家里人一起来的，买了单人涮肉套餐，汤底越煮越香，上菜稍慢，其他都好，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 929 HOUR)),
+(@review_user_5, 'MOCK-2026-0504', 5, 16, 4, '在附近办事，就顺路过来了，买了老北京双人涮肉，味道很正，停车不太方便，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1246 HOUR)),
+(@review_user_6, 'MOCK-2026-0505', 5, 17, 4, '工作日中午来的，买了四人铜锅套餐，分量给得实在，离满分只差一点，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1563 HOUR)),
+(@review_user_7, 'MOCK-2026-0506', 5, 18, 4, '下班顺路过来，买了单人涮肉套餐，食材新鲜，环境有点吵，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1880 HOUR)),
+(@review_user_7, 'MOCK-2026-0601', 6, 19, 5, '第一次来这家，买了双人烤肉套餐，烤得火候刚好，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 348 HOUR)),
+(@review_user_8, 'MOCK-2026-0602', 6, 20, 5, '朋友推荐了这家，买了四人畅吃套餐，出品稳定，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 665 HOUR)),
+(@review_user_1, 'MOCK-2026-0603', 6, 21, 4, '第二次来了，买了和牛双人套餐，味道很正，这道菜口味偏咸，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 982 HOUR)),
+(@review_user_2, 'MOCK-2026-0604', 6, 22, 4, '在附近办事，就顺路过来了，买了单人烤肉定食，分量给得实在，就是离满分还差一点，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1299 HOUR)),
+(@review_user_3, 'MOCK-2026-0605', 6, 19, 4, '下班顺路过来，买了双人烤肉套餐，食材新鲜，上菜稍慢，其他都好，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1616 HOUR)),
+(@review_user_4, 'MOCK-2026-0606', 6, 20, 4, '工作日中午来的，买了四人畅吃套餐，出品稳定，停车不太方便，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1933 HOUR)),
+(@review_user_4, 'MOCK-2026-0701', 7, 23, 5, '带家里人一起来的，买了双人撸串套餐，小串调味很正，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 401 HOUR)),
+(@review_user_5, 'MOCK-2026-0702', 7, 24, 5, '第一次来这家，买了四人夜宵套餐，食材新鲜，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 718 HOUR)),
+(@review_user_6, 'MOCK-2026-0703', 7, 25, 4, '朋友推荐了这家，买了单人加班套餐，出品稳定，差一点点就满分了，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1035 HOUR)),
+(@review_user_7, 'MOCK-2026-0704', 7, 23, 4, '第二次来了，买了双人撸串套餐，食材新鲜，团购券核销等了会儿，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1352 HOUR)),
+(@review_user_8, 'MOCK-2026-0705', 7, 24, 4, '刷到评价不错，特意来试试，买了四人夜宵套餐，分量给得实在，这道菜口味偏咸，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1669 HOUR)),
+(@review_user_1, 'MOCK-2026-0706', 7, 25, 4, '下班顺路过来，买了单人加班套餐，食材新鲜，差一点点就满分了，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1986 HOUR)),
+(@review_user_1, 'MOCK-2026-0801', 8, 26, 5, '第二次来了，买了厚切牛舌双人餐，味道很正，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 454 HOUR)),
+(@review_user_2, 'MOCK-2026-0802', 8, 27, 5, '下班顺路过来，买了和牛品鉴四人餐，分量给得实在，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 771 HOUR)),
+(@review_user_3, 'MOCK-2026-0803', 8, 28, 5, '在附近办事，就顺路过来了，买了轻食烤肉单人餐，食材新鲜，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1088 HOUR)),
+(@review_user_4, 'MOCK-2026-0804', 8, 26, 5, '朋友推荐了这家，买了厚切牛舌双人餐，出品稳定，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1405 HOUR)),
+(@review_user_5, 'MOCK-2026-0805', 8, 27, 4, '带家里人一起来的，买了和牛品鉴四人餐，牛肉很新鲜，切得也薄，离满分只差一点，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1722 HOUR)),
+(@review_user_6, 'MOCK-2026-0806', 8, 28, 4, '周末和朋友过来的，买了轻食烤肉单人餐，小串调味很正，团购券核销等了会儿，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 2039 HOUR)),
+(@review_user_6, 'MOCK-2026-0901', 9, 29, 5, '第一次来这家，买了双人烧烤套餐，分量给得实在，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 507 HOUR)),
+(@review_user_7, 'MOCK-2026-0902', 9, 30, 4, '下班顺路过来，买了四人聚会套餐，味道很正，上菜稍慢，其他都好，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 824 HOUR)),
+(@review_user_8, 'MOCK-2026-0903', 9, 31, 4, '在附近办事，就顺路过来了，买了单人解馋套餐，分量给得实在，停车不太方便，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1141 HOUR)),
+(@review_user_1, 'MOCK-2026-0904', 9, 29, 4, '第二次来了，买了双人烧烤套餐，烤得火候刚好，就是离满分还差一点，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1458 HOUR)),
+(@review_user_2, 'MOCK-2026-0905', 9, 30, 4, '朋友推荐了这家，买了四人聚会套餐，出品稳定，环境有点吵，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1775 HOUR)),
+(@review_user_3, 'MOCK-2026-0906', 9, 31, 4, '刷到评价不错，特意来试试，买了单人解馋套餐，味道很正，座位间距偏小，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2092 HOUR)),
+(@review_user_3, 'MOCK-2026-1001', 10, 32, 5, '工作日中午来的，买了精品手冲咖啡，出杯速度很快，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 560 HOUR)),
+(@review_user_4, 'MOCK-2026-1002', 10, 33, 5, '下班顺路过来，买了双人下午茶套餐，座位很舒服，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 877 HOUR)),
+(@review_user_5, 'MOCK-2026-1003', 10, 34, 5, '带家里人一起来的，买了早餐咖啡套餐，豆子烘得很干净，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1194 HOUR)),
+(@review_user_6, 'MOCK-2026-1004', 10, 35, 5, '第一次来这家，买了单人办公套餐，环境很舒服，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1511 HOUR)),
+(@review_user_7, 'MOCK-2026-1005', 10, 32, 4, '提前订了位置，买了精品手冲咖啡，豆子烘得很干净，环境有点吵，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1828 HOUR)),
+(@review_user_8, 'MOCK-2026-1006', 10, 33, 4, '朋友推荐了这家，买了双人下午茶套餐，座位很舒服，差一点点就满分了，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 2145 HOUR)),
+(@review_user_8, 'MOCK-2026-1101', 11, 36, 5, '在附近办事，就顺路过来了，买了双人咖啡套餐，座位很舒服，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 613 HOUR)),
+(@review_user_1, 'MOCK-2026-1102', 11, 37, 5, '下班顺路过来，买了商务单人套餐，出杯速度很快，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 930 HOUR)),
+(@review_user_2, 'MOCK-2026-1103', 11, 38, 5, '第二次来了，买了招牌拿铁 + 甜品，出杯速度很快，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1247 HOUR)),
+(@review_user_3, 'MOCK-2026-1104', 11, 36, 4, '周末和朋友过来的，买了双人咖啡套餐，出品稳定，价格略高，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1564 HOUR)),
+(@review_user_4, 'MOCK-2026-1105', 11, 37, 4, '第一次来这家，买了商务单人套餐，环境很舒服，离满分只差一点，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1881 HOUR)),
+(@review_user_5, 'MOCK-2026-1106', 11, 38, 4, '工作日中午来的，买了招牌拿铁 + 甜品，奶泡打得很细，座位间距偏小，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 2198 HOUR)),
+(@review_user_5, 'MOCK-2026-1201', 12, 39, 5, '下班顺路过来，买了手冲品鉴双人餐，手冲果酸明亮，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 666 HOUR)),
+(@review_user_6, 'MOCK-2026-1202', 12, 40, 5, '朋友推荐了这家，买了招牌拿铁单人餐，奶泡打得很细，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 983 HOUR)),
+(@review_user_7, 'MOCK-2026-1203', 12, 41, 5, '工作日中午来的，买了冷萃咖啡套餐，出杯速度很快，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1300 HOUR)),
+(@review_user_8, 'MOCK-2026-1204', 12, 39, 5, '周末和朋友过来的，买了手冲品鉴双人餐，环境很舒服，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1617 HOUR)),
+(@review_user_1, 'MOCK-2026-1205', 12, 40, 4, '带家里人一起来的，买了招牌拿铁单人餐，出杯速度很快，环境有点吵，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1934 HOUR)),
+(@review_user_2, 'MOCK-2026-1206', 12, 41, 4, '提前订了位置，买了冷萃咖啡套餐，出杯速度很快，座位间距偏小，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2251 HOUR)),
+(@review_user_2, 'MOCK-2026-1301', 13, 42, 5, '第一次来这家，买了露台双人下午茶，座位很舒服，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 719 HOUR)),
+(@review_user_3, 'MOCK-2026-1302', 13, 43, 5, '第二次来了，买了手冲咖啡 + 甜点，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1036 HOUR)),
+(@review_user_4, 'MOCK-2026-1303', 13, 44, 4, '周末和朋友过来的，买了宠物友好套餐，环境很舒服，差一点点就满分了，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1353 HOUR)),
+(@review_user_5, 'MOCK-2026-1304', 13, 42, 4, '刷到评价不错，特意来试试，买了露台双人下午茶，出杯速度很快，价格略高，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1670 HOUR)),
+(@review_user_6, 'MOCK-2026-1305', 13, 43, 4, '工作日中午来的，买了手冲咖啡 + 甜点，座位很舒服，环境有点吵，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1987 HOUR)),
+(@review_user_7, 'MOCK-2026-1306', 13, 44, 4, '带家里人一起来的，买了宠物友好套餐，带宠物来很方便，差一点点就满分了，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 2304 HOUR)),
+(@review_user_7, 'MOCK-2026-1401', 14, 45, 5, '第一次来这家，买了双人撸猫套餐，猫咪很亲人，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 772 HOUR)),
+(@review_user_8, 'MOCK-2026-1402', 14, 46, 5, '提前订了位置，买了亲子撸猫套餐，座位很舒服，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1089 HOUR)),
+(@review_user_1, 'MOCK-2026-1403', 14, 47, 5, '周末和朋友过来的，买了单人撸猫下午茶，猫咪不怕生，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1406 HOUR)),
+(@review_user_2, 'MOCK-2026-1404', 14, 48, 5, '第二次来了，买了猫咖十次卡，出品稳定，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1723 HOUR)),
+(@review_user_3, 'MOCK-2026-1405', 14, 45, 5, '带家里人一起来的，买了双人撸猫套餐，环境很舒服，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 2040 HOUR)),
+(@review_user_4, 'MOCK-2026-1406', 14, 46, 4, '工作日中午来的，买了亲子撸猫套餐，孩子玩得很开心，座位间距偏小，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2357 HOUR)),
+(@review_user_4, 'MOCK-2026-1501', 15, 49, 5, '第二次来了，买了两人江浙家常菜，分量给得实在，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 825 HOUR)),
+(@review_user_5, 'MOCK-2026-1502', 15, 50, 5, '工作日中午来的，买了单人商务午餐，食材新鲜，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1142 HOUR)),
+(@review_user_6, 'MOCK-2026-1503', 15, 51, 5, '在附近办事，就顺路过来了，买了四人家庭套餐，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1459 HOUR)),
+(@review_user_7, 'MOCK-2026-1504', 15, 49, 4, '朋友推荐了这家，买了两人江浙家常菜，味道很正，就是离满分还差一点，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 1776 HOUR)),
+(@review_user_8, 'MOCK-2026-1505', 15, 50, 4, '下班顺路过来，买了单人商务午餐，分量给得实在，上菜稍慢，其他都好，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2093 HOUR)),
+(@review_user_1, 'MOCK-2026-1506', 15, 51, 4, '周末和朋友过来的，买了四人家庭套餐，食材新鲜，停车不太方便，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 2410 HOUR)),
+(@review_user_1, 'MOCK-2026-1601', 16, 52, 5, '下班顺路过来，买了双人杭帮菜套餐，味道很正，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 878 HOUR)),
+(@review_user_2, 'MOCK-2026-1602', 16, 53, 5, '带家里人一起来的，买了四人家庭套餐，分量给得实在，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1195 HOUR)),
+(@review_user_3, 'MOCK-2026-1603', 16, 54, 4, '提前订了位置，买了单人午市套餐，食材新鲜，差一点点就满分了，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 1512 HOUR)),
+(@review_user_4, 'MOCK-2026-1604', 16, 52, 4, '在附近办事，就顺路过来了，买了双人杭帮菜套餐，出品稳定，团购券核销等了会儿，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 1829 HOUR)),
+(@review_user_5, 'MOCK-2026-1605', 16, 53, 4, '第二次来了，买了四人家庭套餐，味道很正，这道菜口味偏咸，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 2146 HOUR)),
+(@review_user_6, 'MOCK-2026-1606', 16, 54, 4, '朋友推荐了这家，买了单人午市套餐，分量给得实在，差一点点就满分了，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 2463 HOUR)),
+(@review_user_6, 'MOCK-2026-1701', 17, 55, 5, '下班顺路过来，买了双人本帮菜套餐，出品稳定，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 931 HOUR)),
+(@review_user_7, 'MOCK-2026-1702', 17, 56, 5, '第二次来了，买了商务四人套餐，味道很正，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1248 HOUR)),
+(@review_user_8, 'MOCK-2026-1703', 17, 57, 5, '提前订了位置，买了招牌红烧肉套餐，分量给得实在，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1565 HOUR)),
+(@review_user_1, 'MOCK-2026-1704', 17, 55, 5, '工作日中午来的，买了双人本帮菜套餐，食材新鲜，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1882 HOUR)),
+(@review_user_2, 'MOCK-2026-1705', 17, 56, 4, '第一次来这家，买了商务四人套餐，出品稳定，离满分只差一点，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2199 HOUR)),
+(@review_user_3, 'MOCK-2026-1706', 17, 57, 4, '周末和朋友过来的，买了招牌红烧肉套餐，味道很正，团购券核销等了会儿，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2516 HOUR)),
+(@review_user_3, 'MOCK-2026-1801', 18, 58, 5, '在附近办事，就顺路过来了，买了双人苏浙套餐，食材新鲜，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 984 HOUR)),
+(@review_user_4, 'MOCK-2026-1802', 18, 59, 5, '工作日中午来的，买了四人宴请套餐，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1301 HOUR)),
+(@review_user_5, 'MOCK-2026-1803', 18, 60, 5, '第二次来了，买了单人商务套餐，味道很正，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1618 HOUR)),
+(@review_user_6, 'MOCK-2026-1804', 18, 58, 5, '第一次来这家，买了双人苏浙套餐，分量给得实在，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1935 HOUR)),
+(@review_user_7, 'MOCK-2026-1805', 18, 59, 4, '周末和朋友过来的，买了四人宴请套餐，食材新鲜，环境有点吵，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 2252 HOUR)),
+(@review_user_8, 'MOCK-2026-1806', 18, 60, 4, '带家里人一起来的，买了单人商务套餐，出品稳定，座位间距偏小，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 2569 HOUR)),
+(@review_user_8, 'MOCK-2026-1901', 19, 61, 5, '在附近办事，就顺路过来了，买了板前寿司双人餐，寿司师傅手很稳，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1037 HOUR)),
+(@review_user_1, 'MOCK-2026-1902', 19, 62, 5, '朋友推荐了这家，买了和牛寿喜锅双人餐，味道很正，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1354 HOUR)),
+(@review_user_2, 'MOCK-2026-1903', 19, 63, 5, '周末和朋友过来的，买了午市寿司定食，分量给得实在，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1671 HOUR)),
+(@review_user_3, 'MOCK-2026-1904', 19, 64, 5, '下班顺路过来，买了刺身拼盘，味道很正，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1988 HOUR)),
+(@review_user_4, 'MOCK-2026-1905', 19, 61, 5, '带家里人一起来的，买了板前寿司双人餐，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 2305 HOUR)),
+(@review_user_5, 'MOCK-2026-1906', 19, 62, 5, '提前订了位置，买了和牛寿喜锅双人餐，牛肉很新鲜，切得也薄，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 2622 HOUR)),
+(@review_user_6, 'MOCK-2026-1907', 19, 63, 4, '刷到评价不错，特意来试试，买了午市寿司定食，寿司师傅手很稳，环境有点吵，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 339 HOUR)),
+(@review_user_5, 'MOCK-2026-2001', 20, 65, 5, '刷到评价不错，特意来试试，买了招牌豚骨拉面双人餐，味道很正，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1090 HOUR)),
+(@review_user_6, 'MOCK-2026-2002', 20, 66, 5, '第一次来这家，买了单人拉面套餐，分量给得实在，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1407 HOUR)),
+(@review_user_7, 'MOCK-2026-2003', 20, 67, 5, '提前订了位置，买了辣味拉面套餐，食材新鲜，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1724 HOUR)),
+(@review_user_8, 'MOCK-2026-2004', 20, 65, 4, '第二次来了，买了招牌豚骨拉面双人餐，出品稳定，这道菜口味偏咸，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2041 HOUR)),
+(@review_user_1, 'MOCK-2026-2005', 20, 66, 4, '下班顺路过来，买了单人拉面套餐，汤头浓郁，离满分只差一点，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2358 HOUR)),
+(@review_user_2, 'MOCK-2026-2006', 20, 67, 4, '在附近办事，就顺路过来了，买了辣味拉面套餐，面煮得刚好，上菜稍慢，其他都好，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 75 HOUR)),
+(@review_user_2, 'MOCK-2026-2101', 21, 68, 5, '朋友推荐了这家，买了双人炉端烧套餐，出品稳定，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1143 HOUR)),
+(@review_user_3, 'MOCK-2026-2102', 21, 69, 5, '下班顺路过来，买了四人清酒套餐，味道很正，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1460 HOUR)),
+(@review_user_4, 'MOCK-2026-2103', 21, 70, 5, '提前订了位置，买了单人夜宵套餐，分量给得实在，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1777 HOUR)),
+(@review_user_5, 'MOCK-2026-2104', 21, 68, 5, '在附近办事，就顺路过来了，买了双人炉端烧套餐，食材新鲜，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 2094 HOUR)),
+(@review_user_6, 'MOCK-2026-2105', 21, 69, 4, '刷到评价不错，特意来试试，买了四人清酒套餐，出品稳定，团购券核销等了会儿，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 2411 HOUR)),
+(@review_user_7, 'MOCK-2026-2106', 21, 70, 4, '带家里人一起来的，买了单人夜宵套餐，味道很正，这道菜口味偏咸，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 128 HOUR)),
+(@review_user_7, 'MOCK-2026-2201', 22, 71, 5, '带家里人一起来的，买了双人回转寿司套餐，食材新鲜，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1196 HOUR)),
+(@review_user_8, 'MOCK-2026-2202', 22, 72, 5, '刷到评价不错，特意来试试，买了家庭三人套餐，出品稳定，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1513 HOUR)),
+(@review_user_1, 'MOCK-2026-2203', 22, 73, 4, '在附近办事，就顺路过来了，买了单人寿司套餐，寿司米的温度刚好，差一点点就满分了，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1830 HOUR)),
+(@review_user_2, 'MOCK-2026-2204', 22, 71, 4, '第二次来了，买了双人回转寿司套餐，寿司师傅手很稳，环境有点吵，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 2147 HOUR)),
+(@review_user_3, 'MOCK-2026-2205', 22, 72, 4, '工作日中午来的，买了家庭三人套餐，食材新鲜，座位间距偏小，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2464 HOUR)),
+(@review_user_4, 'MOCK-2026-2206', 22, 73, 4, '朋友推荐了这家，买了单人寿司套餐，分量给得实在，差一点点就满分了，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 181 HOUR)),
+(@review_user_4, 'MOCK-2026-2301', 23, 74, 5, '第二次来了，买了双人汉堡套餐，味道很正，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1249 HOUR)),
+(@review_user_5, 'MOCK-2026-2302', 23, 75, 5, '提前订了位置，买了四人分享套餐，食材新鲜，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1566 HOUR)),
+(@review_user_6, 'MOCK-2026-2303', 23, 76, 5, '第一次来这家，买了工作日单人套餐，出品稳定，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1883 HOUR)),
+(@review_user_7, 'MOCK-2026-2304', 23, 74, 4, '刷到评价不错，特意来试试，买了双人汉堡套餐，出品稳定，停车不太方便，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2200 HOUR)),
+(@review_user_8, 'MOCK-2026-2305', 23, 75, 4, '带家里人一起来的，买了四人分享套餐，分量给得实在，离满分只差一点，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 2517 HOUR)),
+(@review_user_1, 'MOCK-2026-2306', 23, 76, 4, '下班顺路过来，买了工作日单人套餐，食材新鲜，环境有点吵，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 234 HOUR)),
+(@review_user_1, 'MOCK-2026-2401', 24, 77, 5, '下班顺路过来，买了双人牛排套餐，牛肉很新鲜，切得也薄，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1302 HOUR)),
+(@review_user_2, 'MOCK-2026-2402', 24, 78, 5, '带家里人一起来的，买了纪念日套餐，分量给得实在，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1619 HOUR)),
+(@review_user_3, 'MOCK-2026-2403', 24, 79, 5, '在附近办事，就顺路过来了，买了单人牛排午餐，牛排火候刚好，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1936 HOUR)),
+(@review_user_4, 'MOCK-2026-2404', 24, 80, 5, '提前订了位置，买了战斧牛排双人餐，酱汁调得不错，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 2253 HOUR)),
+(@review_user_5, 'MOCK-2026-2405', 24, 77, 5, '工作日中午来的，买了双人牛排套餐，味道很正，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 2570 HOUR)),
+(@review_user_6, 'MOCK-2026-2406', 24, 78, 4, '第二次来了，买了纪念日套餐，分量给得实在，停车不太方便，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 287 HOUR)),
+(@review_user_6, 'MOCK-2026-2501', 25, 81, 5, '刷到评价不错，特意来试试，买了双人意面套餐，意面煮得弹牙，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1355 HOUR)),
+(@review_user_7, 'MOCK-2026-2502', 25, 82, 4, '提前订了位置，买了亲子三人套餐，店员对孩子很有耐心，座位间距偏小，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 1672 HOUR)),
+(@review_user_8, 'MOCK-2026-2503', 25, 83, 4, '朋友推荐了这家，买了单人意面套餐，分量给得实在，差一点点就满分了，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 1989 HOUR)),
+(@review_user_1, 'MOCK-2026-2504', 25, 81, 4, '工作日中午来的，买了双人意面套餐，食材新鲜，团购券核销等了会儿，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2306 HOUR)),
+(@review_user_2, 'MOCK-2026-2505', 25, 82, 4, '下班顺路过来，买了亲子三人套餐，分量给得实在，这道菜口味偏咸，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2623 HOUR)),
+(@review_user_3, 'MOCK-2026-2506', 25, 83, 4, '带家里人一起来的，买了单人意面套餐，意面煮得弹牙，差一点点就满分了，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 340 HOUR)),
+(@review_user_3, 'MOCK-2026-2601', 26, 84, 5, '在附近办事，就顺路过来了，买了双人下午茶套餐，包装很仔细，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1408 HOUR)),
+(@review_user_4, 'MOCK-2026-2602', 26, 85, 5, '周末和朋友过来的，买了招牌杨枝甘露，甜品不齁甜，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1725 HOUR)),
+(@review_user_5, 'MOCK-2026-2603', 26, 86, 5, '第二次来了，买了四人甜品拼盘，料给得很足，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 2042 HOUR)),
+(@review_user_6, 'MOCK-2026-2604', 26, 84, 4, '下班顺路过来，买了双人下午茶套餐，包装很仔细，价格略高，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 2359 HOUR)),
+(@review_user_7, 'MOCK-2026-2605', 26, 85, 4, '提前订了位置，买了招牌杨枝甘露，甜品不齁甜，离满分只差一点，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 76 HOUR)),
+(@review_user_8, 'MOCK-2026-2606', 26, 86, 4, '带家里人一起来的，买了四人甜品拼盘，料给得很足，座位间距偏小，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 393 HOUR)),
+(@review_user_8, 'MOCK-2026-2701', 27, 87, 5, '带家里人一起来的，买了双人蛋糕套餐，甜品不齁甜，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1461 HOUR)),
+(@review_user_1, 'MOCK-2026-2702', 27, 88, 5, '工作日中午来的，买了生日蛋糕 6 寸，料给得很足，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1778 HOUR)),
+(@review_user_2, 'MOCK-2026-2703', 27, 89, 5, '下班顺路过来，买了早餐面包套餐，包装很仔细，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 2095 HOUR)),
+(@review_user_3, 'MOCK-2026-2704', 27, 87, 5, '第二次来了，买了双人蛋糕套餐，甜品不齁甜，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 2412 HOUR)),
+(@review_user_4, 'MOCK-2026-2705', 27, 88, 4, '在附近办事，就顺路过来了，买了生日蛋糕 6 寸，料给得很足，环境有点吵，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 129 HOUR)),
+(@review_user_5, 'MOCK-2026-2706', 27, 89, 4, '刷到评价不错，特意来试试，买了早餐面包套餐，面包松软，座位间距偏小，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 446 HOUR)),
+(@review_user_5, 'MOCK-2026-2801', 28, 90, 5, '在附近办事，就顺路过来了，买了招牌芋圆双人餐，料给得很足，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1514 HOUR)),
+(@review_user_6, 'MOCK-2026-2802', 28, 91, 5, '提前订了位置，买了单人芋圆套餐，包装很仔细，会带朋友再来。', 0, DATE_SUB(NOW(), INTERVAL 1831 HOUR)),
+(@review_user_7, 'MOCK-2026-2803', 28, 92, 4, '第一次来这家，买了四人甜品套餐，甜品不齁甜，差一点点就满分了，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2148 HOUR)),
+(@review_user_8, 'MOCK-2026-2804', 28, 90, 4, '带家里人一起来的，买了招牌芋圆双人餐，料给得很足，价格略高，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 2465 HOUR)),
+(@review_user_1, 'MOCK-2026-2805', 28, 91, 4, '周末和朋友过来的，买了单人芋圆套餐，面包松软，环境有点吵，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 182 HOUR)),
+(@review_user_2, 'MOCK-2026-2806', 28, 92, 4, '工作日中午来的，买了四人甜品套餐，甜品不齁甜，差一点点就满分了，会再来的。', 0, DATE_SUB(NOW(), INTERVAL 499 HOUR)),
+(@review_user_2, 'MOCK-2026-2901', 29, 93, 5, '工作日中午来的，买了亲子双人套餐，店员很有耐心，整体很满意。', 0, DATE_SUB(NOW(), INTERVAL 1567 HOUR)),
+(@review_user_3, 'MOCK-2026-2902', 29, 94, 5, '提前订了位置，买了家庭四人套餐，孩子玩得很开心，服务和环境都在线。', 0, DATE_SUB(NOW(), INTERVAL 1884 HOUR)),
+(@review_user_4, 'MOCK-2026-2903', 29, 95, 5, '第二次来了，买了宝宝生日套餐，场地很干净，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 2201 HOUR)),
+(@review_user_5, 'MOCK-2026-2904', 29, 96, 5, '周末和朋友过来的，买了亲子下午茶，场地安全做得不错，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 2518 HOUR)),
+(@review_user_6, 'MOCK-2026-2905', 29, 93, 4, '刷到评价不错，特意来试试，买了亲子双人套餐，孩子玩得很开心，离满分只差一点，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 235 HOUR)),
+(@review_user_7, 'MOCK-2026-2906', 29, 94, 4, '下班顺路过来，买了家庭四人套餐，场地很干净，上菜稍慢，其他都好，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 552 HOUR)),
+(@review_user_7, 'MOCK-2026-3001', 30, 97, 5, '刷到评价不错，特意来试试，买了亲子 DIY 烘焙套餐，孩子玩得很开心，下次还来。', 0, DATE_SUB(NOW(), INTERVAL 1620 HOUR)),
+(@review_user_8, 'MOCK-2026-3002', 30, 98, 5, '下班顺路过来，买了亲子披萨 DIY 套餐，孩子玩得很开心，值得推荐。', 0, DATE_SUB(NOW(), INTERVAL 1937 HOUR)),
+(@review_user_1, 'MOCK-2026-3003', 30, 99, 4, '工作日中午来的，买了儿童烹饪课，场地安全做得不错，座位间距偏小，可以接受。', 0, DATE_SUB(NOW(), INTERVAL 2254 HOUR)),
+(@review_user_2, 'MOCK-2026-3004', 30, 100, 4, '提前订了位置，买了亲子烘焙四次卡，孩子玩得很开心，就是离满分还差一点，适合错峰来。', 0, DATE_SUB(NOW(), INTERVAL 2571 HOUR)),
+(@review_user_3, 'MOCK-2026-3005', 30, 97, 4, '朋友推荐了这家，买了亲子 DIY 烘焙套餐，场地很干净，团购券核销等了会儿，值得再来。', 0, DATE_SUB(NOW(), INTERVAL 288 HOUR)),
+(@review_user_4, 'MOCK-2026-3006', 30, 98, 4, '第一次来这家，买了亲子披萨 DIY 套餐，场地很干净，这道菜口味偏咸，整体还是不错的。', 0, DATE_SUB(NOW(), INTERVAL 605 HOUR)),
+-- 补充：可检索关键词（包间/地铁）、3 星差评与隐藏评价（status=1 只在管理端可见）。
+(@review_user_1, 'MOCK-AGENT-0001', 1, 1, 5, '订的包间，隔音不错，适合边吃边聊，毛肚很新鲜。', 0, DATE_SUB(NOW(), INTERVAL 60 HOUR)),
+(@review_user_2, 'MOCK-AGENT-0003', 3, 9, 5, '地铁合生汇站出来走两分钟就到，牛肉很新鲜，带朋友来很方便。', 0, DATE_SUB(NOW(), INTERVAL 100 HOUR)),
+(@review_user_3, 'MOCK-AGENT-0009', 9, 29, 3, '周末排了一个小时队，串上来有点凉，服务也一般，不太值。', 0, DATE_SUB(NOW(), INTERVAL 140 HOUR)),
+(@review_user_4, 'MOCK-AGENT-0025', 25, 81, 3, '意面偏硬，等餐时间长，性价比一般。', 0, DATE_SUB(NOW(), INTERVAL 180 HOUR)),
+(@review_user_5, 'MOCK-AGENT-0002', 2, 5, 2, '服务态度很差，不会再来了。', 1, DATE_SUB(NOW(), INTERVAL 220 HOUR))
+ON DUPLICATE KEY UPDATE rating = VALUES(rating), content = VALUES(content), created_at = VALUES(created_at);
+
+-- 评分与评价列表保持一致：按可见评价重算，四舍五入 1 位（与 ReviewMerchantRatingRefresher 同口径）。
+UPDATE merchant m
+JOIN (SELECT merchant_id, ROUND(AVG(rating), 1) AS avg_rating
+        FROM review WHERE status = 0 GROUP BY merchant_id) r
+  ON r.merchant_id = m.id
+SET m.rating = r.avg_rating;
