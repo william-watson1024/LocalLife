@@ -73,21 +73,24 @@ describe('Checkout 优惠券可用性', () => {
   it('按状态/有效期/门槛/门店逐张判定，并把不可用原因展示成禁用态', async () => {
     const coupons = [
       coupon({ id: 1, discountAmount: '10', thresholdAmount: '40' }), // 可用
-      coupon({ id: 2, status: 1, title: '已用券' }),
+      coupon({ id: 2, status: 1, title: '锁定券' }),
       coupon({ id: 3, expireAt: '2020-01-01T00:00:00.000Z', title: '过期券' }),
       coupon({ id: 4, thresholdAmount: '120', discountAmount: '20', title: '高门槛券' }),
       coupon({ id: 5, merchantId: 9, merchantName: '另一家', title: '跨店券' })
     ]
     const wrapper = await mountCheckout({ coupons })
 
-    expect(wrapper.get('.ck-hint').text()).toBe('1 张可用于本单')
+    expect(wrapper.get('.ck-group-count').text()).toBe('1 张')
+    // 不可用券默认折叠在「不可用优惠券」分组里，展开后才渲染禁用态
+    expect(couponButtons(wrapper)).toHaveLength(2)
+    await wrapper.get('.ck-group-toggle').trigger('click')
     expect(couponButtons(wrapper)).toHaveLength(6)
 
     const reasons = wrapper.findAll('.ck-coupon-note').map((node) => node.text())
     // 可用券展示的是到期日，不可用券展示具体原因
     expect(reasons[0]).toMatch(/^至 \d{4}-\d{2}-\d{2}$/)
     expect(reasons.slice(1)).toEqual([
-      '已使用',
+      '已锁定',
       '已过期',
       '差 ¥70.00 可用',
       '仅限「另一家」使用'
