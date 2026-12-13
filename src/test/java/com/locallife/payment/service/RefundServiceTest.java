@@ -211,6 +211,42 @@ class RefundServiceTest {
         verify(refundMapper, never()).update(any(), any());
     }
 
+    @Test
+    @DisplayName("T-8 claim 返回 0（别的实例/轮次已抢到）：SKIPPED，不读库、不碰渠道、不回写")
+    void tryRefundSkipsWhenClaimLost() {
+        when(refundMapper.claim(any(), any(), anyInt(), anyInt())).thenReturn(0);
+
+        RefundService.Outcome outcome = service.tryRefund(refund(PaymentRefund.WAIT, 0, 0));
+
+        assertEquals(RefundService.Outcome.SKIPPED, outcome);
+        verify(refundMapper, times(1)).claim(REFUND_ID, ORDER_NO, 5, 60);
+        verify(refundMapper, never()).selectByOrderNoAndId(any(), any());
+        verify(gateway, never()).channel();
+        verify(gateway, never()).refund(any(PaymentRefund.class));
+        verify(refundMapper, never()).update(any(), any());
+        verify(settlementService, never()).settle(any(), any());
+    }
+
+    @Test
+    @DisplayName("T-9 查满 10 次仍未确认：FAILED 转人工（status=4 / 指定文案 / next_check_at=null），不再写 query_count")
+    void tryRefundMarksManualAtQueryLimit() {
+        when(refundMapper.claim(any(), any(), anyInt(), anyInt())).thenReturn(1);
+        when(refundMapper.selectByOrderNoAndId(ORDER_NO, REFUND_ID))
+                .thenReturn(refund(PaymentRefund.PROCESSING, 9, 0));
+        when(gateway.refund(any(PaymentRefund.class))).thenReturn(RefundResult.processing("ch", "pending"));
+
+        RefundService.Outcome outcome = service.tryRefund(refund(PaymentRefund.WAIT, 9, 0));
+
+        assertEquals(RefundService.Outcome.FAILED, outcome);
+        Map<String, Object> values = setValues(captureUpdateWrapper());
+        assertEquals(PaymentRefund.MANUAL, values.get("status"));
+        assertEquals("已查询 10 次仍未确认，转人工核对", values.get("last_error"));
+        assertTrue(values.containsKey("next_check_at"), "转人工必须显式把 next_check_at 写 null");
+        assertNull(values.get("next_check_at"));
+        assertFalse(values.containsKey("query_count"), "转人工不能再走 defer 写 query_count");
+        verify(settlementService, never()).settle(any(), any());
+    }
+
     // ------------------------------------------------------------ queryPending
 
     @Test
