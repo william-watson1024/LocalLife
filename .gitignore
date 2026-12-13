@@ -13,6 +13,7 @@ target/
 node_modules/
 dist/
 web/.vite/
+.vite/
 
 # Python Agent
 agent/.venv/
