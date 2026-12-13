@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "hot-1000",
+    "mode":  "hot",
+    "targetRps":  1000,
+    "durationSec":  45,
+    "warmupSec":  10,
+    "requests":  45000,
+    "actualRps":  1000,
+    "dropped":  0,
+    "ok":  45000,
+    "notFound":  0,
+    "retry":  0,
+    "other":  0,
+    "avgMs":  1.22,
+    "p50Ms":  1.06,
+    "p95Ms":  2.16,
+    "p99Ms":  2.83,
+    "maxMs":  7.64,
+    "sqlDetail":  0,
+    "redisHmget":  45200,
+    "generalLog":  "/var/lib/mysql/general-hot-1000-220714.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results-tuned\\summary-hot-1000.json"
+}

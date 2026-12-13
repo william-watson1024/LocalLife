@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "miss-1000",
+    "mode":  "miss",
+    "targetRps":  1000,
+    "durationSec":  30,
+    "warmupSec":  5,
+    "requests":  30001,
+    "actualRps":  999.8,
+    "dropped":  0,
+    "ok":  0,
+    "notFound":  30001,
+    "retry":  0,
+    "other":  0,
+    "avgMs":  5.32,
+    "p50Ms":  4.64,
+    "p95Ms":  9.3,
+    "p99Ms":  17.9,
+    "maxMs":  41.39,
+    "sqlDetail":  0,
+    "redisHmget":  30201,
+    "generalLog":  "/var/lib/mysql/general-miss-1000-220301.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results\\summary-miss-1000.json"
+}

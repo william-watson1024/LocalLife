@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "cold-200",
+    "mode":  "cold",
+    "targetRps":  200,
+    "durationSec":  20,
+    "warmupSec":  0,
+    "requests":  4001,
+    "actualRps":  200,
+    "dropped":  0,
+    "ok":  4001,
+    "notFound":  0,
+    "retry":  0,
+    "other":  0,
+    "avgMs":  1.76,
+    "p50Ms":  1.61,
+    "p95Ms":  2.59,
+    "p99Ms":  3.38,
+    "maxMs":  115.65,
+    "sqlDetail":  1,
+    "redisHmget":  4006,
+    "generalLog":  "/var/lib/mysql/general-cold-200-220121.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results\\summary-cold-200.json"
+}

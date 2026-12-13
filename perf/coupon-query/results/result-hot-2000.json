@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "hot-2000",
+    "mode":  "hot",
+    "targetRps":  2000,
+    "durationSec":  45,
+    "warmupSec":  10,
+    "requests":  89999,
+    "actualRps":  2000,
+    "dropped":  0,
+    "ok":  89999,
+    "notFound":  0,
+    "retry":  0,
+    "other":  0,
+    "avgMs":  1.1,
+    "p50Ms":  1.06,
+    "p95Ms":  2.12,
+    "p99Ms":  3.13,
+    "maxMs":  12.88,
+    "sqlDetail":  0,
+    "redisHmget":  90199,
+    "generalLog":  "/var/lib/mysql/general-hot-2000-215858.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results\\summary-hot-2000.json"
+}

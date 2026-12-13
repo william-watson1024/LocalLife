@@ -1,0 +1,23 @@
+﻿{
+    "tag":  "hot-6000",
+    "mode":  "hot",
+    "targetRps":  6000,
+    "durationSec":  45,
+    "warmupSec":  10,
+    "requests":  266235,
+    "actualRps":  5912.4,
+    "dropped":  3798,
+    "ok":  266151,
+    "notFound":  0,
+    "retry":  0,
+    "other":  84,
+    "avgMs":  17.44,
+    "p50Ms":  6.66,
+    "p95Ms":  62.72,
+    "p99Ms":  88.82,
+    "maxMs":  289.44,
+    "sqlDetail":  0,
+    "redisHmget":  266151,
+    "generalLog":  "/var/lib/mysql/general-hot-6000-220938.log",
+    "summaryFile":  "E:\\LocalLife\\target\\perf\\coupon-query\\results-tuned\\summary-hot-6000.json"
+}
