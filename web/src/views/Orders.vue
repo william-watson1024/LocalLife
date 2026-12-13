@@ -740,7 +740,8 @@ onMounted(() => load(true))
       <p class="dialog-hint">退款将自动处理，请稍后查看订单；退款成功后券码失效。</p>
       <template #footer>
         <el-button :disabled="refundSubmitting" @click="refundDialog = false">再想想</el-button>
-        <el-button type="primary" :loading="refundSubmitting" @click="submitRefund">
+        <el-button type="primary" :loading="refundSubmitting" data-testid="refund-submit"
+                   @click="submitRefund">
           确认申请
         </el-button>
       </template>

@@ -117,6 +117,7 @@ onMounted(() => {
 
       <div class="mv-search">
         <el-input :model-value="codeInput" maxlength="8" size="large"
+                  data-testid="verify-code-input"
                   placeholder="输入 8 位券码" @update:model-value="onCodeInput"
                   @keyup.enter="preview" />
         <button type="button" class="btn-primary mv-search-btn" :disabled="loadingPreview" @click="preview">
@@ -154,7 +155,7 @@ onMounted(() => {
         </dl>
 
         <button v-if="!current.alreadyVerified" type="button" class="btn-primary mv-confirm"
-                :disabled="verifying" @click="verify">
+                data-testid="verify-confirm" :disabled="verifying" @click="verify">
           {{ verifying ? '核销中…' : '确认核销' }}
         </button>
         <p v-else class="mv-done">该券已核销，请勿重复使用。</p>

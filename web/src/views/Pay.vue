@@ -185,7 +185,7 @@ onBeforeUnmount(() => clearInterval(timer))
             <div class="pay-bar" :class="{ urgent: remains <= 60 }"><i :style="{ width: percent + '%' }"></i></div>
           </div>
 
-          <button class="btn-primary pay-cta" :disabled="paying" @click="pay">
+          <button class="btn-primary pay-cta" data-testid="pay-confirm" :disabled="paying" @click="pay">
             {{ paying ? '处理中…' : '确认支付' }}
           </button>
           <div class="pay-cancel-row">

@@ -205,7 +205,8 @@ onMounted(() => {
           </el-form-item>
         </el-form>
 
-        <button type="button" class="btn-primary auth-submit" :disabled="loading" @click="submit">
+        <button type="button" class="btn-primary auth-submit" :disabled="loading"
+                data-testid="login-submit" @click="submit">
           {{ loading ? '处理中…' : (mode === 'login' ? '登录' : '注册') }}
         </button>
 

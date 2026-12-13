@@ -39,7 +39,7 @@ async function copyCode() {
     <div v-if="hasCode" class="voucher-code-area">
       <p class="voucher-label">券码</p>
       <div class="voucher-code-row">
-        <span class="voucher-code">{{ codeText }}</span>
+        <span class="voucher-code" data-testid="voucher-code">{{ codeText }}</span>
         <button type="button" class="voucher-copy" @click="copyCode">复制</button>
       </div>
     </div>
