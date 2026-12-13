@@ -107,6 +107,8 @@ coupon:
     consumer-group: ll-coupon-seckill-consumer
     # 落库消费方式：stream = MQ 转 Redis Stream 再按片攒批（默认）；mq-batch = 直接批量消费 MQ
     consumer-mode: stream
+    # 按 user_id 的物理片做顺序发送，让同一片的消息固定落同一个队列（配合 mq-batch 才有同片批）
+    orderly-send: false
     mq-batch:
       batch-size: 32
       threads: 8

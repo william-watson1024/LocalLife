@@ -2,6 +2,7 @@ package com.locallife.coupon.seckill;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.locallife.common.shard.ShardRule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.client.producer.SendResult;
@@ -36,6 +37,9 @@ public class SeckillClaimPublisher {
     private long sendTimeoutMs;
     @Value("${rocketmq.publish-enabled:true}")
     private boolean publishEnabled;
+    /** 开启后按 user_id 算出的物理片做顺序发送：同一片的消息固定落在同一个队列。 */
+    @Value("${coupon.seckill.orderly-send:false}")
+    private boolean orderlySend;
 
     public void send(SeckillClaimMessage message) {
         if (!publishEnabled) {
@@ -61,7 +65,7 @@ public class SeckillClaimPublisher {
 
     private void sendAndVerify(Message<String> mq, SeckillClaimMessage message) {
         try {
-            SendResult result = rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
+            SendResult result = send(mq, message);
             // syncSend 返回只代表 broker ack；非 SEND_OK 不能当成已受理。
             // 本地 broker 是 ASYNC_FLUSH，SEND_OK 也不等于落盘；真正的发券终态仍由 DB 唯一键裁决。
             requireSendOk(result);
@@ -69,6 +73,18 @@ public class SeckillClaimPublisher {
             log.warn("[秒杀] 消息发送失败 claimId={}", message.claimId(), e);
             throw new IllegalStateException("秒杀消息发送失败", e);
         }
+    }
+
+    private SendResult send(Message<String> mq, SeckillClaimMessage message) {
+        if (!orderlySend) {
+            return rocketMQTemplate.syncSend(topic + ":" + tag, mq, sendTimeoutMs);
+        }
+        return rocketMQTemplate.syncSendOrderly(topic + ":" + tag, mq, shardKey(message), sendTimeoutMs);
+    }
+
+    /** 顺序发送的 hashKey：同一物理片映射到同一个队列，消费端一批才有机会同片。 */
+    private static String shardKey(SeckillClaimMessage message) {
+        return String.valueOf(ShardRule.physicalShard(ShardRule.logicalShard(message.userId())));
     }
 
     private static void requireSendOk(SendResult result) {
