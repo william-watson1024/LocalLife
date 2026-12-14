@@ -105,6 +105,15 @@ coupon:
     topic: coupon-seckill
     tag: claim
     consumer-group: ll-coupon-seckill-consumer
+    # 落库消费方式：mq-batch = 直接批量消费 MQ（默认）；stream = MQ 转 Redis Stream 再按片攒批
+    consumer-mode: mq-batch
+    # 按 user_id 的物理片做顺序发送，让同一片的消息固定落同一个队列（mq-batch 模式必须开启）
+    orderly-send: true
+    mq-batch:
+      # 实测 128 比 32 好（consumer 204 -> 229/s）；再大也没用，批受队列里当时的消息量限制
+      batch-size: 128
+      # 线程数要压住：8 -> 64 时排空从 3.5s 退化成 7.2s（抢同一行模板锁）
+      threads: 8
     # 等 broker 落盘的超时；失败会回补 Redis 并返回 500
     send-timeout-ms: 1000
     # claim 状态在 Redis 里保留多久；过期后状态查询回落到 coupon_claim
