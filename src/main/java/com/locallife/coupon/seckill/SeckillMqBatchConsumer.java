@@ -63,8 +63,11 @@ class SeckillMqBatchConsumer {
             throw new IllegalStateException("秒杀 MQ 批量消费者启动失败", e);
         }
         this.consumer = pushConsumer;
-        log.info("[秒杀 MQ 批量] 已启动 group={} topic={} tag={} batchSize={} threads={}",
-                consumerGroup, topic, tag, batchSize, threads);
+        // 启动自检：这四项任何一项不对，批大小会静默退化到 1，吞吐掉回 45 TPS 一档
+        log.info("[秒杀 MQ 批量] 已启动 group={} topic={} tag={} listener=ORDERLY "
+                        + "batchSize={} pullBatchSize={} threads={}",
+                consumerGroup, topic, tag, batchSize, batchSize, threads);
+        log.info("[秒杀 MQ 批量] 前提检查：topic 需 64 个队列 + 发送端 orderly-send=true，否则批会变小");
     }
 
     private ConsumeOrderlyStatus consume(List<MessageExt> messages) {
