@@ -26,14 +26,19 @@ class SeckillBatchTemplateService {
                         ? 1 : tpl.getPerUserLimit()) : null;
     }
 
-    int issueCount(Long templateId, int eligible) {
+    /** 只读剩余量，不加锁；真正的扣减放到事务最后，缩短模板行的持锁时间。 */
+    int remaining(Long templateId) {
         Integer remaining = templateMapper.remainingCount(templateId);
-        int issueCount = Math.min(eligible, Math.max(0, remaining == null ? 0 : remaining));
-        if (issueCount > 0
-                && templateMapper.deductIssuedCountForSeckillBatch(templateId, issueCount) == 0) {
-            return 0;
-        }
-        return issueCount;
+        return Math.max(0, remaining == null ? 0 : remaining);
+    }
+
+    /**
+     * 扣减发行量，放在事务最后一步执行。
+     * <p>
+     * 条件 UPDATE 不成立时返回 false，调用方必须抛异常回滚整批，不能只跳过。
+     */
+    boolean deduct(Long templateId, int count) {
+        return templateMapper.deductIssuedCountForSeckillBatch(templateId, count) > 0;
     }
 
     record TemplateSnapshot(Long id, String title, int perUserLimit) {
