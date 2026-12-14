@@ -17,16 +17,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * 直接消费 RocketMQ 的批量版本：一批 {@link MessageExt} 交给 {@link SeckillClaimBatchHandler} 落库。
+ * 秒杀落库消费者：一次取一批 {@link MessageExt} 交给 {@link SeckillClaimBatchHandler}。
  * <p>
- * 与 {@link SeckillClaimListener} 互斥，用 {@code coupon.seckill.consumer-mode} 切换。
- * 这条路省掉了 Redis Stream 那一跳，代价是批的边界由 broker 决定（同一 queue 里凑够 N 条），
- * 不再保证"同一片"，所以落库前必须重新分组。
+ * 必须用顺序监听器 + 显式 pullBatchSize，否则客户端每次只投 1 条、批大小静默退化。
+ * 落库成功才返回 SUCCESS，也就是 ACK 在 DB 提交之后，进程崩溃会重投。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "coupon.seckill.consumer-mode", havingValue = "mq-batch")
+@ConditionalOnProperty(name = "coupon.seckill.enabled", havingValue = "true", matchIfMissing = true)
 class SeckillMqBatchConsumer {
 
     private final SeckillClaimBatchHandler handler;

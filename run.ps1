@@ -1,4 +1,4 @@
-﻿# 启动本地开发服务（自动定位 JDK 21）
+# 启动本地开发服务（自动定位 JDK 21）
 # 用法： .\run.ps1            构建并启动
 #        .\run.ps1 -SkipBuild 跳过构建
 #
@@ -78,6 +78,16 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $jar)) {
     Write-Host "找不到 $jar，请先去掉 -SkipBuild 构建一次" -ForegroundColor Red
     exit 1
+}
+
+# ---- 秒杀 topic ----------------------------------------------------------
+# 消费端按物理片顺序发送，topic 必须是 64 队列；不建的话功能正常但批量消费退化。
+# 脚本幂等，broker 没起时只打印跳过，不阻塞其它模块启动。
+$ensureTopic = Join-Path $PSScriptRoot 'scripts\ensure-seckill-topic.ps1'
+if (Test-Path $ensureTopic) {
+    Write-Host "`n=== 秒杀 topic ===" -ForegroundColor Cyan
+    # 用独立进程 + Bypass 调用：本机执行策略会拦未签名脚本，直接 & 调用会报 UnauthorizedAccess
+    powershell -NoProfile -ExecutionPolicy Bypass -File $ensureTopic
 }
 
 # ---- 启动 ---------------------------------------------------------------

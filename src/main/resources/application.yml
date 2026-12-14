@@ -105,9 +105,7 @@ coupon:
     topic: coupon-seckill
     tag: claim
     consumer-group: ll-coupon-seckill-consumer
-    # 落库消费方式：mq-batch = 直接批量消费 MQ（默认）；stream = MQ 转 Redis Stream 再按片攒批
-    consumer-mode: mq-batch
-    # 按 user_id 的物理片做顺序发送，让同一片的消息固定落同一个队列（mq-batch 模式必须开启）
+    # 按 user_id 的物理片做顺序发送，让同一片的消息固定落同一个队列（批量消费的前提）
     orderly-send: true
     mq-batch:
       # 实测 128 比 32 好（consumer 204 -> 229/s）；再大也没用，批受队列里当时的消息量限制
@@ -125,12 +123,7 @@ coupon:
     pending-batch-size: 100
     pending-scan-interval-ms: 30000
     pending-initial-delay-ms: 20000
-    outbox:
-      enabled: true
-      group: seckill-batch
-      batch-size: 100
-      block-ms: 1000
-      ttl-hours: 168
+
     reconcile:
       interval-ms: 30000
       initial-delay-ms: 15000
