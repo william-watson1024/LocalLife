@@ -119,9 +119,9 @@ coupon:
     # 活动 key 的 TTL = 活动结束 + 这个小时数
     stock-ttl-padding-hours: 24
     # pending 里超过这么久还没落库的 claim，由看门狗回补并置 TIMEOUT
-    pending-timeout-seconds: 600
+    pending-timeout-seconds: 90
     pending-batch-size: 100
-    pending-scan-interval-ms: 30000
+    pending-scan-interval-ms: 5000
     pending-initial-delay-ms: 20000
 
     reconcile:
