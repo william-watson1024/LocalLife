@@ -39,7 +39,7 @@ public class SeckillMaintenanceJob {
     private final SeckillClaimWriter claimWriter;
     private final CouponTemplateMapper templateMapper;
 
-    @Value("${coupon.seckill.pending-timeout-seconds:600}")
+    @Value("${coupon.seckill.pending-timeout-seconds:90}")
     private long pendingTimeoutSeconds;
     @Value("${coupon.seckill.pending-batch-size:100}")
     private int pendingBatchSize;
@@ -50,7 +50,7 @@ public class SeckillMaintenanceJob {
     private long pendingCursor;
     private long reconcileCursor;
 
-    @Scheduled(fixedDelayString = "${coupon.seckill.pending-scan-interval-ms:30000}",
+    @Scheduled(fixedDelayString = "${coupon.seckill.pending-scan-interval-ms:5000}",
             initialDelayString = "${coupon.seckill.pending-initial-delay-ms:20000}")
     public void scheduledPending() {
         try {
