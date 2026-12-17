@@ -292,6 +292,14 @@ CREATE TABLE IF NOT EXISTS `order_verification` (
   KEY `idx_verified_at` (`verified_at`) COMMENT '读模型对账按时间扫用'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销记录';
 
+CREATE TABLE IF NOT EXISTS `verification_outbox` (
+  `order_no` VARCHAR(32) NOT NULL,
+  `next_attempt_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_due` (`next_attempt_at`, `order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待同步商家核销，成功后删除';
+
 -- 商家核销读模型：按 merchant_id 组织的展示副本，只读不判定。
 -- 主键就是订单号（一单一条核销），所以重复同步天然幂等。
 -- 数据可以从 order_verification 全量重建，丢了不影响核销本身。

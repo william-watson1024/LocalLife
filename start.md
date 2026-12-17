@@ -79,13 +79,13 @@ npm run dev                   # 前端 :5173
 
 - **空数据卷首次启动**：自动执行 `db/init/schema.sql` 和 `db/init/seed.sql`。
 - `schema.sql` 全是 `CREATE TABLE IF NOT EXISTS`，可重复执行；`seed.sql` 不是幂等的，只在空卷初始化时跑。
-- **已有数据卷升级**：按 `db/migrate/` 下的编号顺序执行（当前到 `034`）。
+- **已有数据卷升级**：按 `db/migrate/` 下的编号顺序执行（当前到 `035`）。
 
 通用执行方式：
 
 ```powershell
-docker cp db\migrate\034-merchant-audit.sql ll-mysql:/tmp/034.sql
-docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/034.sql"
+docker cp db\migrate\035-verification-outbox.sql ll-mysql:/tmp/035.sql
+docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot123 locallife < /tmp/035.sql"
 ```
 
 迁移分组：
@@ -104,11 +104,12 @@ docker exec ll-mysql sh -c "mysql --default-character-set=utf8mb4 -uroot -proot1
 | `028`–`029` | 管理端独立账号 / RBAC、平台活动 / 公告 |
 | `030`–`033` | 全状态订单索引、售后工单、看板索引、结算异步导出 |
 | `034` | 商家入驻审核状态 |
+| `035` | 核销同步待办。先初始化两个分片库，再执行本迁移，最后启动新版后端 |
 
 几个注意点：
 
 - `005` 会把存量 `coupon_claim.claim_id`、`orders.request_id` 回填成小写。
-- `016`、`020`–`024`、`025`、`026`–`028`、`034` 必须先于新后端执行，否则会报未知列 / 表；`030`–`033` 涉及新页面与索引，建议一起执行。
+- `016`、`020`–`024`、`025`、`026`–`028`、`034`、`035` 必须先于新后端执行，否则会报未知列 / 表；`030`–`033` 涉及新页面与索引，建议一起执行。
 - `024`、`032`、`033` 跨库或不带默认库；`024`、`032`、`034` 用了 `DELIMITER`，必须用 mysql 客户端执行，不要用 `mysql -e`。
 - 分片库 / 分片表缺失时跑 `make db-shards`（只对容器 MySQL 生效）。
 - 想彻底重来：`make clean` 输 `yes` 删数据卷，再 `make`。

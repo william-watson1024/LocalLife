@@ -88,6 +88,12 @@ rules:
           standard:
             shardingColumn: order_no
             shardingAlgorithmName: tbl_by_order_no
+      verification_outbox:
+        actualDataNodes: ds${0..1}.verification_outbox
+        databaseStrategy:
+          standard:
+            shardingColumn: order_no
+            shardingAlgorithmName: db_by_order_no
       order_verification:
         actualDataNodes: ds${0..1}.order_verification_${0..31}
         databaseStrategy:

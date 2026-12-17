@@ -208,11 +208,11 @@ merchant:
     read-model:
       enabled: true
     sync:
-      # 失败补偿 + 定时兜底。tick 只做内存判断，不碰库。
+      # 每轮先重试到期待办，再按周期对账。关闭后仍入队并尝试即时同步。
       enabled: true
       check-ms: 30000
       initial-delay-ms: 60000
-      # 全量兜底间隔；设 0 关闭兜底（只靠启动扫 + 失败补偿）
+      # 全量兜底间隔；设 0 关闭兜底（保留启动扫和持久化重试）
       full-sweep-ms: 1800000
       # 对账往前看几天：跨零点时"昨天 23:59 失败、今天 00:00 启动"也能补到
       lookback-days: 2

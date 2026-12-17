@@ -125,6 +125,9 @@ Write-Host '[e2e-reset] removing order side tables'
 if ($orderList) {
     Invoke-MySql -Sql @"
 DELETE FROM locallife.order_voucher_route WHERE order_no IN ($orderList);
+DELETE FROM locallife.verification_outbox WHERE order_no IN ($orderList);
+DELETE FROM locallife_0.verification_outbox WHERE order_no IN ($orderList);
+DELETE FROM locallife_1.verification_outbox WHERE order_no IN ($orderList);
 DELETE FROM locallife.order_verification WHERE order_no IN ($orderList);
 DELETE FROM locallife.merchant_verification WHERE order_no IN ($orderList);
 DELETE FROM locallife.merchant_order WHERE order_no IN ($orderList);

@@ -38,6 +38,11 @@ foreach ($schema in $Schemas) {
 foreach ($schema in $Schemas) {
     [void]$sb.AppendLine("USE ``$schema``;")
     [void]$sb.AppendLine('')
+    # One pending queue per database, routed by order_no.
+    $queue = [regex]::Match($sql, '(?s)CREATE TABLE IF NOT EXISTS `verification_outbox` \(.*?\n\) ENGINE=InnoDB[^;]*;')
+    if (-not $queue.Success) { throw 'missing verification_outbox DDL' }
+    [void]$sb.AppendLine($queue.Value)
+    [void]$sb.AppendLine('')
     foreach ($t in $logical) {
         $pattern = '(?s)CREATE TABLE IF NOT EXISTS `' + $t + '` \(.*?\n\) ENGINE=InnoDB[^;]*;'
         $m = [regex]::Match($sql, $pattern)

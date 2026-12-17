@@ -181,6 +181,24 @@ class VerificationServiceTest {
     // ------------------------------------------------------------------ verify
 
     @Test
+    void queuesVerificationBeforePublishing() {
+        stubVerifyHappy(VOUCHER_CODE, order(Order.PAID));
+        service.verify(MERCHANT_ID, STAFF_ID, VOUCHER_CODE);
+        var sequence = org.mockito.Mockito.inOrder(verificationMapper, events);
+        sequence.verify(verificationMapper).insert(any(OrderVerification.class));
+        sequence.verify(verificationMapper).enqueue(ORDER_NO);
+        sequence.verify(events).publishEvent(any(VerificationCompletedEvent.class));
+    }
+
+    @Test
+    void missingOutboxInsertAbortsVerification() {
+        stubVerifyHappy(VOUCHER_CODE, order(Order.PAID));
+        when(verificationMapper.enqueue(ORDER_NO)).thenReturn(0);
+        assertThrows(BizException.class, () -> service.verify(MERCHANT_ID, STAFF_ID, VOUCHER_CODE));
+        verifyNoInteractions(events);
+    }
+
+    @Test
     @DisplayName("V-1 正常核销：条件更新、账本字段、两类事件与 verifiedAt 精确")
     void verifyCompletesVerification() {
         Order order = order(Order.PAID);
@@ -522,6 +540,7 @@ class VerificationServiceTest {
     }
 
     private void stubVerifyHappy(String normalizedCode, Order order) {
+        when(verificationMapper.enqueue(ORDER_NO)).thenReturn(1);
         when(voucherRouteMapper.find(normalizedCode)).thenReturn(route());
         when(orderMapper.selectByOrderNo(USER_ID, ORDER_NO)).thenReturn(order);
         when(orderMapper.selectByOrderNoForUpdate(USER_ID, ORDER_NO)).thenReturn(order);

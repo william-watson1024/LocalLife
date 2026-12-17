@@ -125,9 +125,12 @@ public class VerificationService {
         markVerified(order, now);
 
         OrderVerification record = insertVerificationRecord(order, merchantId, staffId, now);
+        if (verificationMapper.enqueue(record.getOrderNo()) != 1) {
+            throw new BizException(ResultCode.SYSTEM_ERROR, "核销同步任务写入失败");
+        }
         order.setStatus(Order.VERIFIED);
         order.setVerifiedAt(now);
-        // 提交之后（AFTER_COMMIT）写商家读模型；写失败只记脏，不影响本次核销结果。
+        // 提交之后（AFTER_COMMIT）写商家读模型；写失败保留待办，不影响本次核销结果。
         // 订单读模型和核销读模型用同一个快照，两个监听器互不依赖。
         publishVerified(order, record);
         log.info("[核销] 成功 orderNo={} merchantId={} staffId={}", order.getOrderNo(), merchantId, staffId);

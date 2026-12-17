@@ -14,6 +14,14 @@ GRANT ALL PRIVILEGES ON `locallife_1`.* TO 'll'@'%';
 
 USE `locallife_0`;
 
+CREATE TABLE IF NOT EXISTS `verification_outbox` (
+  `order_no` VARCHAR(32) NOT NULL,
+  `next_attempt_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_due` (`next_attempt_at`, `order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待同步商家核销，成功后删除';
+
 CREATE TABLE IF NOT EXISTS `orders_0` (
   `id`              BIGINT        NOT NULL ,
   `order_no`        VARCHAR(32)   NOT NULL,
@@ -3733,6 +3741,14 @@ CREATE TABLE IF NOT EXISTS `order_verification_31` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='核销记录';
 
 USE `locallife_1`;
+
+CREATE TABLE IF NOT EXISTS `verification_outbox` (
+  `order_no` VARCHAR(32) NOT NULL,
+  `next_attempt_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`order_no`),
+  KEY `idx_due` (`next_attempt_at`, `order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待同步商家核销，成功后删除';
 
 CREATE TABLE IF NOT EXISTS `orders_0` (
   `id`              BIGINT        NOT NULL ,
