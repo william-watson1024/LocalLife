@@ -746,3 +746,12 @@ CREATE TABLE IF NOT EXISTS `settlement_export_task` (
   UNIQUE KEY `uk_task_no` (`task_no`),
   KEY `idx_status_created` (`status`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='结算导出异步任务';
+
+CREATE TABLE IF NOT EXISTS `coupon_stock_bucket` (
+  `template_id` BIGINT NOT NULL,
+  `bucket_id` INT NOT NULL,
+  `total_count` INT NOT NULL,
+  `issued_count` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`template_id`,`bucket_id`),
+  CHECK (bucket_id IN (0,1) AND issued_count >= 0 AND issued_count <= total_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='秒杀本库配额';

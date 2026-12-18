@@ -22,6 +22,15 @@ CREATE TABLE IF NOT EXISTS `verification_outbox` (
   KEY `idx_due` (`next_attempt_at`, `order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待同步商家核销，成功后删除';
 
+CREATE TABLE IF NOT EXISTS `coupon_stock_bucket` (
+  `template_id` BIGINT NOT NULL,
+  `bucket_id` INT NOT NULL,
+  `total_count` INT NOT NULL,
+  `issued_count` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`template_id`,`bucket_id`),
+  CHECK (bucket_id IN (0,1) AND issued_count >= 0 AND issued_count <= total_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='秒杀本库配额';
+
 CREATE TABLE IF NOT EXISTS `orders_0` (
   `id`              BIGINT        NOT NULL ,
   `order_no`        VARCHAR(32)   NOT NULL,
@@ -3749,6 +3758,15 @@ CREATE TABLE IF NOT EXISTS `verification_outbox` (
   PRIMARY KEY (`order_no`),
   KEY `idx_due` (`next_attempt_at`, `order_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='待同步商家核销，成功后删除';
+
+CREATE TABLE IF NOT EXISTS `coupon_stock_bucket` (
+  `template_id` BIGINT NOT NULL,
+  `bucket_id` INT NOT NULL,
+  `total_count` INT NOT NULL,
+  `issued_count` INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`template_id`,`bucket_id`),
+  CHECK (bucket_id IN (0,1) AND issued_count >= 0 AND issued_count <= total_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='秒杀本库配额';
 
 CREATE TABLE IF NOT EXISTS `orders_0` (
   `id`              BIGINT        NOT NULL ,
