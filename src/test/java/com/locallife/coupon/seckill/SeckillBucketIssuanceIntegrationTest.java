@@ -37,7 +37,8 @@ class SeckillBucketIssuanceIntegrationTest {
     @TestConfiguration
     @EnableTransactionManagement
     @MapperScan(basePackageClasses = SeckillBucketMapper.class)
-    @Import({SeckillBatchTemplateService.class, SeckillBatchWriter.class, SeckillBatchEventPublisher.class})
+    @Import({SeckillBatchTemplateService.class, SeckillBatchStore.class, SeckillBatchAllocator.class,
+            SeckillBatchWriter.class, SeckillBatchEventPublisher.class})
     static class Config {
         @Bean
         DataSource dataSource() throws Exception {

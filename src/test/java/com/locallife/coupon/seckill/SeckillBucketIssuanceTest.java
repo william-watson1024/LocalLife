@@ -38,7 +38,10 @@ class SeckillBucketIssuanceTest {
     void setup() {
         MockitoAnnotations.openMocks(this);
         single = new SeckillClaimWriter(templateService, coupons, claims, events);
-        writer = new SeckillBatchWriter(templateService, coupons, claims, new SeckillBatchEventPublisher(events));
+        var store = new SeckillBatchStore(coupons, claims);
+        var allocator = new SeckillBatchAllocator(
+                templateService, store, new SeckillBatchEventPublisher(events));
+        writer = new SeckillBatchWriter(store, allocator);
         when(templates.selectById(7L)).thenReturn(active());
     }
 
