@@ -42,8 +42,7 @@ public class SeckillMetaStore {
 
     /** 把模板的库存、时间窗、限领和券快照写进 Redis；force 用于重新上架时恢复领取。 */
     public void prepare(CouponTemplate tpl, boolean force) {
-        if (tpl == null || tpl.getId() == null || !isFlash(tpl)
-                || !Integer.valueOf(1).equals(tpl.getStatus())) return;
+        if (!isActiveFlash(tpl)) return;
 
         Long id = tpl.getId();
         List<String> keys = List.of(SeckillKeys.coupon(id), SeckillKeys.users(id), SeckillKeys.pending(id));
@@ -177,6 +176,11 @@ public class SeckillMetaStore {
 
     private static boolean isFlash(CouponTemplate tpl) {
         return Integer.valueOf(2).equals(tpl.getSaleMode());
+    }
+
+    private static boolean isActiveFlash(CouponTemplate tpl) {
+        return tpl != null && tpl.getId() != null && isFlash(tpl)
+                && Integer.valueOf(1).equals(tpl.getStatus());
     }
 
     /** 对账用的库存版本快照；revision 与 Lua 写入的 stockRevision 对应。 */
