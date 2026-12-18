@@ -33,7 +33,7 @@ public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
      * @return 1 扣减成功；0 已发完或模板已下架
      */
     @Update("UPDATE coupon_template SET issued_count = issued_count + 1 " +
-            "WHERE id = #{templateId} AND status = 1 AND issued_count < total_count")
+            "WHERE id = #{templateId} AND status = 1 AND sale_mode = 1 AND issued_count < total_count")
     int deductIssuedCount(@Param("templateId") Long templateId);
 
     /**
@@ -71,7 +71,7 @@ public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
 
     /** 回补：失败、取消、批次重试时把多预扣的库存退回去。 */
     @Update("UPDATE coupon_template SET issued_count = issued_count - #{count} " +
-            "WHERE id = #{templateId} AND issued_count >= #{count}")
+            "WHERE id = #{templateId} AND sale_mode = 3 AND issued_count >= #{count}")
     int releaseIssuedCount(@Param("templateId") Long templateId, @Param("count") int count);
 
     @Select("SELECT GREATEST(total_count - issued_count, 0) FROM coupon_template WHERE id = #{templateId}")
