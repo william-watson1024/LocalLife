@@ -31,6 +31,33 @@ class SeckillClaimIssuerTest {
     private SeckillPreDeduct preDeduct;
     private SeckillClaimDispatcher dispatcher;
     private SeckillClaimIssuer issuer;
+    private final SeckillBalancer balance = mock(SeckillBalancer.class);
+
+    @Test void emptyBucketRetriesSameClaimAfterTransfer() {
+        var waiting = new SeckillPreDeductResult(new long[]{6,7,0}, null, 0, null);
+        var success = preDeducted();
+        when(preDeduct.attempt(any())).thenReturn(waiting,success);
+        issuer.claim(USER_ID,TEMPLATE_ID,CLAIM_ID.value());
+        verify(balance).request(TEMPLATE_ID, USER_ID);
+        verify(preDeduct,org.mockito.Mockito.times(2)).attempt(any());
+        verify(dispatcher).dispatch(org.mockito.ArgumentMatchers.same(success),any());
+    }
+
+    @Test void lowWaterSchedulesWithoutSecondDeduction() {
+        var value = new SeckillPreDeductResult(new long[]{1,500,1,2}, null, 0, null);
+        when(preDeduct.attempt(any())).thenReturn(value);
+        issuer.claim(USER_ID,TEMPLATE_ID,CLAIM_ID.value());
+        verify(balance).afterClaim(TEMPLATE_ID,USER_ID,2);
+        verify(preDeduct).attempt(any());
+    }
+
+    @Test void waitIsBounded() {
+        var waiting = new SeckillPreDeductResult(new long[]{6,7,0}, null, 0, null);
+        when(preDeduct.attempt(any())).thenReturn(waiting);
+        issuer.claim(USER_ID,TEMPLATE_ID,CLAIM_ID.value());
+        verify(preDeduct,org.mockito.Mockito.times(4)).attempt(any());
+        verify(dispatcher).dispatch(org.mockito.ArgumentMatchers.same(waiting),any());
+    }
 
     @BeforeEach
     void setUp() {
@@ -38,7 +65,7 @@ class SeckillClaimIssuerTest {
         lookup = mock(SeckillClaimLookup.class);
         preDeduct = mock(SeckillPreDeduct.class);
         dispatcher = mock(SeckillClaimDispatcher.class);
-        issuer = new SeckillClaimIssuer(abuseGuard, lookup, preDeduct, dispatcher);
+        issuer = new SeckillClaimIssuer(abuseGuard, lookup, preDeduct, dispatcher, balance);
         ReflectionTestUtils.setField(issuer, "enabled", true);
     }
 

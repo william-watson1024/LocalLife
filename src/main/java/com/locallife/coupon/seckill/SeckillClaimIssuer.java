@@ -27,6 +27,7 @@ public class SeckillClaimIssuer {
     private final SeckillClaimLookup lookup;
     private final SeckillPreDeduct preDeduct;
     private final SeckillClaimDispatcher dispatcher;
+    private final SeckillBalancer balance;
 
     @Value("${coupon.seckill.enabled:true}")
     private boolean enabled;
@@ -48,6 +49,18 @@ public class SeckillClaimIssuer {
         // 缓存 miss 后不再查 DB 终态：抢券回执按 best-effort 处理，最终以用户券列表为准。
         // 取舍见 docs/1300-决策记录/1330-秒杀幂等查询取舍.md。
         abuseGuard.checkCouponSeckill(userId);
-        return dispatcher.dispatch(preDeduct.attempt(context), context);
+        var result = preDeduct.attempt(context);
+        for (int round = 0; round < 3 && result.needsTransfer(); round++) {
+            balance.request(templateId, userId);
+            try {
+                Thread.sleep(50L << round);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            result = preDeduct.attempt(context);
+        }
+        if (result.preDeducted()) balance.afterClaim(templateId, userId, result.bucketRemaining());
+        return dispatcher.dispatch(result, context);
     }
 }
