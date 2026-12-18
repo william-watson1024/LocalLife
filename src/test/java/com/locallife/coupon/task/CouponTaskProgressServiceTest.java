@@ -74,27 +74,27 @@ class CouponTaskProgressServiceTest {
     @Test
     @DisplayName("K-1 progressKey：coupon:task:<id>:progress")
     void progressKeyUsesProgressSuffix() {
-        assertEquals("coupon:task:7:progress", CouponTaskProgressService.progressKey(7L));
+        assertEquals("coupon:task:7:progress", CouponTaskKeys.progress(7L));
     }
 
     @Test
     @DisplayName("K-2 progressKey：taskId 为 null 时拼出 coupon:task:null:progress，不抛异常")
     void progressKeyHandlesNullTaskId() {
-        assertEquals("coupon:task:null:progress", CouponTaskProgressService.progressKey(null));
+        assertEquals("coupon:task:null:progress", CouponTaskKeys.progress(null));
     }
 
     @Test
     @DisplayName("K-3 batchKey：coupon:task:<id>:batch:<batchNo>")
     void batchKeyUsesBatchSuffix() {
-        assertEquals("coupon:task:7:batch:3", CouponTaskProgressService.batchKey(7L, 3));
+        assertEquals("coupon:task:7:batch:3", CouponTaskKeys.batch(7L, 3));
     }
 
     @Test
     @DisplayName("K-4 batchKey：null taskId 与 0/负数 batchNo 直接拼接")
     void batchKeyHandlesNullAndNegativeBatchNo() {
         assertAll(
-                () -> assertEquals("coupon:task:null:batch:0", CouponTaskProgressService.batchKey(null, 0)),
-                () -> assertEquals("coupon:task:7:batch:-1", CouponTaskProgressService.batchKey(7L, -1)));
+                () -> assertEquals("coupon:task:null:batch:0", CouponTaskKeys.batch(null, 0)),
+                () -> assertEquals("coupon:task:7:batch:-1", CouponTaskKeys.batch(7L, -1)));
     }
 
     // ----------------------------------------------------------- parse lock
