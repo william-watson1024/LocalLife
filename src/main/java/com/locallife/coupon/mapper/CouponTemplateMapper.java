@@ -36,27 +36,6 @@ public interface CouponTemplateMapper extends BaseMapper<CouponTemplate> {
             "WHERE id = #{templateId} AND status = 1 AND sale_mode = 1 AND issued_count < total_count")
     int deductIssuedCount(@Param("templateId") Long templateId);
 
-    /**
-     * 秒杀消息落库时的条件扣减：比普通领券多了 sale_mode 和时间窗。
-     * <p>
-     * consumer 拿到消息时活动可能已经被商家下架或已结束，这里再挡一次；
-     * 0 行不是异常，是「这次领取不能发了」，由调用方把 claim 置失败。
-     */
-    @Update("UPDATE coupon_template SET issued_count = issued_count + 1 " +
-            "WHERE id = #{templateId} AND status = 1 AND sale_mode = 2 " +
-            "AND issued_count < total_count " +
-            "AND (start_at IS NULL OR start_at <= NOW()) " +
-            "AND (end_at IS NULL OR end_at > NOW())")
-    int deductIssuedCountForSeckill(@Param("templateId") Long templateId);
-
-    @Update("UPDATE coupon_template SET issued_count = issued_count + #{count} " +
-            "WHERE id = #{templateId} AND status = 1 AND sale_mode = 2 " +
-            "AND issued_count + #{count} <= total_count " +
-            "AND (start_at IS NULL OR start_at <= NOW()) " +
-            "AND (end_at IS NULL OR end_at > NOW())")
-    int deductIssuedCountForSeckillBatch(@Param("templateId") Long templateId,
-                                         @Param("count") int count);
-
     /** 定向券单条扣减：V1 和分发阶段的兜底，sale_mode=3 才允许。 */
     @Update("UPDATE coupon_template SET issued_count = issued_count + 1 " +
             "WHERE id = #{templateId} AND status = 1 AND sale_mode = 3 " +
