@@ -21,10 +21,10 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li><b>在途 claim 超时</b>：MQ 消息发出后长时间没落库（丢消息、consumer 一直失败），
  *       从对应活动的 pending 里捞出来，先抢 DB 终态，抢到 FAILED 才回补 Redis；</li>
- *   <li><b>库存对账</b>：某个活动没有在途 claim 时，用 DB 的 {@code total - issued} 校正它的 stock。
+ *   <li><b>库存对账</b>：某个活动没有在途 claim 时，用两个库存桶的实际余额校正 stock。
  *       pending 改成按活动存，一条残留只影响这张券，不会让所有活动都跳过对账。</li>
  * </ul>
- * 两个动作都只改 Redis；DB 永远是权威，方向只会少发，不会超发。
+ * 以 DB 终态和库存桶为准。
  */
 @Slf4j
 @Component
@@ -180,7 +180,7 @@ public class SeckillMaintenanceJob {
         return fixed;
     }
 
-    /** 单个活动对账：没有 pending 才用 DB 的 total - issued 校正 Redis stock。 */
+    /** 单个活动对账：没有 pending 才按库校正 Redis 库存。 */
     private boolean reconcileOne(Long templateId) {
         // 先记住 Redis 版本，再读 DB。期间新预扣即使已发券并清空 pending，也会改变版本。
         SeckillMetaStore.StockSnapshot snapshot = metaStore.stockSnapshot(templateId);
@@ -191,27 +191,14 @@ public class SeckillMaintenanceJob {
 
         CouponTemplate tpl = templateMapper.selectById(templateId);
         if (tpl == null || !Integer.valueOf(1).equals(tpl.getStatus())) return false;
-        long expected = expectedStock(tpl);
-        if (snapshot.stock() == expected) {
-            return false;
-        }
-        if (!metaStore.reconcileStockAtomic(templateId, expected, snapshot)) {
-            return false;
-        }
-        log.warn("[秒杀对账] stock 不一致 templateId={} redis={} db={}",
-                templateId, snapshot.stock(), expected);
+        if (!metaStore.reconcileStockAtomic(templateId, snapshot)) return false;
+        log.warn("[秒杀对账] 分桶库存已修正 templateId={} 原总余额={}", templateId, snapshot.stock());
         return true;
     }
 
     private boolean hasPendingClaim(Long templateId) {
         Long pending = claimStore.pendingCount(templateId);
         return pending != null && pending > 0;
-    }
-
-    private static long expectedStock(CouponTemplate tpl) {
-        int total = tpl.getTotalCount() == null ? 0 : tpl.getTotalCount();
-        int issued = tpl.getIssuedCount() == null ? 0 : tpl.getIssuedCount();
-        return Math.max(0, total - issued);
     }
 
     private List<CouponTemplate> nextPendingPage() {
