@@ -74,18 +74,7 @@ public class SettlementPayoutService {
      */
     @Transactional
     public PayBatchResult payBatch(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
-            throw new BizException(ResultCode.PARAM_ERROR, "请选择要打款的账单");
-        }
-        if (ids.stream().anyMatch(Objects::isNull)) {
-            throw new BizException(ResultCode.PARAM_ERROR, "账单 id 不能为空");
-        }
-        List<Long> distinct = ids.stream().distinct().toList();
-        if (distinct.size() > MAX_BATCH_PAY) {
-            throw new BizException(ResultCode.PARAM_ERROR,
-                    "单次最多批量打款 " + MAX_BATCH_PAY + " 条账单");
-        }
-
+        List<Long> distinct = distinctBatchIds(ids);
         LocalDateTime now = LocalDateTime.now();
         int paid = settlementMapper.update(null, new LambdaUpdateWrapper<MerchantSettlement>()
                 .in(MerchantSettlement::getId, distinct)
@@ -102,5 +91,20 @@ public class SettlementPayoutService {
         log.info("[结算] 批量打款 ids={} 去重后={} paid={} skipped={}",
                 ids.size(), distinct.size(), paid, skipped);
         return new PayBatchResult(paid, skipped);
+    }
+
+    private List<Long> distinctBatchIds(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BizException(ResultCode.PARAM_ERROR, "请选择要打款的账单");
+        }
+        if (ids.stream().anyMatch(Objects::isNull)) {
+            throw new BizException(ResultCode.PARAM_ERROR, "账单 id 不能为空");
+        }
+        List<Long> distinct = ids.stream().distinct().toList();
+        if (distinct.size() > MAX_BATCH_PAY) {
+            throw new BizException(ResultCode.PARAM_ERROR,
+                    "单次最多批量打款 " + MAX_BATCH_PAY + " 条账单");
+        }
+        return distinct;
     }
 }
