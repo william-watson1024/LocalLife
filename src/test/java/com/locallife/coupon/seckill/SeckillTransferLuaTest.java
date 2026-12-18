@@ -55,6 +55,25 @@ class SeckillTransferLuaTest {
         assertEquals(expected + "|v1", run("plan", 0));
     }
 
+    @Test void adapterPlansFreezesAndSettlesRealBucket() {
+        long template = Math.abs(UUID.randomUUID().getMostSignificantBits());
+        String coupon = SeckillKeys.coupon(template);
+        try {
+            redis.opsForHash().putAll(coupon, Map.of("stock:0","0","stock:1","500",
+                    "stock","500","epoch","v1"));
+            var adapter = new SeckillTransferStock(redis);
+            var plan = adapter.plan(template, 1);
+            assertNotNull(plan);
+            assertEquals(250, plan.transfer().amount());
+            assertTrue(adapter.freeze(plan.transfer(), plan.epoch()));
+            assertNull(adapter.plan(template, 1));
+            adapter.settle(plan.transfer(),true);
+            assertEquals("250", redis.opsForHash().get(coupon,"stock:0"));
+        } finally {
+            redis.delete(coupon);
+        }
+    }
+
     @Test void freezeThenConfirmOnce() {
         init(20);
         assertEquals("0", run("freeze", 21));
