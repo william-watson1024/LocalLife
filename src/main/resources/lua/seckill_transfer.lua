@@ -5,6 +5,7 @@ local dst = tostring(1 - tonumber(src))
 local function get(field) return redis.call('HGET', key, field) end
 local owner = get('transferId')
 local epoch = get('epoch')
+if epoch then epoch = epoch..(get('transferFence') or '') end
 local available = tonumber(get('stock:'..src))
 local other = tonumber(get('stock:'..dst))
 local function eligible()
@@ -40,8 +41,8 @@ if owner == id then
     redis.call('HINCRBY', key, 'stock:'..bucket, amount)
     redis.call('HINCRBY', key, 'stock', amount)
     redis.call('HDEL', key, 'transferId')
-    redis.call('HSET', key, 'frozen:'..src, 0, 'stockRevision', id..':settled', 'epoch', id..':settled')
+    redis.call('HSET', key, 'frozen:'..src, 0, 'stockRevision', id..':settled', 'transferFence', id..':settled')
 elseif not owner and epoch and action == 'cancel' then
-    redis.call('HSET', key, 'epoch', ARGV[9] or (id..':cancelled'))
+    redis.call('HSET', key, 'transferFence', ARGV[9] or (id..':cancelled'))
 end
 return '1'

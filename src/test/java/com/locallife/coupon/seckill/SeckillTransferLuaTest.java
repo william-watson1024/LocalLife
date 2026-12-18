@@ -64,6 +64,7 @@ class SeckillTransferLuaTest {
         assertEquals("7", redis.opsForHash().get(key,"frozen:1"));
         run("confirm", 7);
         run("confirm", 7);
+        assertEquals("v1", redis.opsForHash().get(key,"epoch"), "调拨不应使在途预扣的回补失效");
         assertEquals("7", redis.opsForHash().get(key,"stock:0"));
         assertEquals("20", redis.opsForHash().get(key,"stock"));
         assertEquals("0", run("freeze", 7));
