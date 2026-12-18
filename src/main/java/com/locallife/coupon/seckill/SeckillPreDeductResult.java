@@ -20,6 +20,14 @@ record SeckillPreDeductResult(long[] values, SeckillMeta meta, long now,
         return values[0] == 5;
     }
 
+    boolean needsTransfer() {
+        return values[0] == 6;
+    }
+
+    long bucketRemaining() {
+        return preDeducted() && values.length > 3 ? values[3] : -1;
+    }
+
     long remaining() {
         return values[1];
     }
@@ -30,6 +38,7 @@ record SeckillPreDeductResult(long[] values, SeckillMeta meta, long now,
         return switch (code) {
             case 3 -> new BizException(ResultCode.BIZ_ERROR, "活动未开始");
             case 4 -> new BizException(ResultCode.BIZ_ERROR, "活动已结束");
+            case 6 -> new BizException(ResultCode.BIZ_ERROR, "库存调拨中，请稍后重试");
             case 0 -> new BizException(ResultCode.BIZ_ERROR, "该券已抢完");
             case 2 -> new BizException(ResultCode.BIZ_ERROR,
                     "最多领取 " + meta.perUserLimit() + " 张");
