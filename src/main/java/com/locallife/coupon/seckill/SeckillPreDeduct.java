@@ -2,6 +2,7 @@ package com.locallife.coupon.seckill;
 
 import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
+import com.locallife.common.shard.ShardRule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -99,13 +100,13 @@ class SeckillPreDeduct {
                     String.valueOf(context.templateId()),
                     String.valueOf(TimeUnit.HOURS.toMillis(Math.max(1, claimTtlHours))),
                     String.valueOf(activityExpire),
-                    context.attemptId().value());
+                    context.attemptId().value(),
+                    String.valueOf(ShardRule.physicalShard(ShardRule.logicalShard(context.userId()))
+                            / ShardRule.TABLES_PER_SCHEMA));
             if (raw == null || raw.size() < 3) {
                 throw new IllegalStateException("秒杀脚本未返回结果");
             }
-            return new long[]{SeckillRedisCodec.asLong(raw.get(0)),
-                    SeckillRedisCodec.asLong(raw.get(1)),
-                    SeckillRedisCodec.asLong(raw.get(2))};
+            return raw.stream().limit(4).mapToLong(SeckillRedisCodec::asLong).toArray();
         } catch (RuntimeException e) {
             log.warn("[秒杀] Lua 预扣失败 templateId={} claimId={}",
                     context.templateId(), context.claimId(), e);
