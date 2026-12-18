@@ -95,6 +95,13 @@ rules:
             shardingColumn: bucket_id
             shardingAlgorithmName: db_by_bucket
 
+      coupon_stock_transfer:
+        actualDataNodes: ds${0..1}.coupon_stock_transfer
+        databaseStrategy:
+          standard:
+            shardingColumn: bucket_id
+            shardingAlgorithmName: db_by_bucket
+
       verification_outbox:
         actualDataNodes: ds${0..1}.verification_outbox
         databaseStrategy:
