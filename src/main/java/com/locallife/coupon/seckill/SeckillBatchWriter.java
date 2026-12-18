@@ -42,7 +42,7 @@ public class SeckillBatchWriter {
         loadExisting(batch, resultByClaim, candidates);
         BatchResult batchResult = allocate(tpl, batch, candidates);
         save(batchResult);
-        deductIssued(batch.templateId(), batchResult.succeeded().size());
+        deductIssued(batch.templateId(), batch.bucketId(), batchResult.succeeded().size());
         for (CouponClaim claim : batchResult.failed()) {
             resultByClaim.put(claim.getClaimId(), claim);
         }
@@ -87,17 +87,18 @@ public class SeckillBatchWriter {
     }
 
     /**
-     * 扣发行量放在整批的最后一步：模板行锁只在这一句到 commit 之间被持有。
+     * 扣发行量放在整批的最后一步：库存桶行锁只在这一句到 commit 之间被持有。
      * <p>
      * 曾经放在中间（先扣再插），行锁被持有整个事务，8 个并发批在这里排队，
      * 单批墙钟被推到 250~370ms。挪到最后后，扣减条件不成立会抛异常回滚整批，
      * 由消费端重投，语义与原来的「先扣再插」一致。
      */
-    private void deductIssued(Long templateId, int issued) {
+    private void deductIssued(Long templateId, int bucketId, int issued) {
         if (issued <= 0) {
             return;
         }
-        if (!templateService.deduct(templateId, issued)) {
+        // 直到最后一次活动复核仍须有效。模板只读，不参与本地事务的写入。
+        if (templateService.load(templateId) == null || !templateService.deduct(templateId, bucketId, issued)) {
             throw new IllegalStateException("发行量扣减失败，整批回滚 templateId=" + templateId);
         }
     }
@@ -131,7 +132,7 @@ public class SeckillBatchWriter {
         }
         int issueCount = eligible.isEmpty()
                 ? 0
-                : Math.min(eligible.size(), templateService.remaining(batch.templateId()));
+                : Math.min(eligible.size(), templateService.remaining(batch.templateId(), batch.bucketId()));
         for (int i = 0; i < eligible.size(); i++) {
             SeckillClaimMessage msg = eligible.get(i);
             if (i < issueCount) {
