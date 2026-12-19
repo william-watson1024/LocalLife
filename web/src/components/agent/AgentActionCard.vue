@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '../../api'
-import { formatTime, money } from './agentFormat'
+import { formatTime, money, refundReasonText, refundStatusText } from './agentFormat'
 
 const props = defineProps({
   action: { type: Object, required: true }
@@ -17,7 +17,7 @@ const unavailable = ref(false)
 const now = ref(Date.now())
 let timer = null
 
-const STATUS_TEXT = {
+const ORDER_STATUS_TEXT = {
   PENDING: '待确认',
   CONFIRMING: '处理中',
   EXECUTED: '已创建',
@@ -25,15 +25,32 @@ const STATUS_TEXT = {
   EXPIRED: '已过期',
   FAILED: '确认失败'
 }
+const REFUND_ACTION_STATUS_TEXT = {
+  PENDING: '待确认',
+  CONFIRMING: '处理中',
+  EXECUTED: '已提交',
+  CANCELLED: '已取消',
+  EXPIRED: '已过期',
+  FAILED: '确认失败'
+}
 
 const summary = computed(() => props.action.summary || {})
 const status = computed(() => props.action.status || 'PENDING')
+const isRefund = computed(() => props.action.type === 'APPLY_REFUND')
 const merchantName = computed(() => summary.value.merchantName || '商家')
 const productTitle = computed(() => summary.value.productTitle || '下单确认')
 const quantity = computed(() => summary.value.quantity ?? 1)
+const refundOrderNo = computed(() => props.action.orderNo || summary.value.orderNo || '')
+const refundAmount = computed(() => props.action.amount ?? summary.value.amount)
+const refundReason = computed(() => refundReasonText(summary.value.reasonCode))
+const refundProgress = computed(() => {
+  const value = props.action.refundStatus
+  if (value === null || value === undefined || value === '') return '未知状态'
+  return refundStatusText(Number(value))
+})
 
 const expiresMs = computed(() => {
-  const raw = props.action.expiresAt
+  const raw = props.action.expiresAt || summary.value.expiresAt
   if (!raw) return 0
   const t = new Date(String(raw).replace(' ', 'T')).getTime()
   return Number.isFinite(t) ? t : 0
@@ -47,17 +64,31 @@ const cancelled = computed(() => status.value === 'CANCELLED')
 const confirming = computed(() => status.value === 'CONFIRMING')
 const canConfirm = computed(() =>
   !submitting.value && !unavailable.value && !expiredLocal.value
-  && (status.value === 'PENDING' || status.value === 'FAILED')
+  && (status.value === 'PENDING' || (status.value === 'FAILED' && !isRefund.value))
 )
 const canCancel = computed(() =>
   !submitting.value && !unavailable.value && !expiredLocal.value
-  && (status.value === 'PENDING' || status.value === 'FAILED')
+  && (status.value === 'PENDING' || (status.value === 'FAILED' && !isRefund.value))
 )
+
+function isLegalRefundStatus(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 5
+}
+
+function isValidExecutedRefund(data) {
+  if (!data || typeof data !== 'object' || data.status !== 'EXECUTED') return false
+  const expectedOrderNo = props.action.orderNo || summary.value.orderNo || ''
+  return !!expectedOrderNo
+    && typeof data.orderNo === 'string'
+    && data.orderNo === expectedOrderNo
+    && isLegalRefundStatus(data.refundStatus)
+}
 
 const statusText = computed(() => {
   if (unavailable.value) return '不可用'
   if (expiredLocal.value && !executed.value && !cancelled.value) return '已过期'
-  return STATUS_TEXT[status.value] || status.value
+  const labels = isRefund.value ? REFUND_ACTION_STATUS_TEXT : ORDER_STATUS_TEXT
+  return labels[status.value] || status.value
 })
 const statusClass = computed(() => {
   if (unavailable.value) return 'is-muted'
@@ -73,13 +104,14 @@ const showStatusChip = computed(() =>
 
 const confirmLabel = computed(() => {
   if (submitting.value) return '提交中…'
+  if (isRefund.value) return status.value === 'FAILED' ? '重新确认退款' : '确认退款'
   if (status.value === 'FAILED') return '重新确认'
   return '确认下单'
 })
 
 const displayError = computed(() => error.value || (status.value === 'FAILED' ? props.action.errorMessage : ''))
 const orderNo = computed(() => props.action.orderNo || '')
-const payUrl = computed(() => props.action.payUrl || '')
+const payUrl = computed(() => (isRefund.value ? '' : props.action.payUrl || ''))
 
 const expiryText = computed(() => {
   if (!props.action.expiresAt) return ''
@@ -108,13 +140,27 @@ async function refresh() {
   try {
     const data = await api.agentAction(props.action.actionId)
     if (!data) return ''
-    update({
-      status: data.status || status.value,
-      orderNo: data.orderNo || '',
-      payUrl: data.payUrl || '',
-      expiresAt: data.expiresAt || props.action.expiresAt,
-      errorMessage: data.errorMessage || ''
-    })
+    if (isRefund.value) {
+      if (data.status === 'EXECUTED' && !isValidExecutedRefund(data)) {
+        return ''
+      }
+      update({
+        status: data.status || status.value,
+        orderNo: data.orderNo || props.action.orderNo || summary.value.orderNo || '',
+        amount: data.amount ?? props.action.amount ?? summary.value.amount,
+        refundStatus: data.refundStatus ?? props.action.refundStatus,
+        expiresAt: data.expiresAt || props.action.expiresAt,
+        errorMessage: data.errorMessage || ''
+      })
+    } else {
+      update({
+        status: data.status || status.value,
+        orderNo: data.orderNo || '',
+        payUrl: data.payUrl || '',
+        expiresAt: data.expiresAt || props.action.expiresAt,
+        errorMessage: data.errorMessage || ''
+      })
+    }
     return data.status || ''
   } catch (e) {
     const code = codeOf(e)
@@ -136,13 +182,51 @@ async function confirm() {
   error.value = ''
   try {
     const data = await api.confirmAgentAction(props.action.actionId)
-    update({
-      status: data?.status || 'EXECUTED',
-      orderNo: data?.orderNo || '',
-      payUrl: data?.payUrl || '',
-      errorMessage: ''
-    })
-    ElMessage.success('订单已创建')
+    if (isRefund.value) {
+      if (isValidExecutedRefund(data)) {
+        update({
+          status: 'EXECUTED',
+          orderNo: data.orderNo,
+          amount: data.amount ?? props.action.amount ?? summary.value.amount,
+          refundStatus: data.refundStatus,
+          payUrl: '',
+          errorMessage: ''
+        })
+        ElMessage.success('退款申请已提交')
+      } else if (data && data.status === 'FAILED') {
+        update({
+          status: 'FAILED',
+          orderNo: data.orderNo || props.action.orderNo || summary.value.orderNo || '',
+          amount: data.amount ?? props.action.amount ?? summary.value.amount,
+          refundStatus: data.refundStatus ?? props.action.refundStatus,
+          payUrl: '',
+          errorMessage: data.errorMessage || ''
+        })
+      } else {
+        error.value = '退款结果未知，请到订单页查看售后进度，请勿重复提交'
+        unavailable.value = true
+      }
+    } else {
+      if (data?.status === 'EXECUTED') {
+        update({
+          status: 'EXECUTED',
+          orderNo: data.orderNo || '',
+          payUrl: data.payUrl || '',
+          errorMessage: ''
+        })
+        ElMessage.success('订单已创建')
+      } else if (data && data.status === 'FAILED') {
+        update({
+          status: 'FAILED',
+          orderNo: data.orderNo || '',
+          payUrl: data.payUrl || '',
+          errorMessage: data.errorMessage || ''
+        })
+      } else {
+        error.value = '确认结果未知，请到订单页查看，请勿重复提交'
+        unavailable.value = true
+      }
+    }
   } catch (e) {
     const code = codeOf(e)
     if (code === 401) {
@@ -161,7 +245,11 @@ async function confirm() {
       const fresh = await refresh()
       if (fresh === 'EXECUTED') {
         error.value = ''
-        ElMessage.success('订单已创建')
+        if (isRefund.value) {
+          ElMessage.success('退款申请已提交')
+        } else {
+          ElMessage.success('订单已创建')
+        }
       }
     } else {
       error.value = e?.message || '确认失败，请稍后再试'
@@ -227,19 +315,28 @@ onBeforeUnmount(() => {
   <section class="agent-action" :class="'is-' + status.toLowerCase()">
     <header class="agent-action-head">
       <div class="agent-action-title">
-        <p class="agent-action-kicker">待确认下单</p>
-        <h4>{{ productTitle }}</h4>
+        <p class="agent-action-kicker">{{ isRefund ? '待确认退款申请' : '待确认下单' }}</p>
+        <h4>{{ isRefund ? '订单退款' : productTitle }}</h4>
       </div>
       <span v-if="showStatusChip" class="agent-action-status" :class="statusClass">{{ statusText }}</span>
     </header>
 
-    <p class="agent-action-meta">{{ merchantName }} · 数量 ×{{ quantity }}</p>
-
-    <div class="agent-action-lines">
-      <div><span>原价</span><span>¥{{ money(summary.originalAmount) }}</span></div>
-      <div><span>优惠</span><span>−¥{{ money(summary.discountAmount) }}</span></div>
-      <div class="is-total"><span>应付</span><b>¥{{ money(summary.payAmount) }}</b></div>
-    </div>
+    <template v-if="isRefund">
+      <p class="agent-action-meta">订单 {{ refundOrderNo || '—' }}</p>
+      <div class="agent-action-lines">
+        <div><span>订单号</span><span>{{ refundOrderNo || '—' }}</span></div>
+        <div><span>退款原因</span><span>{{ refundReason }}</span></div>
+        <div class="is-total"><span>退款金额</span><b>¥{{ money(refundAmount) }}</b></div>
+      </div>
+    </template>
+    <template v-else>
+      <p class="agent-action-meta">{{ merchantName }} · 数量 ×{{ quantity }}</p>
+      <div class="agent-action-lines">
+        <div><span>原价</span><span>¥{{ money(summary.originalAmount) }}</span></div>
+        <div><span>优惠</span><span>−¥{{ money(summary.discountAmount) }}</span></div>
+        <div class="is-total"><span>应付</span><b>¥{{ money(summary.payAmount) }}</b></div>
+      </div>
+    </template>
 
     <p v-if="expiryText && !executed && !cancelled" class="agent-action-expiry" :class="{ 'is-expired': expiredLocal }">
       {{ expiryText }}
@@ -247,19 +344,27 @@ onBeforeUnmount(() => {
 
     <p v-if="displayError" class="agent-action-error" role="alert">{{ displayError }}</p>
 
-    <div v-if="executed" class="agent-action-done">
+    <div v-if="executed && !isRefund" class="agent-action-done">
       <p>订单已创建<template v-if="orderNo"> · <span class="agent-action-order">{{ orderNo }}</span></template></p>
       <button type="button" class="btn-primary btn-sm" @click="goPay">
         {{ payUrl ? '去支付' : '查看订单' }}
       </button>
     </div>
 
+    <div v-else-if="executed && isRefund" class="agent-action-done">
+      <p>退款申请已提交<template v-if="refundOrderNo"> · <span class="agent-action-order">{{ refundOrderNo }}</span></template></p>
+      <p class="agent-action-refund-progress">
+        退款进度：{{ refundProgress }}
+        <template v-if="refundAmount !== null && refundAmount !== undefined"> · ¥{{ money(refundAmount) }}</template>
+      </p>
+    </div>
+
     <div v-else-if="cancelled" class="agent-action-done">
-      <p>已取消，不会创建订单。</p>
+      <p>{{ isRefund ? '已取消，不会提交退款申请。' : '已取消，不会创建订单。' }}</p>
     </div>
 
     <div v-else-if="confirming" class="agent-action-done">
-      <p>正在处理，请稍候…</p>
+      <p>{{ isRefund ? '正在提交退款申请，请稍候…' : '正在处理，请稍候…' }}</p>
     </div>
 
     <div v-else class="agent-action-buttons">
