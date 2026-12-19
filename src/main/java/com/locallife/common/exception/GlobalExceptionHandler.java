@@ -29,66 +29,58 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BizException.class)
     public R<Void> biz(BizException e, HttpServletRequest request) {
-        mark(request, e.getCode(), e.getMessage());
-        return R.fail(e.getCode(), e.getMessage());
+        return fail(request, e.getCode(), e.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public R<Void> valid(MethodArgumentNotValidException e, HttpServletRequest request) {
         String msg = e.getBindingResult().getFieldErrors().stream()
                 .map(f -> f.getDefaultMessage()).reduce((a, b) -> a + "; " + b).orElse("param error");
-        mark(request, ResultCode.PARAM_ERROR.getCode(), msg);
-        return R.fail(ResultCode.PARAM_ERROR, msg);
+        return fail(request, ResultCode.PARAM_ERROR.getCode(), msg);
     }
 
-    @ExceptionHandler(NoResourceFoundException.class)
-    public R<Void> notFound(NoResourceFoundException e, HttpServletRequest request) {
-        mark(request, ResultCode.NOT_FOUND.getCode(), "接口不存在");
-        return R.fail(ResultCode.NOT_FOUND, "接口不存在");
+    @ExceptionHandler({NoResourceFoundException.class, HttpRequestMethodNotSupportedException.class})
+    public R<Void> unsupported(Exception e, HttpServletRequest request) {
+        if (e instanceof NoResourceFoundException) {
+            return fail(request, ResultCode.NOT_FOUND.getCode(), "接口不存在");
+        }
+        return fail(request, ResultCode.METHOD_NOT_ALLOWED.getCode(), "请求方法不支持");
     }
 
-    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    public R<Void> methodNotAllowed(HttpRequestMethodNotSupportedException e, HttpServletRequest request) {
-        mark(request, ResultCode.METHOD_NOT_ALLOWED.getCode(), "请求方法不支持");
-        return R.fail(ResultCode.METHOD_NOT_ALLOWED, "请求方法不支持");
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
+            HttpMediaTypeNotSupportedException.class, MissingServletRequestParameterException.class})
+    public R<Void> badRequest(Exception e, HttpServletRequest request) {
+        return fail(request, ResultCode.PARAM_ERROR.getCode(), badRequestMessage(e));
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    public R<Void> unreadable(HttpMessageNotReadableException e, HttpServletRequest request) {
-        mark(request, ResultCode.PARAM_ERROR.getCode(), "请求体格式不正确");
-        return R.fail(ResultCode.PARAM_ERROR, "请求体格式不正确");
-    }
-
-    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public R<Void> typeMismatch(MethodArgumentTypeMismatchException e, HttpServletRequest request) {
-        mark(request, ResultCode.PARAM_ERROR.getCode(), "参数格式不正确");
-        return R.fail(ResultCode.PARAM_ERROR, "参数格式不正确");
-    }
-
-    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    public R<Void> mediaType(HttpMediaTypeNotSupportedException e, HttpServletRequest request) {
-        mark(request, ResultCode.PARAM_ERROR.getCode(), "Content-Type 不支持");
-        return R.fail(ResultCode.PARAM_ERROR, "Content-Type 不支持");
-    }
-
-    @ExceptionHandler(MissingServletRequestParameterException.class)
-    public R<Void> missingParam(MissingServletRequestParameterException e, HttpServletRequest request) {
-        mark(request, ResultCode.PARAM_ERROR.getCode(), "缺少必要参数");
-        return R.fail(ResultCode.PARAM_ERROR, "缺少必要参数");
+    private static String badRequestMessage(Exception e) {
+        if (e instanceof HttpMessageNotReadableException) {
+            return "请求体格式不正确";
+        }
+        if (e instanceof MethodArgumentTypeMismatchException) {
+            return "参数格式不正确";
+        }
+        if (e instanceof HttpMediaTypeNotSupportedException) {
+            return "Content-Type 不支持";
+        }
+        return "缺少必要参数";
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
     public R<Void> dup(DuplicateKeyException e, HttpServletRequest request) {
-        mark(request, ResultCode.BIZ_ERROR.getCode(), "duplicate request");
-        return R.fail(ResultCode.BIZ_ERROR, "duplicate request");
+        return fail(request, ResultCode.BIZ_ERROR.getCode(), "duplicate request");
     }
 
     @ExceptionHandler(Exception.class)
     public R<Void> other(Exception e, HttpServletRequest request) {
         log.error("unhandled", e);
         // 非业务异常对外只给通用提示，不把堆栈/内部信息写进响应体或审计表
-        mark(request, ResultCode.SYSTEM_ERROR.getCode(), ResultCode.SYSTEM_ERROR.getMessage());
-        return R.fail(ResultCode.SYSTEM_ERROR);
+        return fail(request, ResultCode.SYSTEM_ERROR.getCode(), ResultCode.SYSTEM_ERROR.getMessage());
+    }
+
+    private static R<Void> fail(HttpServletRequest request, int code, String message) {
+        mark(request, code, message);
+        return R.fail(code, message);
     }
 
     /** 记录业务失败标记；成功响应不会走到这里，所以 attribute 存在即代表失败。 */

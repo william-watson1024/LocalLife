@@ -23,33 +23,13 @@ public class CouponTaskProgressService {
     private final StringRedisTemplate redis;
     private final CouponTaskProperties properties;
 
-    public static String progressKey(Long taskId) {
-        return "coupon:task:" + taskId + ":progress";
-    }
-
-    public static String batchKey(Long taskId, int batchNo) {
-        return "coupon:task:" + taskId + ":batch:" + batchNo;
-    }
-
-    private static String lockKey(Long taskId) {
-        return "coupon:task:" + taskId + ":reader-lock";
-    }
-
-    private static String cancelKey(Long taskId) {
-        return "coupon:task:" + taskId + ":cancel";
-    }
-
-    private static String parseLockKey(Long taskId) {
-        return "coupon:task:" + taskId + ":parse-lock";
-    }
-
     /**
      * 解析锁：多实例下同一任务只允许一个实例解析。
      * Redis 故障时拒绝解析（任务保持 PARSING，由恢复任务稍后重试），避免两个实例同时写失败表。
      */
     public boolean tryParseLock(Long taskId) {
         try {
-            Boolean ok = redis.opsForValue().setIfAbsent(parseLockKey(taskId), "1", Duration.ofMinutes(10));
+            Boolean ok = redis.opsForValue().setIfAbsent(CouponTaskKeys.parseLock(taskId), "1", Duration.ofMinutes(10));
             return Boolean.TRUE.equals(ok);
         } catch (RuntimeException e) {
             log.error("[定向发券] 获取解析锁失败，拒绝解析 taskId={}", taskId, e);
@@ -59,7 +39,7 @@ public class CouponTaskProgressService {
 
     public void unlockParse(Long taskId) {
         try {
-            redis.delete(parseLockKey(taskId));
+            redis.delete(CouponTaskKeys.parseLock(taskId));
         } catch (RuntimeException e) {
             log.warn("[定向发券] 释放解析锁失败 taskId={}", taskId, e);
         }
@@ -71,7 +51,7 @@ public class CouponTaskProgressService {
 
     public boolean tryReaderLock(Long taskId) {
         try {
-            Boolean ok = redis.opsForValue().setIfAbsent(lockKey(taskId), "1", Duration.ofMinutes(10));
+            Boolean ok = redis.opsForValue().setIfAbsent(CouponTaskKeys.readerLock(taskId), "1", Duration.ofMinutes(10));
             return Boolean.TRUE.equals(ok);
         } catch (RuntimeException e) {
             // 多实例部署下不能 fail-open：拿不到锁宁可不读，交给 MQ 重投与看门狗兜底
@@ -82,7 +62,7 @@ public class CouponTaskProgressService {
 
     public void refreshReaderLock(Long taskId) {
         try {
-            redis.expire(lockKey(taskId), Duration.ofMinutes(10));
+            redis.expire(CouponTaskKeys.readerLock(taskId), Duration.ofMinutes(10));
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 续读取锁失败 taskId={}", taskId, e);
         }
@@ -90,7 +70,7 @@ public class CouponTaskProgressService {
 
     public void unlockReader(Long taskId) {
         try {
-            redis.delete(lockKey(taskId));
+            redis.delete(CouponTaskKeys.readerLock(taskId));
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 释放读取锁失败 taskId={}", taskId, e);
         }
@@ -98,17 +78,17 @@ public class CouponTaskProgressService {
 
     public void markReadRow(Long taskId, int row) {
         try {
-            redis.opsForHash().put(progressKey(taskId), "row", String.valueOf(row));
-            redis.expire(progressKey(taskId), ttl());
+            redis.opsForHash().put(CouponTaskKeys.progress(taskId), "row", String.valueOf(row));
+            redis.expire(CouponTaskKeys.progress(taskId), ttl());
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 写读取进度失败，删除可能无 TTL 的缓存 taskId={} row={}", taskId, row, e);
-            deleteQuietly(progressKey(taskId));
+            deleteQuietly(CouponTaskKeys.progress(taskId));
         }
     }
 
     public boolean readerDone(Long taskId) {
         try {
-            return Boolean.TRUE.equals(redis.opsForHash().hasKey(progressKey(taskId), "reader_done"));
+            return Boolean.TRUE.equals(redis.opsForHash().hasKey(CouponTaskKeys.progress(taskId), "reader_done"));
         } catch (RuntimeException e) {
             return false;
         }
@@ -116,11 +96,11 @@ public class CouponTaskProgressService {
 
     public void markReaderDone(Long taskId) {
         try {
-            redis.opsForHash().put(progressKey(taskId), "reader_done", "1");
-            redis.expire(progressKey(taskId), ttl());
+            redis.opsForHash().put(CouponTaskKeys.progress(taskId), "reader_done", "1");
+            redis.expire(CouponTaskKeys.progress(taskId), ttl());
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 写 reader_done 失败，删除可能无 TTL 的缓存 taskId={}", taskId, e);
-            deleteQuietly(progressKey(taskId));
+            deleteQuietly(CouponTaskKeys.progress(taskId));
         }
     }
 
@@ -130,18 +110,18 @@ public class CouponTaskProgressService {
                 .map(r -> r.rowNo() + ":" + r.userId())
                 .toArray(String[]::new);
         try {
-            redis.opsForSet().add(batchKey(taskId, batchNo), members);
-            redis.expire(batchKey(taskId, batchNo), ttl());
+            redis.opsForSet().add(CouponTaskKeys.batch(taskId, batchNo), members);
+            redis.expire(CouponTaskKeys.batch(taskId, batchNo), ttl());
         } catch (RuntimeException e) {
             // 写成功但 expire 失败会留下永久 key：删掉批次缓存，让任务重读这一批
-            deleteQuietly(batchKey(taskId, batchNo));
+            deleteQuietly(CouponTaskKeys.batch(taskId, batchNo));
             throw new IllegalStateException("批次暂存失败", e);
         }
     }
 
     public Set<String> batchMembers(Long taskId, int batchNo) {
         try {
-            return redis.opsForSet().members(batchKey(taskId, batchNo));
+            return redis.opsForSet().members(CouponTaskKeys.batch(taskId, batchNo));
         } catch (RuntimeException e) {
             throw new IllegalStateException("读取批次暂存失败", e);
         }
@@ -149,7 +129,7 @@ public class CouponTaskProgressService {
 
     public void deleteBatch(Long taskId, int batchNo) {
         try {
-            redis.delete(batchKey(taskId, batchNo));
+            redis.delete(CouponTaskKeys.batch(taskId, batchNo));
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 删除批次失败 taskId={} batch={}", taskId, batchNo, e);
         }
@@ -157,7 +137,7 @@ public class CouponTaskProgressService {
 
     public void markCancelled(Long taskId) {
         try {
-            redis.opsForValue().set(cancelKey(taskId), "1", ttl());
+            redis.opsForValue().set(CouponTaskKeys.cancel(taskId), "1", ttl());
         } catch (RuntimeException e) {
             log.warn("[定向发券V2] 写取消标记失败 taskId={}", taskId, e);
         }
@@ -165,7 +145,7 @@ public class CouponTaskProgressService {
 
     public boolean cancelled(Long taskId) {
         try {
-            return Boolean.TRUE.equals(redis.hasKey(cancelKey(taskId)));
+            return Boolean.TRUE.equals(redis.hasKey(CouponTaskKeys.cancel(taskId)));
         } catch (RuntimeException e) {
             return false;
         }
@@ -173,9 +153,9 @@ public class CouponTaskProgressService {
 
     public void clear(Long taskId) {
         // 三个 key 各自独立清理：单个 delete 失败不能跳过其余 key，否则锁/取消标记可能长期滞留
-        deleteQuietly(progressKey(taskId));
-        deleteQuietly(cancelKey(taskId));
-        deleteQuietly(lockKey(taskId));
+        deleteQuietly(CouponTaskKeys.progress(taskId));
+        deleteQuietly(CouponTaskKeys.cancel(taskId));
+        deleteQuietly(CouponTaskKeys.readerLock(taskId));
     }
 
     private void deleteQuietly(String key) {

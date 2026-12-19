@@ -1,12 +1,12 @@
 package com.locallife.coupon.seckill;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.locallife.common.shard.ShardRule;
 import com.locallife.coupon.entity.CouponClaim;
 import com.locallife.coupon.entity.CouponTemplate;
 import com.locallife.coupon.entity.UserCoupon;
 import com.locallife.coupon.event.CouponIssuedEvent;
 import com.locallife.coupon.mapper.CouponClaimMapper;
-import com.locallife.coupon.mapper.CouponTemplateMapper;
 import com.locallife.coupon.mapper.UserCouponMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * 一个 claim 的「扣发行量 + 数用户已领 + 插 user_coupon + 写 coupon_claim」放在同一个事务里：
  * <ul>
- *   <li>发行量 UPDATE 先锁模板行，同一模板的所有领取在这里串行；</li>
+ *   <li>发行量 UPDATE 锁住当前用户所属数据库的库存桶；</li>
  *   <li>用户限领用当前读计数（READ_COMMITTED），RR 快照会漏掉并发已提交的券；</li>
  *   <li>任何一步失败整笔回滚，不会出现「扣了库存没发券」或「发了券没扣库存」。</li>
  * </ul>
@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class SeckillClaimWriter {
 
-    private final CouponTemplateMapper templateMapper;
+    private final SeckillBatchTemplateService templateService;
     private final UserCouponMapper userCouponMapper;
     private final CouponClaimMapper claimMapper;
     private final ApplicationEventPublisher events;
@@ -50,12 +50,13 @@ public class SeckillClaimWriter {
             return existing;
         }
 
-        CouponTemplate tpl = templateMapper.selectById(msg.templateId());
+        CouponTemplate tpl = templateService.find(msg.templateId());
         String rejectReason = rejectReason(tpl);
         if (rejectReason != null) {
             return insertFailed(msg, rejectReason);
         }
-        if (templateMapper.deductIssuedCountForSeckill(tpl.getId()) == 0) {
+        int shard = ShardRule.physicalShard(ShardRule.logicalShard(msg.userId()));
+        if (!templateService.deduct(tpl.getId(), shard / ShardRule.TABLES_PER_SCHEMA, 1)) {
             return insertFailed(msg, "SOLD_OUT");
         }
 

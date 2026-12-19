@@ -43,6 +43,12 @@ foreach ($schema in $Schemas) {
     if (-not $queue.Success) { throw 'missing verification_outbox DDL' }
     [void]$sb.AppendLine($queue.Value)
     [void]$sb.AppendLine('')
+    foreach ($name in @('coupon_stock_bucket', 'coupon_stock_transfer')) {
+        $ddl = [regex]::Match($sql, '(?s)CREATE TABLE IF NOT EXISTS `' + $name + '` \(.*?\n\) ENGINE=InnoDB[^;]*;')
+        if (-not $ddl.Success) { throw "missing $name DDL" }
+        [void]$sb.AppendLine($ddl.Value)
+        [void]$sb.AppendLine('')
+    }
     foreach ($t in $logical) {
         $pattern = '(?s)CREATE TABLE IF NOT EXISTS `' + $t + '` \(.*?\n\) ENGINE=InnoDB[^;]*;'
         $m = [regex]::Match($sql, $pattern)

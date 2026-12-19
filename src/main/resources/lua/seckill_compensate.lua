@@ -30,15 +30,23 @@ if reservationStatus ~= 'QUEUED'
   return 0
 end
 
-if ARGV[6] == 'zero' then
-  if redis.call('EXISTS', KEYS[1]) == 1 then
-    redis.call('HSET', KEYS[1], 'stock', 0, 'stockRevision', 'refund:' .. ARGV[2])
-  end
-else
-  local stock = tonumber(redis.call('HGET', KEYS[1], 'stock') or '-1')
+-- 旧代预扣不可回补到已重建的库存；无桶信息的旧记录交给数据库对账。
+local bucket = redis.call('HGET', reservation, 'bucket')
+local epoch = redis.call('HGET', reservation, 'epoch')
+if bucket and epoch and epoch == redis.call('HGET', KEYS[1], 'epoch') then
+  local field = 'stock:' .. bucket
+  local available = tonumber(redis.call('HGET', KEYS[1], field))
+  local stock = tonumber(redis.call('HGET', KEYS[1], 'stock'))
   local total = tonumber(redis.call('HGET', KEYS[1], 'total') or '0')
-  if stock >= 0 and total > 0 and stock < total then
-    redis.call('HINCRBY', KEYS[1], 'stock', 1)
+  if available and stock then
+    local delta = 0
+    if ARGV[6] == 'zero' then
+      delta = -available
+    elseif stock >= 0 and stock < total then
+      delta = 1
+    end
+    redis.call('HINCRBY', KEYS[1], field, delta)
+    redis.call('HINCRBY', KEYS[1], 'stock', delta)
     redis.call('HSET', KEYS[1], 'stockRevision', 'refund:' .. ARGV[2])
   end
 end

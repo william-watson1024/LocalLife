@@ -88,6 +88,20 @@ rules:
           standard:
             shardingColumn: order_no
             shardingAlgorithmName: tbl_by_order_no
+      coupon_stock_bucket:
+        actualDataNodes: ds${0..1}.coupon_stock_bucket
+        databaseStrategy:
+          standard:
+            shardingColumn: bucket_id
+            shardingAlgorithmName: db_by_bucket
+
+      coupon_stock_transfer:
+        actualDataNodes: ds${0..1}.coupon_stock_transfer
+        databaseStrategy:
+          standard:
+            shardingColumn: bucket_id
+            shardingAlgorithmName: db_by_bucket
+
       verification_outbox:
         actualDataNodes: ds${0..1}.verification_outbox
         databaseStrategy:
@@ -106,6 +120,10 @@ rules:
             shardingAlgorithmName: tbl_by_order_no
 
     shardingAlgorithms:
+      db_by_bucket:
+        type: INLINE
+        props:
+          algorithm-expression: ds$->{bucket_id}
       db_by_order_lookup:
         type: CLASS_BASED
         props:

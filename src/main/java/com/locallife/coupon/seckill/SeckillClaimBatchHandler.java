@@ -103,6 +103,12 @@ class SeckillClaimBatchHandler {
         if (claim == null) {
             return;
         }
+        // 同一 claim 的另一笔预扣需要在收尾删除 attempt 之前单独回补。
+        if (message.attemptId() != null && !message.attemptId().equals(claim.getAttemptId())) {
+            compensationService.compensateAttempt(new SeckillAttemptCompensation(
+                    message.attemptId(), message.claimId(), message.userId(), message.templateId(),
+                    "DUPLICATE", "increment"));
+        }
         compensationService.finishClaim(claim, message.claimId(), message.attemptId());
     }
 }

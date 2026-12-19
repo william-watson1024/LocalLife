@@ -213,7 +213,8 @@ class SeckillPreDeductTest {
                 () -> assertFalse(result.alreadyQueued()),
                 () -> assertEquals(9L, result.remaining()),
                 () -> assertSame(meta, result.meta()),
-                () -> assertEquals(7, args.length),
+                () -> assertEquals(8, args.length),
+                () -> assertEquals("1", args[7]),
                 () -> assertEquals("42", args[0]),
                 () -> assertEquals(String.valueOf(result.now()), args[1]),
                 () -> assertEquals("claim-0001", args[2]),
@@ -453,6 +454,19 @@ class SeckillPreDeductTest {
                 () -> assertTrue(result.preDeducted()),
                 () -> assertEquals(0, result.message().claimCount()),
                 () -> assertEquals(result.now(), result.message().claimAt()));
+    }
+
+    @Test
+    void preservesBucketBalanceAndDistinguishesLocalShortage() {
+        when(metaStore.readMeta(TEMPLATE_ID, true)).thenReturn(windowMeta(0, 0));
+        stubLuaResults(List.<Object>of(1, 9, 1, 2), List.<Object>of(6, 7, 0));
+        SeckillPreDeductResult success = service.attempt(context);
+        assertArrayEquals(new long[]{1, 9, 1, 2}, success.values());
+        assertEquals(2, success.bucketRemaining());
+        SeckillPreDeductResult shortage = service.attempt(context);
+        assertTrue(shortage.needsTransfer());
+        assertEquals(-1, shortage.bucketRemaining());
+        assertRejection(shortage.rejection(), ResultCode.BIZ_ERROR, "库存调拨中，请稍后重试");
     }
 
     // ------------------------------------------------------- message expireAt 推导

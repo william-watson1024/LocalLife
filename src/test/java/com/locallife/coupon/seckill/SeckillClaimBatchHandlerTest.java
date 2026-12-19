@@ -116,6 +116,28 @@ class SeckillClaimBatchHandlerTest {
         verify(writer, never()).persist(any());
     }
 
+    @Test
+    void refundsOnlyTheDuplicateReservationBeforeItsAttemptIsCleared() {
+        CouponClaim winner = claim("c");
+        winner.setAttemptId("winner");
+        winner.setUserId(32L);
+        when(writer.persist(any())).thenReturn(List.of(winner));
+
+        assertTrue(handler.handle(List.of(json(32L, "c"))));
+
+        var order = org.mockito.Mockito.inOrder(compensation);
+        order.verify(compensation).compensateAttempt(new SeckillAttemptCompensation(
+                "attempt-c", "c", 32L, TEMPLATE_ID, "DUPLICATE", "increment"));
+        order.verify(compensation).finishClaim(winner, "c", "attempt-c");
+    }
+
+    @Test
+    void redeliveryOfWinningAttemptNeverRefundsIt() {
+        when(writer.persist(any())).thenReturn(List.of(claim("c")));
+        assertTrue(handler.handle(List.of(json(1L, "c"))));
+        verify(compensation, never()).compensateAttempt(any());
+    }
+
     private String json(Long userId, String claimId) {
         try {
             return mapper.writeValueAsString(new SeckillClaimMessage(claimId, "attempt-" + claimId,
