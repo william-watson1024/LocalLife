@@ -33,6 +33,13 @@ PRODUCT_ID = 1
 STAFF_ID = 1
 PRODUCT_TITLE = "评测双人套餐"
 PASSWORD_HASH = "$2a$10$SdJQjhTLWCLksivFhK4wuu7DsBC6TrIa6q8MSL0Nas2G.WyzgAWLK"
+DEFAULT_ORDER_NUMBERS = {
+    "paid_unused_order": "EVALORD0001",
+    "verified_order": "EVALORD0002",
+    "refunding_order": "EVALORD0003",
+    "refunded_order": "EVALORD0004",
+    "foreign_order": "EVALORD0005",
+}
 
 ORIGINAL_AMOUNT = Decimal("128.00")
 DISCOUNT_AMOUNT = Decimal("30.00")
@@ -708,4 +715,212 @@ def seed(conn: Any) -> dict[str, Any]:
         "userId": USER_ID,
         "otherUserId": OTHER_USER_ID,
         "orders": order_numbers,
+    }
+
+
+def seed_distinct_orders(conn: Any) -> dict[str, Any]:
+    """把五笔订单的套餐标题改成不同餐品，便于验证“昨天买的火锅套餐”这类指代。"""
+    titles = {
+        "EVALORD0001": "火锅双人餐",
+        "EVALORD0002": "烤肉双人餐",
+        "EVALORD0003": "海鲜双人餐",
+        "EVALORD0004": "日料双人餐",
+        "EVALORD0005": "寿司套餐",
+    }
+    try:
+        conn.begin()
+        with conn.cursor() as cursor:
+            for order_no, title in titles.items():
+                for table in ("orders", "merchant_order", "admin_order_index"):
+                    cursor.execute(
+                        f"UPDATE `{table}` SET product_title = %s WHERE order_no = %s",
+                        (title, order_no),
+                    )
+                for table in ("order_verification", "merchant_verification"):
+                    cursor.execute(
+                        f"UPDATE `{table}` SET product_title = %s WHERE order_no = %s",
+                        (title, order_no),
+                    )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return {"distinctOrderTitles": titles}
+
+
+def seed_catalog(conn: Any) -> dict[str, Any]:
+    """追加两家不同品类、不同价位的商家和套餐，供多轮指代与对比场景使用。"""
+    created = datetime.combine(date.today() - timedelta(days=18), time(9, 0))
+    merchant_specs = [
+        {
+            "key": "bbq",
+            "id": 2,
+            "name": "评测烧烤店",
+            "category": "烧烤",
+            "address": "北京市朝阳区评测路 2 号",
+            "phone": "010-60000002",
+            "hours": "17:00-02:00",
+            "tags": "评测,夜宵",
+            "avg_price": Decimal("88.00"),
+            "rating": Decimal("4.6"),
+        },
+        {
+            "key": "japanese",
+            "id": 3,
+            "name": "评测日料店",
+            "category": "日料",
+            "address": "北京市朝阳区评测路 3 号",
+            "phone": "010-60000003",
+            "hours": "11:00-22:00",
+            "tags": "评测,安静",
+            "avg_price": Decimal("158.00"),
+            "rating": Decimal("4.9"),
+        },
+    ]
+    product_specs = [
+        {
+            "key": "bbq",
+            "id": 2,
+            "merchant_id": 2,
+            "title": "评测烧烤双人餐",
+            "original": Decimal("88.00"),
+            "price": Decimal("68.00"),
+        },
+        {
+            "key": "japanese",
+            "id": 3,
+            "merchant_id": 3,
+            "title": "评测日料双人餐",
+            "original": Decimal("198.00"),
+            "price": Decimal("158.00"),
+        },
+    ]
+    try:
+        conn.begin()
+        with conn.cursor() as cursor:
+            _insert(
+                cursor,
+                "merchant_staff",
+                (
+                    "id",
+                    "merchant_id",
+                    "phone",
+                    "name",
+                    "role",
+                    "password_hash",
+                    "status",
+                    "created_at",
+                    "updated_at",
+                ),
+                [
+                    (
+                        spec["id"],
+                        spec["id"],
+                        f"1380000200{spec['id']}",
+                        spec["name"],
+                        1,
+                        PASSWORD_HASH,
+                        0,
+                        created,
+                        created,
+                    )
+                    for spec in merchant_specs
+                ],
+            )
+            _insert(
+                cursor,
+                "merchant",
+                (
+                    "id",
+                    "name",
+                    "category",
+                    "address",
+                    "phone",
+                    "business_hours",
+                    "latitude",
+                    "longitude",
+                    "tags",
+                    "avg_price",
+                    "rating",
+                    "has_private_room",
+                    "metro_distance_m",
+                    "spicy_level",
+                    "status",
+                    "open_status",
+                    "audit_status",
+                    "audit_remark",
+                    "audit_at",
+                    "commission_rate",
+                    "created_at",
+                    "updated_at",
+                ),
+                [
+                    (
+                        spec["id"],
+                        spec["name"],
+                        spec["category"],
+                        spec["address"],
+                        spec["phone"],
+                        spec["hours"],
+                        Decimal("39.908800"),
+                        Decimal("116.460600"),
+                        spec["tags"],
+                        spec["avg_price"],
+                        spec["rating"],
+                        1,
+                        180,
+                        1,
+                        1,
+                        1,
+                        MERCHANT_AUDIT_APPROVED,
+                        None,
+                        created,
+                        None,
+                        created,
+                        created,
+                    )
+                    for spec in merchant_specs
+                ],
+            )
+            _insert(
+                cursor,
+                "product",
+                (
+                    "id",
+                    "merchant_id",
+                    "title",
+                    "description",
+                    "original_price",
+                    "sale_price",
+                    "stock",
+                    "sold_count",
+                    "status",
+                    "created_at",
+                    "updated_at",
+                ),
+                [
+                    (
+                        spec["id"],
+                        spec["merchant_id"],
+                        spec["title"],
+                        f"{spec['title']}（评测专用）",
+                        spec["original"],
+                        spec["price"],
+                        100,
+                        0,
+                        1,
+                        created,
+                        created,
+                    )
+                    for spec in product_specs
+                ],
+            )
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return {
+        "merchantIds": {spec["key"]: spec["id"] for spec in merchant_specs},
+        "productIds": {spec["key"]: spec["id"] for spec in product_specs},
+        "productTitles": {spec["key"]: spec["title"] for spec in product_specs},
     }

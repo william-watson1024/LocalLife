@@ -559,6 +559,27 @@ class ChatService:
                     response.usage.completion_tokens,
                     len(response.tool_calls),
                 )
+                if getattr(self._settings, "eval_trace_enabled", False):
+                    yield (
+                        "trace",
+                        {
+                            "step": step,
+                            "final": not bool(response.tool_calls),
+                            "usage": {
+                                "promptTokens": response.usage.prompt_tokens,
+                                "completionTokens": response.usage.completion_tokens,
+                                "totalTokens": response.usage.total_tokens,
+                            },
+                            "toolCalls": [
+                                {
+                                    "callId": call.id,
+                                    "name": call.function.name,
+                                    "arguments": call.function.arguments[:4000],
+                                }
+                                for call in response.tool_calls
+                            ],
+                        },
+                    )
 
                 if response.tool_calls:
                     # 第 4 次模型调用必须无工具；禁用后仍要工具也只发 error

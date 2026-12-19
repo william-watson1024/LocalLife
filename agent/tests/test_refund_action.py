@@ -977,12 +977,40 @@ class RefundActionTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("已下单成功", content)
         self.assertNotIn("退款尚未提交", content)
 
+    async def test_stream_emits_eval_trace_only_when_enabled(self) -> None:
+        self.backend.respond(PREVIEW_PATH, preview_payload())
+        events = await self._run_stream(
+            self.refund_tool(),
+            "prepare_refund",
+            {"orderNo": ORDER_NO},
+            final_text="请点击确认。",
+            eval_trace_enabled=True,
+        )
+        traces = [data for name, data in events if name == "trace"]
+        self.assertEqual(2, len(traces))
+        self.assertEqual(1, traces[0]["step"])
+        self.assertFalse(traces[0]["final"])
+        self.assertEqual("prepare_refund", traces[0]["toolCalls"][0]["name"])
+        self.assertIn(ORDER_NO, traces[0]["toolCalls"][0]["arguments"])
+        self.assertTrue(traces[1]["final"])
+        self.assertEqual([], traces[1]["toolCalls"])
+
+        disabled = await self._run_stream(
+            self.refund_tool(),
+            "prepare_refund",
+            {"orderNo": ORDER_NO},
+            final_text="请点击确认。",
+            eval_trace_enabled=False,
+        )
+        self.assertNotIn("trace", [name for name, _ in disabled])
+
     async def _run_stream(
         self,
         tool: Any,
         tool_name: str,
         arguments: dict[str, Any],
         final_text: str,
+        eval_trace_enabled: bool = False,
     ) -> list[tuple[str, dict[str, Any]]]:
         tool_call = ToolCall(
             id="call_1",
@@ -1013,6 +1041,7 @@ class RefundActionTestCase(unittest.IsolatedAsyncioTestCase):
             llm_timeout_seconds=25.0,
             reference_max=5,
             prompt_version="test",
+            eval_trace_enabled=eval_trace_enabled,
         )
         service = ChatService(
             settings,

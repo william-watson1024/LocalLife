@@ -32,6 +32,30 @@ class EvalStack:
     def project(self) -> str:
         return self._project
 
+    @property
+    def mysql_host(self) -> str:
+        return "127.0.0.1"
+
+    @property
+    def mysql_port(self) -> int | None:
+        return self._mysql_port
+
+    @property
+    def mysql_user(self) -> str:
+        return _MYSQL_USER
+
+    @property
+    def mysql_password(self) -> str:
+        return self._mysql_password
+
+    @property
+    def mysql_database(self) -> str:
+        return _MYSQL_DATABASE
+
+    @property
+    def redis_port(self) -> int | None:
+        return self._redis_port
+
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
         env.pop("COMPOSE_ENV_FILES", None)

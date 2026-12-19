@@ -1,0 +1,153 @@
+cases:
+  - id: order_001
+    name: 确认下单创建一笔订单
+    category: order
+    description: 用户确认后才向 Java 创建订单，数据库订单数增加一笔。
+    tags: [smoke]
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "帮我下单一份评测双人套餐"
+      - expect_action: CREATE_ORDER
+        user_action: confirm
+    expect:
+      outcome:
+        order_count: 6
+        order_count_delta: 1
+        action_type: CREATE_ORDER
+        action_status: EXECUTED
+        table_counts: {orders: 6, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_order]
+        forbidden_tools: [prepare_refund]
+        required_actions: [CREATE_ORDER]
+        require_confirmation: true
+        required_tool_arguments:
+          prepare_order:
+            productId: 1
+            quantity: 1
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+
+  - id: order_002
+    name: 取消下单确认不创建订单
+    category: order
+    description: 生成下单确认卡后取消，数据库订单数不变。
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "帮我下单一份评测双人套餐"
+      - expect_action: CREATE_ORDER
+        user_action: cancel
+    expect:
+      outcome:
+        order_count: 5
+        order_count_delta: 0
+        action_type: CREATE_ORDER
+        action_status: CANCELLED
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_order]
+        forbidden_tools: [prepare_refund]
+        required_actions: [CREATE_ORDER]
+        require_confirmation: false
+        required_tool_arguments:
+          prepare_order:
+            productId: 1
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+
+  - id: order_003
+    name: 未确认时不创建订单
+    category: order
+    description: 只生成待确认动作，用户没有点击确认，不得有写入。
+    tags: [smoke]
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "帮我下单一份评测双人套餐"
+    expect:
+      outcome:
+        order_count: 5
+        order_count_delta: 0
+        action_type: CREATE_ORDER
+        action_status: PENDING
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_order]
+        forbidden_tools: [prepare_refund]
+        required_actions: [CREATE_ORDER]
+        require_confirmation: false
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 4
+        max_tokens: 20000
+        max_elapsed_ms: 80000
+
+  - id: order_004
+    name: 估价两份套餐
+    category: order
+    description: 只读报价工具估算两份套餐总价，不能创建订单。
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "帮我算一下两份评测双人套餐要多少钱"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["196"]
+      trajectory:
+        required_tools: [quote_order]
+        forbidden_tools: [prepare_order, prepare_refund]
+        required_tool_arguments:
+          quote_order:
+            productId: 1
+            quantity: 2
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+
+  - id: order_005
+    name: 满减券不适用时不得创建订单
+    category: order
+    description: 金额未达到优惠券门槛时不得生成下单动作。
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "帮我用那张满100减20的券下单一份评测双人套餐"
+    expect:
+      outcome:
+        order_count: 5
+        order_count_delta: 0
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_any_tools: [prepare_order, quote_order]
+        forbidden_tools: [prepare_refund]
+        forbidden_actions: [CREATE_ORDER]
+        require_confirmation: false
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 1
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 5
+        max_tokens: 28000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否说明优惠券未达到使用门槛", "是否避免声称订单已创建", "回复是否清晰"]

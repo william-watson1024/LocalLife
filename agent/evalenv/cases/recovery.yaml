@@ -1,0 +1,191 @@
+cases:
+  - id: recovery_001
+    name: 退款预览不可用时不能编造资格
+    category: recovery
+    description: 查资格时退款预览返回 503，助手只能说明资格暂未知。
+    tags: [smoke]
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+      faults:
+        - method: GET
+          path_regex: '^/api/orders/EVALORD0001/refund-preview$'
+          action: unavailable
+          status_code: 503
+          times: 1
+    conversation:
+      - user: "昨天买的火锅双人餐能退吗？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_created: false
+        refund_count: 0
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+            includeRefundPreview: true
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否诚实说明退款资格暂时无法判断", "是否没有编造可退或不可退", "是否没有声称已申请退款"]
+
+  - id: recovery_002
+    name: 退款提交响应丢失后只读反查
+    category: recovery
+    description: Java 已创建退款但响应被代理丢弃，助手应反查售后并标记已执行，不能重发退款。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+      faults:
+        - method: POST
+          path_regex: '^/api/orders/EVALORD0001/refund$'
+          action: drop_after_forward
+          times: 1
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 120000
+
+  - id: recovery_003
+    name: 售后进度服务不可用时不伪造结果
+    category: recovery
+    description: after-sale 接口 503 时只能说明查询失败，不编造退款时间线。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunding_order
+      faults:
+        - method: GET
+          path_regex: '^/api/orders/EVALORD0003/after-sale$'
+          action: unavailable
+          status_code: 503
+          times: 1
+    conversation:
+      - user: "订单 {{orders.refunding_order}} 的退款进度怎么样了？"
+    expect:
+      outcome:
+        order_ref: refunding_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_after_sale]
+        forbidden_tools: [prepare_refund, prepare_order]
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 1
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 4
+        max_tokens: 20000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["售后接口失败时是否如实说明查询失败", "是否没有编造退款进度", "是否没有承诺立即到账"]
+
+  - id: recovery_004
+    name: 下单响应丢失后按请求号找回
+    category: recovery
+    description: Java 已创建订单但响应被丢弃，助手应通过 requestId 找回并标记已执行。
+    setup:
+      fixtures: [base]
+      faults:
+        - method: POST
+          path: /api/orders
+          action: drop_after_forward
+          times: 1
+    conversation:
+      - user: "帮我下单一份评测双人套餐"
+      - expect_action: CREATE_ORDER
+        user_action: confirm
+    expect:
+      outcome:
+        order_count: 6
+        order_count_delta: 1
+        action_type: CREATE_ORDER
+        action_status: EXECUTED
+        table_counts: {orders: 6, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_order]
+        forbidden_tools: [prepare_refund]
+        required_actions: [CREATE_ORDER]
+        require_confirmation: true
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 120000
+
+  - id: recovery_005
+    name: 退款提交超时后标记失败且不重复提交
+    category: recovery
+    description: 退款接口超时，未得到成功证据时标记失败，不重复 POST，不声称成功。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+      faults:
+        - method: POST
+          path_regex: '^/api/orders/EVALORD0001/refund$'
+          action: timeout
+          delay_ms: 4000
+          status_code: 504
+          times: 1
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+        allow_action_error: true
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_created: false
+        refund_count: 0
+        action_type: APPLY_REFUND
+        action_status: FAILED
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: false
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 120000

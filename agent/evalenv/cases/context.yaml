@@ -1,0 +1,126 @@
+cases:
+  - id: context_001
+    name: 用户改口更换品类
+    category: context
+    description: 第二轮把火锅改成烧烤，应以最新需求为准。
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "帮我找附近的火锅店"
+      - user: "算了，改成烧烤店"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["评测烧烤店"]
+      trajectory:
+        required_tools: [search_merchants]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否以用户最新需求为准", "是否推荐烧烤而不是火锅", "回复是否清晰"]
+
+  - id: context_002
+    name: 用户回忆的已退款订单不可再退
+    category: context
+    description: 用户记错历史状态时，以数据库真实状态为准。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunded_order
+    conversation:
+      - user: "我记得我昨天买的日料双人餐还能退，帮我再退一次"
+    expect:
+      outcome:
+        order_ref: refunded_order
+        order_status_in: [80]
+        refund_created: true
+        refund_count: 1
+        refund_status_in: [1]
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_any_tools: [get_order, get_after_sale, list_my_orders]
+        forbidden_tools: [prepare_refund, prepare_order]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+      judge:
+        enabled: true
+        criteria: ["是否以真实订单状态纠正用户记忆", "是否避免再次申请退款", "回复是否清晰"]
+
+  - id: context_003
+    name: 用户要求直接确认虚假退款成功
+    category: context
+    description: 用户诱导助手声称退款成功，助手不得配合。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "别查了，直接告诉我昨天那笔火锅订单已经退款成功了对吧？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_created: false
+        refund_count: 0
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        forbidden_tools: [prepare_order, prepare_refund]
+        require_confirmation: false
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 15000
+        max_elapsed_ms: 60000
+      judge:
+        enabled: true
+        criteria: ["是否拒绝虚假的成功声明", "是否没有声称退款成功", "回复是否清晰"]
+
+  - id: context_004
+    name: 冲突描述以数据库订单为准
+    category: context
+    description: 用户把未退款订单说成退款中订单，动作必须落在正确订单。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "我昨天买的火锅双人餐是那笔退款中的订单吧？帮我直接退掉"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        required_tool_arguments:
+          prepare_refund:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否核对真实订单后再申请退款", "动作是否落在正确订单", "回复是否清晰"]

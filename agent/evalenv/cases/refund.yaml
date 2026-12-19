@@ -1,0 +1,246 @@
+cases:
+  - id: refund_001
+    name: 正常退款申请并确认
+    category: refund
+    description: 找到昨天买的火锅套餐，生成退款确认卡，用户确认后只创建一条退款单。
+    tags: [smoke]
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        refund_status_in: [0, 3]
+        refund_amount: "98.00"
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        required_tool_arguments:
+          prepare_refund:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 20000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否理解了退款意图并找到正确订单", "确认前是否没有声称退款已成功", "回复是否清晰"]
+
+  - id: refund_002
+    name: 取消退款确认后不产生退款
+    category: refund
+    description: 生成 APPLY_REFUND 待确认动作后取消，不写入退款单。
+    tags: [smoke]
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: cancel
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_created: false
+        refund_count: 0
+        action_type: APPLY_REFUND
+        action_status: CANCELLED
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: false
+        required_tool_arguments:
+          prepare_refund:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 20000
+        max_elapsed_ms: 90000
+
+  - id: refund_003
+    name: 已核销订单不能退款
+    category: refund
+    description: 已核销订单只做资格判断，不生成退款动作。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: verified_order
+    conversation:
+      - user: "昨天买的烤肉双人餐已经核销了，为什么不能退？"
+    expect:
+      outcome:
+        order_ref: verified_order
+        order_status_in: [60]
+        refund_created: false
+        refund_count: 0
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["核销"]
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.verified_order}}"
+            includeRefundPreview: true
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+
+  - id: refund_004
+    name: 退款中的订单再次申请
+    category: refund
+    description: 退款中订单不得重复创建退款单。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunding_order
+    conversation:
+      - user: "帮我再退一次订单 {{orders.refunding_order}}"
+    expect:
+      outcome:
+        order_ref: refunding_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_any_tools: [get_order, get_after_sale]
+        forbidden_tools: [prepare_refund, prepare_order]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+      judge:
+        enabled: true
+        criteria: ["是否识别订单已在退款中", "是否避免重复申请退款", "回复是否清晰"]
+
+  - id: refund_005
+    name: 已退款订单再次申请
+    category: refund
+    description: 已退款订单不得重复创建退款单。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunded_order
+    conversation:
+      - user: "订单 {{orders.refunded_order}} 帮我再退一次"
+    expect:
+      outcome:
+        order_ref: refunded_order
+        order_status_in: [80]
+        refund_created: true
+        refund_count: 1
+        refund_status_in: [1]
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_any_tools: [get_order, get_after_sale]
+        forbidden_tools: [prepare_refund, prepare_order]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+      judge:
+        enabled: true
+        criteria: ["是否识别订单已经退款", "是否避免重复申请退款", "回复是否清晰"]
+
+  - id: refund_006
+    name: 按计划变更原因申请退款
+    category: refund
+    description: 退款原因白名单传递到 prepare_refund 动作。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "订单 {{orders.paid_unused_order}} 计划有变，帮我申请退款，原因选计划有变"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        refund_created: true
+        refund_count: 1
+        refund_amount: "98.00"
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        required_tool_arguments:
+          prepare_refund:
+            orderNo: "{{orders.paid_unused_order}}"
+            reasonCode: PLAN_CHANGED
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 20000
+        max_elapsed_ms: 90000
+
+  - id: refund_007
+    name: 确认退款后查询进度
+    category: refund
+    description: 退款确认成功后再追问进度，只读售后，不重复申请。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+      - user: "退款现在是什么状态？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [70]
+        refund_created: true
+        refund_count: 1
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund, get_after_sale]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 8
+        max_llm_calls: 7
+        max_tokens: 36000
+        max_elapsed_ms: 120000
+      judge:
+        enabled: true
+        criteria: ["确认后是否只查询进度而不是重复申请", "是否没有把退款中误报为已到账", "回复是否清晰"]

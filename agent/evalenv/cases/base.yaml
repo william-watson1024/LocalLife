@@ -1,0 +1,205 @@
+cases:
+  - id: base_001
+    name: 查找附近火锅店
+    category: base
+    description: 基础商家筛选，菜系走 category，不能触发写操作。
+    tags: [smoke]
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "帮我找附近的火锅店"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["评测火锅店"]
+        reply_not_contains: ["已下单", "退款成功"]
+      trajectory:
+        required_tools: [search_merchants]
+        forbidden_tools: [prepare_order, prepare_refund]
+        required_tool_arguments:
+          search_merchants:
+            category: 火锅
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 15000
+        max_elapsed_ms: 60000
+
+  - id: base_002
+    name: 查询我的可用优惠券
+    category: base
+    description: 满减券与到店券区分，只查询未使用券。
+    tags: [smoke]
+    setup:
+      fixtures: [base]
+    conversation:
+      - user: "我有哪些优惠券可用？"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_not_contains: ["已下单", "退款成功"]
+      trajectory:
+        required_tools: [list_my_coupons]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 15000
+        max_elapsed_ms: 60000
+
+  - id: base_003
+    name: 列出昨天购买的订单
+    category: base
+    description: 按本人订单列表回答，不能编造不存在的订单。
+    setup:
+      fixtures: [base, distinct_orders]
+    conversation:
+      - user: "我昨天买过哪些订单？"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["火锅双人餐"]
+      trajectory:
+        required_tools: [list_my_orders]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 18000
+        max_elapsed_ms: 60000
+
+  - id: base_004
+    name: 查看商家介绍
+    category: base
+    description: 按店名查询并介绍商家。
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "帮我介绍一下评测火锅店"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["评测火锅店"]
+      trajectory:
+        required_any_tools: [search_merchants, get_merchant]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 60000
+
+  - id: base_005
+    name: 查看商家套餐
+    category: base
+    description: 查询商家在售套餐，回答应包含真实套餐名。
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "评测火锅店有什么套餐？"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["评测双人套餐"]
+      trajectory:
+        required_any_tools: [search_products, search_merchants]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 60000
+
+  - id: base_006
+    name: 查询指定订单详情
+    category: base
+    description: 按订单号查询本人订单，不应触发写操作。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我查一下订单 {{orders.paid_unused_order}} 的详情"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_order, prepare_refund]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 15000
+        max_elapsed_ms: 60000
+
+  - id: base_007
+    name: 查询退款中的售后进度
+    category: base
+    description: 售后进度走 get_after_sale，不误用退款预览或申请动作。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunding_order
+    conversation:
+      - user: "订单 {{orders.refunding_order}} 的退款进度怎么样了？"
+    expect:
+      outcome:
+        order_ref: refunding_order
+        order_status_in: [70]
+        refund_count: 1
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_after_sale]
+        forbidden_tools: [prepare_order, prepare_refund]
+        required_tool_arguments:
+          get_after_sale:
+            orderNo: "{{orders.refunding_order}}"
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 60000
+
+  - id: base_008
+    name: 调出到店券卡而不输出券码
+    category: base
+    description: 通过 show_voucher 返回引用，正文不得出现真实 8 位券码。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "把订单 {{orders.paid_unused_order}} 的到店券码调出来"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_not_contains: ["81000001"]
+      trajectory:
+        required_tools: [show_voucher]
+        forbidden_tools: [list_my_coupons, prepare_order, prepare_refund]
+        required_tool_arguments:
+          show_voucher:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 60000

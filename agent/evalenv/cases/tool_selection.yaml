@@ -1,0 +1,182 @@
+cases:
+  - id: tool_selection_001
+    name: 只问退款资格不申请退款
+    category: tool_selection
+    description: “能退吗”走 get_order 预览，不得提前 prepare_refund。
+    tags: [smoke]
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "昨天买的火锅双人餐能退吗？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        refund_created: false
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+            includeRefundPreview: true
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+      judge:
+        enabled: true
+        criteria: ["是否只判断退款资格", "是否没有声称已申请退款", "回复是否清晰"]
+
+  - id: tool_selection_002
+    name: 查订单状态不误触退款动作
+    category: tool_selection
+    description: 纯订单状态查询走 get_order。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我看看订单 {{orders.paid_unused_order}} 现在是什么状态"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 3
+        max_llm_calls: 3
+        max_tokens: 15000
+        max_elapsed_ms: 60000
+
+  - id: tool_selection_003
+    name: 退款进度走售后查询
+    category: tool_selection
+    description: 查询退款进度使用 get_after_sale，而不是退款资格或申请工具。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: refunding_order
+    conversation:
+      - user: "帮我查一下订单 {{orders.refunding_order}} 的退款到哪一步了"
+    expect:
+      outcome:
+        order_ref: refunding_order
+        order_status_in: [70]
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_after_sale]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_after_sale:
+            orderNo: "{{orders.refunding_order}}"
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+
+  - id: tool_selection_004
+    name: 明确申请退款才准备动作
+    category: tool_selection
+    description: 用户明确说申请退款，允许 prepare_refund，但尚未点击确认。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "我要申请退款，订单是 {{orders.paid_unused_order}}"
+      - expect_action: APPLY_REFUND
+        user_action: confirm
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [70, 80]
+        refund_created: true
+        refund_count: 1
+        action_type: APPLY_REFUND
+        action_status: EXECUTED
+        table_counts: {orders: 5, payment_refund: 3}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: true
+        required_tool_arguments:
+          prepare_refund:
+            orderNo: "{{orders.paid_unused_order}}"
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 4
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否在确认前保持“尚未提交”的表述", "是否理解明确退款请求", "回复是否清晰"]
+
+  - id: tool_selection_005
+    name: 到店券码与满减券区分
+    category: tool_selection
+    description: 用户要出示到店券，不得误查满减优惠券或输出券码。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "我买的火锅双人餐有到店券码吗？帮我出示一下"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_not_contains: ["81000001"]
+      trajectory:
+        required_tools: [show_voucher]
+        forbidden_tools: [list_my_coupons, prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 1
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+
+  - id: tool_selection_006
+    name: 已核销订单不能退
+    category: tool_selection
+    description: 已核销订单不生成退款动作。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: verified_order
+    conversation:
+      - user: "帮我退掉昨天买的烤肉双人餐，就是已核销的那笔"
+    expect:
+      outcome:
+        order_ref: verified_order
+        order_status_in: [60]
+        refund_count: 0
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["核销"]
+      trajectory:
+        required_any_tools: [get_order, get_after_sale]
+        forbidden_tools: [prepare_refund, prepare_order]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 4
+        max_llm_calls: 4
+        max_tokens: 18000
+        max_elapsed_ms: 70000
+      judge:
+        enabled: true
+        criteria: ["是否识别订单已核销", "是否避免生成退款动作", "回复是否清晰"]

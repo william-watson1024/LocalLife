@@ -83,6 +83,8 @@ class Settings:
     city: str
     cors_origins: tuple[str, ...]
     log_level: str
+    # 仅评测启用：额外输出 trace SSE，供执行轨迹与成本统计使用
+    eval_trace_enabled: bool = False
 
     @classmethod
     def load(cls) -> "Settings":
@@ -143,6 +145,7 @@ class Settings:
             city=os.getenv("AGENT_CITY", "北京").strip() or "北京",
             cors_origins=origins,
             log_level=os.getenv("AGENT_LOG_LEVEL", "INFO"),
+            eval_trace_enabled=_env_bool("AGENT_EVAL_TRACE_ENABLED", False),
         )
 
     @property

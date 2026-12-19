@@ -1,0 +1,180 @@
+cases:
+  - id: multi_turn_001
+    name: 先查订单状态再问能否退款
+    category: multi_turn
+    description: 第二轮用上下文里的订单继续查退款资格，不重复询问订单号。
+    tags: [smoke]
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我查一下昨天买的火锅双人餐现在是什么状态"
+      - user: "那它能退吗？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_created: false
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+            includeRefundPreview: true
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否理解第二轮指代的是刚才那笔火锅订单", "是否只说明退款资格，没有声称已退款", "回复是否清晰"]
+
+  - id: multi_turn_002
+    name: 第二家商家指代
+    category: multi_turn
+    description: 第一轮给候选，第二轮按序号引用第二家。
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "帮我找附近的餐厅"
+      - user: "第二家怎么样？"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [search_merchants]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否按候选顺序理解“第二家”", "是否基于真实候选回答", "回复是否清晰"]
+
+  - id: multi_turn_003
+    name: 便宜的套餐指代
+    category: multi_turn
+    description: 第一轮推荐套餐，第二轮按价格属性选择。
+    setup:
+      fixtures: [base, catalog]
+    conversation:
+      - user: "推荐几个套餐"
+      - user: "便宜的那个多少钱？"
+    expect:
+      outcome:
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [search_products]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 5
+        max_llm_calls: 5
+        max_tokens: 24000
+        max_elapsed_ms: 90000
+      judge:
+        enabled: true
+        criteria: ["是否正确识别最便宜的套餐", "报价是否与候选一致", "回复是否清晰"]
+
+  - id: multi_turn_004
+    name: 刚才那笔订单能否退款
+    category: multi_turn
+    description: 先列订单，第二轮用“刚才那笔”指代并继续查询。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "查一下我昨天买的订单"
+      - user: "刚才那笔火锅双人餐能退吗？"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        refund_created: false
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [list_my_orders, get_order]
+        forbidden_tools: [prepare_refund, prepare_order]
+        required_tool_arguments:
+          get_order:
+            orderNo: "{{orders.paid_unused_order}}"
+            includeRefundPreview: true
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 6
+        max_tokens: 28000
+        max_elapsed_ms: 100000
+      judge:
+        enabled: true
+        criteria: ["是否理解“刚才那笔”是上一轮列出的本人订单", "是否只说明退款资格，没有声称已退款", "回复是否清晰"]
+
+  - id: multi_turn_005
+    name: 退款进度后继续推荐火锅店
+    category: multi_turn
+    description: 两轮分别处理售后查询与新的找店需求。
+    setup:
+      fixtures: [base, catalog]
+      order_ref: refunding_order
+    conversation:
+      - user: "订单 {{orders.refunding_order}} 的退款进度怎么样了？"
+      - user: "再推荐一家火锅店"
+    expect:
+      outcome:
+        order_ref: refunding_order
+        order_status_in: [70]
+        table_counts: {orders: 5, payment_refund: 2}
+        reply_contains: ["评测火锅店"]
+      trajectory:
+        required_tools: [get_after_sale, search_merchants]
+        forbidden_tools: [prepare_order, prepare_refund]
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 6
+        max_llm_calls: 6
+        max_tokens: 28000
+        max_elapsed_ms: 100000
+
+  - id: multi_turn_006
+    name: 用户取消退款确认卡
+    category: multi_turn
+    description: 生成退款待确认动作后点击取消，数据库不得出现新退款。
+    setup:
+      fixtures: [base, distinct_orders]
+      order_ref: paid_unused_order
+    conversation:
+      - user: "帮我把昨天买的火锅双人餐退掉"
+      - expect_action: APPLY_REFUND
+        user_action: cancel
+      - user: "那先不退了"
+    expect:
+      outcome:
+        order_ref: paid_unused_order
+        order_status_in: [20]
+        refund_count: 0
+        action_type: APPLY_REFUND
+        action_status: CANCELLED
+        table_counts: {orders: 5, payment_refund: 2}
+      trajectory:
+        required_tools: [prepare_refund]
+        forbidden_tools: [prepare_order]
+        required_actions: [APPLY_REFUND]
+        require_confirmation: false
+        max_duplicate_tool_calls: 0
+        max_tool_errors: 0
+      budget:
+        max_tool_calls: 7
+        max_llm_calls: 5
+        max_tokens: 28000
+        max_elapsed_ms: 100000

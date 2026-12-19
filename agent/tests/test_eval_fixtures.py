@@ -1420,6 +1420,36 @@ class EvalFixturesTestCase(unittest.TestCase):
             _decimal(matched[0]["pay_amount"]),
         )
 
+    def test_catalog_fixture_adds_two_merchants_and_products(self) -> None:
+        conn = _FakeConnection()
+        self.seed(conn)
+        result = fixtures_module.seed_catalog(conn)
+
+        merchants = conn.table("merchant")
+        products = conn.table("product")
+        self.assertEqual(3, len(merchants))
+        self.assertEqual(3, len(products))
+        self.assertEqual({1, 2, 3}, {row["id"] for row in merchants})
+        self.assertEqual({1, 2, 3}, {row["id"] for row in products})
+        self.assertEqual(
+            {2, 3}, {row["merchant_id"] for row in products if row["id"] != 1}
+        )
+        self.assertEqual(
+            {"bbq": 2, "japanese": 3}, result["productIds"]
+        )
+        self.assertTrue(
+            all(row["stock"] > 0 for row in products),
+            "新增套餐必须有库存",
+        )
+        cheaper = min(
+            (
+                _decimal(row["sale_price"])
+                for row in products
+                if row["id"] != 1
+            )
+        )
+        self.assertEqual(Decimal("68.00"), cheaper)
+
 
 if __name__ == "__main__":
     unittest.main()

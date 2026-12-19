@@ -608,6 +608,25 @@ class EvalStackTest(unittest.TestCase):
                     stack.connect()
             connect_mock.assert_not_called()
 
+    def test_public_connection_settings_are_exposed_while_running(self) -> None:
+        names = self._password_env_names()
+        fake = FakeCompose()
+        with mocked_compose(fake):
+            with EvalStack() as stack:
+                passwords = self._captured_passwords(
+                    self._find_calls(fake, "up")[0], names
+                )
+                self.assertEqual(_MYSQL_PORT, stack.mysql_port)
+                self.assertEqual(_REDIS_PORT, stack.redis_port)
+                self.assertEqual("127.0.0.1", stack.mysql_host)
+                self.assertEqual("eval", stack.mysql_user)
+                self.assertEqual("locallife", stack.mysql_database)
+                self.assertIn(stack.mysql_password, passwords)
+                self.assertTrue(stack.redis_url)
+            self.assertIsNone(stack.mysql_port)
+            self.assertIsNone(stack.redis_port)
+            self.assertEqual("", stack.redis_url)
+
     def test_connect_returns_pymysql_dictcursor_connection_without_autocommit(
         self,
     ) -> None:
