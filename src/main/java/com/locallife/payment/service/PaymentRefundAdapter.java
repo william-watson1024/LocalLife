@@ -3,6 +3,7 @@ package com.locallife.payment.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.locallife.common.payment.PaymentRefundQuery;
 import com.locallife.common.payment.RefundApplication;
+import com.locallife.common.payment.RefundPreview;
 import com.locallife.common.payment.RefundSnapshot;
 import com.locallife.payment.entity.PaymentRefund;
 import com.locallife.payment.mapper.PaymentRefundMapper;
@@ -25,6 +26,11 @@ public class PaymentRefundAdapter implements PaymentRefundQuery, RefundApplicati
 
     private final PaymentRefundMapper refundMapper;
     private final UserRefundService userRefundService;
+
+    @Override
+    public RefundPreview preview(Long userId, String orderNo) {
+        return userRefundService.preview(userId, orderNo);
+    }
 
     @Override
     public RefundSnapshot latestUserRefund(String orderNo) {

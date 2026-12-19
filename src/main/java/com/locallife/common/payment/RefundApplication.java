@@ -5,5 +5,7 @@ package com.locallife.common.payment;
  */
 public interface RefundApplication {
 
+    RefundPreview preview(Long userId, String orderNo);
+
     RefundSnapshot apply(Long userId, String orderNo, String reasonCode, String reasonText);
 }

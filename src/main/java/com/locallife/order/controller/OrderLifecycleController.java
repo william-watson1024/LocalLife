@@ -3,11 +3,13 @@ package com.locallife.order.controller;
 import com.locallife.auth.UserContext;
 import com.locallife.common.api.R;
 import com.locallife.common.payment.RefundApplication;
+import com.locallife.common.payment.RefundPreview;
 import com.locallife.common.payment.RefundSnapshot;
 import com.locallife.order.controller.OrderRequests.RefundReq;
 import com.locallife.order.service.OrderService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,6 +28,11 @@ public class OrderLifecycleController {
 
     private final OrderService orderService;
     private final RefundApplication refundApplication;
+
+    @GetMapping("/{orderNo}/refund-preview")
+    public R<RefundPreview> previewRefund(@PathVariable String orderNo) {
+        return R.ok(refundApplication.preview(UserContext.userId(), orderNo));
+    }
 
     @PostMapping("/{orderNo}/cancel")
     public R<Void> cancel(@PathVariable String orderNo) {

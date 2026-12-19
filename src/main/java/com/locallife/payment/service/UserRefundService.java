@@ -5,6 +5,7 @@ import com.locallife.common.api.ResultCode;
 import com.locallife.common.exception.BizException;
 import com.locallife.common.payment.OrderPaymentPort;
 import com.locallife.common.payment.OrderSnapshot;
+import com.locallife.common.payment.RefundPreview;
 import com.locallife.common.payment.OrderStatuses;
 import com.locallife.common.payment.RefundReasons;
 import com.locallife.payment.entity.PaymentRecord;
@@ -77,7 +78,35 @@ public class UserRefundService {
         if (isRefundInProgress(status)) {
             return replayRefund(orderNo, order);
         }
-        requireRefundable(status);
+        PaymentRecord payment = requireRefundPayment(orderNo, status);
+        markOrderRefunding(order, orderNo);
+        PaymentRefund refund = createRefund(orderNo, payment);
+        publishRefundEvents(order, refund, code, text);
+
+        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={} reasonCode={}",
+                orderNo, refund.getId(), refund.getAmount(), code);
+        return toState(refund);
+    }
+
+    /** 不锁单、不预留资格，正式申请仍在锁内重新检查。 */
+    @Transactional(readOnly = true)
+    public RefundPreview preview(Long userId, String orderNo) {
+        OrderSnapshot order = orderPayment.findForPay(userId, orderNo);
+        if (order == null) {
+            throw new BizException(ResultCode.NOT_FOUND, "订单不存在");
+        }
+        int status = order.status() == null ? 0 : order.status();
+        if (status != OrderStatuses.PAID) {
+            return new RefundPreview(orderNo, false, null, rejectionReason(status));
+        }
+        PaymentRecord payment = requireRefundPayment(orderNo, status);
+        return new RefundPreview(orderNo, true, payment.getAmount(), null);
+    }
+
+    private PaymentRecord requireRefundPayment(String orderNo, int status) {
+        if (status != OrderStatuses.PAID) {
+            throw new BizException(ResultCode.BIZ_ERROR, rejectionReason(status));
+        }
 
         PaymentRecord payment = findSuccessfulPayment(orderNo);
         if (payment == null) {
@@ -86,13 +115,7 @@ public class UserRefundService {
         }
 
         rejectExistingRefund(orderNo, payment);
-        markOrderRefunding(order, orderNo);
-        PaymentRefund refund = createRefund(orderNo, payment);
-        publishRefundEvents(order, refund, code, text);
-
-        log.info("[用户退款] 申请成功 orderNo={} refundId={} amount={} reasonCode={}",
-                orderNo, refund.getId(), refund.getAmount(), code);
-        return toState(refund);
+        return payment;
     }
 
     /** 按 (user_id, order_no) 锁订单行；不存在或不属于该用户都按「订单不存在」处理。 */
@@ -117,11 +140,10 @@ public class UserRefundService {
     }
 
     /** 只有 20 已支付能进入创建流程，其余状态按原有业务文案拒绝。 */
-    private void requireRefundable(int status) {
-        if (status == OrderStatuses.PAID) {
-            return;
-        }
-        String message = switch (status) {
+    private static String rejectionReason(int status) {
+        return switch (status) {
+            case OrderStatuses.REFUNDING -> "订单退款中，请查看售后进度";
+            case OrderStatuses.REFUNDED -> "订单已退款";
             case OrderStatuses.VERIFIED -> "订单已核销，不能退款";
             case OrderStatuses.WAIT_PAY -> "订单未支付，请先取消订单";
             case OrderStatuses.CANCELLED -> "订单已取消";
@@ -129,7 +151,6 @@ public class UserRefundService {
             case OrderStatuses.ABNORMAL -> "订单异常，请联系客服";
             default -> "订单状态不支持退款";
         };
-        throw new BizException(ResultCode.BIZ_ERROR, message);
     }
 
     /** 订单还在 20，却已经有退款单：不能回放成成功，否则订单仍可核销。 */

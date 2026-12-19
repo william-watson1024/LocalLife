@@ -1,5 +1,17 @@
 package com.locallife.payment.service;
 
+import com.locallife.auth.LoginUser;
+import com.locallife.auth.UserContext;
+import com.locallife.common.exception.GlobalExceptionHandler;
+import com.locallife.order.controller.OrderLifecycleController;
+import com.locallife.order.service.OrderService;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
@@ -85,6 +97,66 @@ class UserRefundServiceTest {
         paymentRecordMapper = mock(PaymentRecordMapper.class);
         refundMapper = mock(PaymentRefundMapper.class);
         service = new UserRefundService(orderPayment, paymentRecordMapper, refundMapper);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions preview() throws Exception {
+        var controller = new OrderLifecycleController(mock(OrderService.class),
+                new PaymentRefundAdapter(refundMapper, service));
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        UserContext.set(new LoginUser(USER_ID, "unused"));
+        try {
+            return mvc.perform(get("/api/orders/{orderNo}/refund-preview", ORDER_NO)
+                            .accept(org.springframework.http.MediaType.APPLICATION_JSON))
+                    .andExpect(status().isOk());
+        } finally {
+            UserContext.clear();
+        }
+    }
+
+    @Test
+    void previewUsesPaymentAmountAndOnlyReads() throws Exception {
+        when(orderPayment.findForPay(USER_ID, ORDER_NO)).thenReturn(order(OrderStatuses.PAID));
+        PaymentRecord paid = payment();
+        paid.setAmount(new BigDecimal("80.00"));
+        when(paymentRecordMapper.selectOne(any())).thenReturn(paid);
+        preview().andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").value(ORDER_NO))
+                .andExpect(jsonPath("$.data.eligible").value(true))
+                .andExpect(jsonPath("$.data.amount").value(80.0));
+        verify(orderPayment).findForPay(USER_ID, ORDER_NO);
+        verify(paymentRecordMapper).selectOne(any());
+        verify(refundMapper).selectOne(any());
+        verifyNoMoreInteractions(orderPayment, paymentRecordMapper, refundMapper);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {10, 30, 40, 50, 60, 70, 80, 99})
+    void previewRejectsNonPaidOrdersWithoutWrites(int state) throws Exception {
+        when(orderPayment.findForPay(USER_ID, ORDER_NO)).thenReturn(order(state));
+        preview().andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.eligible").value(false))
+                .andExpect(jsonPath("$.data.reason").isNotEmpty())
+                .andExpect(jsonPath("$.data.amount").doesNotExist());
+        verifyNoInteractions(paymentRecordMapper, refundMapper);
+    }
+
+    @Test
+    void previewHidesMissingOrForeignOrder() throws Exception {
+        preview().andExpect(jsonPath("$.code").value(ResultCode.NOT_FOUND.getCode()));
+        verifyNoInteractions(paymentRecordMapper, refundMapper);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void previewFailsOnExistingRefundOrMissingPayment(boolean existing) throws Exception {
+        when(orderPayment.findForPay(USER_ID, ORDER_NO)).thenReturn(order(OrderStatuses.PAID));
+        if (existing) {
+            when(paymentRecordMapper.selectOne(any())).thenReturn(payment());
+            when(refundMapper.selectOne(any())).thenReturn(refund(PaymentRefund.WAIT));
+        }
+        preview().andExpect(jsonPath("$.code").value(ResultCode.BIZ_ERROR.getCode()))
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     // ---------------------------------------------------------------- D-1..3
