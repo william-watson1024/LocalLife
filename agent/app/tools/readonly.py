@@ -453,7 +453,8 @@ class GetOrder(_BackendTool):
     description = (
         "按 orderNo 查当前用户的一笔订单。只返回订单白名单字段，不返回券码、userId、"
         "优惠券 id 或内部字段。includeRefundPreview=true 时额外只读查询退款资格预览；"
-        "仅用于回答能否退款，不代表已申请退款，Agent 不能发起退款。"
+        "仅用于回答能否退款，不代表已申请退款；用户要申请退款时使用 prepare_refund "
+        "生成待确认动作，由用户点击确认后才提交。"
     )
 
     def parameters(self) -> dict[str, Any]:
@@ -533,8 +534,8 @@ class GetAfterSale(_BackendTool):
     name = "get_after_sale"
     description = (
         "按 orderNo 只读查询当前用户的售后进度：订单状态、最新退款单状态/金额/时间、"
-        "申请原因枚举 code 和进度时间线。仅查询，不能申请、撤回或加速退款，也不能操作资金；"
-        "用户要申请退款时引导其去订单页/售后流程操作。"
+        "申请原因枚举 code 和进度时间线。仅查询，不修改退款状态，也不能操作资金；"
+        "用户要申请退款时使用 prepare_refund 生成待确认动作，由用户点击确认后才提交。"
         "不返回内部 id、lastError、时间线错误文本、用户自由文本或券码。"
         "退款状态：0 待退款，1 已退款，2 退款失败，3 退款中，4 需人工，5 已人工处理；"
         "1/5 仅表示平台退款流程完成，不代表资金已实时到账。"
@@ -571,7 +572,10 @@ class GetAfterSale(_BackendTool):
         return success(
             {
                 "afterSale": after_sale,
-                "note": "仅查询售后进度，不能申请退款或修改退款状态；资金到账时间以渠道为准。",
+                "note": (
+                    "仅查询售后进度，不修改退款状态；需要申请退款时调用 prepare_refund "
+                    "生成待确认动作；资金到账时间以渠道为准。"
+                ),
             },
             summary,
         )

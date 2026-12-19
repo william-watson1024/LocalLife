@@ -24,7 +24,7 @@ from .limiter import ActionConfirmLimiter, RateLimiter
 from .llm.deepseek import DeepSeekClient
 from .reference_store import ReferenceStore
 from .routes import router
-from .tools.order import PrepareOrder
+from .tools.order import PrepareOrder, PrepareRefund
 from .tools.readonly import build_readonly_tools
 from .tools.registry import ToolRegistry
 from .trace import TraceIdMiddleware, configure_logging, trace_id_var
@@ -56,7 +56,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     conversations = ConversationService(settings, database)
     backend = BackendClient(settings)
     actions = ActionService(settings, database, backend, confirm_limiter)
-    tools = ToolRegistry([*build_readonly_tools(backend), PrepareOrder(actions)])
+    tools = ToolRegistry(
+        [
+            *build_readonly_tools(backend),
+            PrepareOrder(actions),
+            PrepareRefund(actions),
+        ]
+    )
     chat_service = ChatService(
         settings, llm, tools, conversations, limiter, budget, references
     )

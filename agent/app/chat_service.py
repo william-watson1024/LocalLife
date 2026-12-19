@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Coroutine, TypeVar
 
 from fastapi import Request
 
+from .actions import ACTION_APPLY_REFUND, ACTION_CREATE_ORDER
 from .auth import AuthContext
 from .budget import DailyTokenBudget
 from .config import Settings
@@ -57,8 +58,12 @@ _SYSTEM_PROMPT_BASE = (
     "5 已人工处理；1/5 仅表示平台退款流程完成，不代表资金已实时到账，到账时间以渠道为准。"
     "用户问售后进度/退款进度时用 get_after_sale；问某订单能否退款时用 get_order 且 "
     "includeRefundPreview=true。refundPreview.eligible=false 才表示当前不符合退款条件，"
-    "eligible=null 表示资格未知，不能误报为不可退。查询不等于申请退款：Agent 不能申请、"
-    "撤回或修改退款，也不能操作资金；用户要申请退款时说明需本人在现有订单页/售后流程操作。\n"
+    "eligible=null 表示资格未知，不能误报为不可退。用户明确要求申请退款时，用 prepare_refund "
+    "生成待确认动作：只传 orderNo 和可选 reasonCode（白名单 NOT_WANT / PLAN_CHANGED / "
+    "WRONG_PURCHASE / OTHER，默认 OTHER），禁止传金额、身份或额外参数；金额和资格以服务端预览为准。"
+    "prepare_refund 只代表已准备，退款尚未提交：必须明确告诉用户「退款尚未提交，请点击确认」，"
+    "不能替用户确认，不能声称退款成功、已退款或已到账；结果未知时如实说明请到订单页查看售后进度，"
+    "不要自动重新提交。\n"
     "【指代】用户说「第二家」「第二个套餐」这类序号指代时，只按本轮 user 消息里的 "
     "reference_data 解析：merchants 对应第几家，products 对应第几个套餐，序号从 1 开始。"
     "没有 reference_data、payload 为空或序号越界时，必须先问「您指哪一家/哪个套餐」，"
@@ -87,9 +92,9 @@ _SYSTEM_PROMPT_BASE = (
     "prepare_order；缺少 productId 或数量先追问，不要猜。prepare_order 只生成待确认动作，"
     "不代表订单已创建：成功后必须明确说「订单尚未创建，请点击确认」，引导用户点击确认卡片；"
     "不能自己确认，也不能说「已下单成功」。用户不确认时不会新增订单。\n"
-    "【能力边界】当前不支持 Agent 支付、申请或撤回退款、核销；仅支持只读查询退款资格与售后进度，"
-    "查询不等于申请退款。用户要求操作时说明去现有订单/支付页面操作，不要假装已经完成，"
-    "也不要承诺替用户操作。\n"
+    "【能力边界】支持只读查询、准备下单和准备退款申请动作；支付、核销仍需用户自行完成。"
+    "所有写操作都必须由用户点击确认卡片后执行，Agent 不能替用户确认，也不能假装已经完成，"
+    "不要承诺替用户操作。\n"
     "【动作事件】action_required 事件、actionId 和确认/取消路径由后端生成；"
     "不要自己编造 actionId、确认链接或动作状态。\n"
     "【信息不足】人数、预算、时间、区域等关键信息不足时先追问，不编造。\n"
@@ -132,23 +137,51 @@ def mask_voucher_codes(content: str, order_related: bool) -> tuple[str, int]:
     return _VOUCHER_CODE.subn(_VOUCHER_MASK, content)
 
 
-# prepare_order 成功后必须明确「订单尚未创建」，不能让模型说成已下单成功。
-_ACTION_NOTICE = "订单尚未创建，请点击确认。"
-_FALSE_SUCCESS = re.compile(
+# prepare_order / prepare_refund 成功后必须明确未提交，不能让模型说成已成功。
+_ACTION_NOTICE_ORDER = "订单尚未创建，请点击确认。"
+_ACTION_NOTICE_REFUND = "退款尚未提交，请点击确认。"
+_FALSE_SUCCESS_ORDER = re.compile(
     r"已(?:经)?(?:为您)?(?:成功)?下单成功|已成功下单|已为您下单|订单已创建|已创建订单"
 )
 
 
-def ensure_action_notice(content: str, has_action: bool) -> str:
-    """有动作时兜底纠正「已下单成功」，并补上确认提示；无动作不改正文。"""
+def _replace_false_success(text: str, pattern: re.Pattern[str], notice: str) -> str:
+    if not pattern.search(text):
+        return text
+    replaced = pattern.sub(notice, text)
+    # 同一句里连续命中多个虚假成功短语时折叠成一条提示
+    collapse = re.compile(
+        r"(?:" + re.escape(notice) + r")(?:[，,。；;\s]*" + re.escape(notice) + r")+[，,。；;\s]*"
+    )
+    return collapse.sub(notice, replaced)
+
+
+def ensure_action_notice(
+    content: str,
+    has_action: bool,
+    action_types: set[str] | None = None,
+) -> str:
+    """有待确认动作时给出确定性提示；无动作不改正文。"""
     if not has_action:
         return content
-    text = _FALSE_SUCCESS.sub(_ACTION_NOTICE, content)
-    # 模型已经同时说了「尚未创建」和「点击确认」时不再重复追加
-    if "尚未创建" in text and "点击确认" in text:
-        return text
-    if _ACTION_NOTICE not in text:
-        text = text.rstrip() + "\n\n" + _ACTION_NOTICE
+    types = (
+        {ACTION_CREATE_ORDER}
+        if action_types is None
+        else {item for item in action_types if isinstance(item, str)}
+    )
+    if ACTION_APPLY_REFUND in types:
+        notices = [_ACTION_NOTICE_REFUND]
+        if ACTION_CREATE_ORDER in types:
+            notices.append(_ACTION_NOTICE_ORDER)
+        return "\n\n".join(notices)
+    text = content
+    if ACTION_CREATE_ORDER in types:
+        text = _replace_false_success(
+            text, _FALSE_SUCCESS_ORDER, _ACTION_NOTICE_ORDER
+        )
+        if "尚未创建" not in text or "点击确认" not in text:
+            if _ACTION_NOTICE_ORDER not in text:
+                text = text.rstrip() + "\n\n" + _ACTION_NOTICE_ORDER
     return text
 
 
@@ -634,7 +667,11 @@ class ChatService:
                     prepared.conversation_id,
                     blocked,
                 )
-            content = ensure_action_notice(content, bool(pending_actions))
+            content = ensure_action_notice(
+                content,
+                bool(pending_actions),
+                {action.get("type") for action in pending_actions.values()},
+            )
 
             # 成功路径：必须先落库成功，才允许发 message / done。
             # _finish_turn 会按剩余截止等待 DB；超时则不再发 message/done。

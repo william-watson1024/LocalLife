@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import re
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -19,6 +21,15 @@ from .trace import trace_id_var
 logger = logging.getLogger(__name__)
 
 ACTION_CREATE_ORDER = "CREATE_ORDER"
+ACTION_APPLY_REFUND = "APPLY_REFUND"
+ACTION_TYPES = (ACTION_CREATE_ORDER, ACTION_APPLY_REFUND)
+
+REFUND_REASONS = ("NOT_WANT", "PLAN_CHANGED", "WRONG_PURCHASE", "OTHER")
+REFUND_DEFAULT_REASON = "OTHER"
+REFUND_STATUSES = frozenset(range(6))
+UNKNOWN_REFUND_RESULT = "退款结果未知，请到订单页查看售后进度"
+
+_ORDER_NO_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 STATUS_PENDING = "PENDING"
 STATUS_CONFIRMING = "CONFIRMING"
@@ -89,7 +100,11 @@ class ActionService:
         # 同一会话 + 同一参数的未过期 PENDING 直接复用，避免模型重复调用生成多张确认卡。
         # 先查复用再报价：确认时反正会重新报价，这里不必为一张已有卡片再打一次 Java。
         existing = await asyncio.to_thread(
-            self._find_pending, conversation_id, user_id, payload
+            self._find_pending,
+            conversation_id,
+            user_id,
+            ACTION_CREATE_ORDER,
+            payload,
         )
         if existing is not None:
             logger.info(
@@ -127,6 +142,7 @@ class ActionService:
             action_id,
             conversation_id,
             user_id,
+            ACTION_CREATE_ORDER,
             payload,
             quote,
             summary,
@@ -145,6 +161,79 @@ class ActionService:
         )
         return self._view(row)
 
+    async def prepare_refund(
+        self,
+        *,
+        user_id: int,
+        conversation_id: int,
+        trace_id: str,
+        token: str,
+        order_no: str,
+        reason_code: str = REFUND_DEFAULT_REASON,
+    ) -> dict[str, Any]:
+        if not isinstance(order_no, str):
+            raise PrepareRejected("订单号格式不正确", "invalid_order_no")
+        order_no = order_no.strip()
+        if not _ORDER_NO_PATTERN.fullmatch(order_no):
+            raise PrepareRejected("订单号格式不正确", "invalid_order_no")
+        if not isinstance(reason_code, str) or reason_code not in REFUND_REASONS:
+            raise PrepareRejected("退款原因不正确", "invalid_reason")
+
+        payload = {"orderNo": order_no, "reasonCode": reason_code}
+        # 同一会话 + 同一退款参数直接复用待确认卡片，不再重复查询预览。
+        existing = await asyncio.to_thread(
+            self._find_pending,
+            conversation_id,
+            user_id,
+            ACTION_APPLY_REFUND,
+            payload,
+        )
+        if existing is not None:
+            logger.info(
+                "Agent refund action reused action_id=%s user_id=%s conversation_id=%s",
+                existing["id"],
+                user_id,
+                conversation_id,
+            )
+            return self._view(existing)
+
+        preview = await self._refund_preview(token, order_no)
+        amount = preview["amount"]
+        expires_at = (datetime.now() + timedelta(
+            seconds=self._settings.action_ttl_seconds
+        )).replace(microsecond=0)
+        summary = {
+            "orderNo": order_no,
+            "amount": amount,
+            "reasonCode": reason_code,
+            "expiresAt": _iso(expires_at),
+        }
+        snapshot = {"orderNo": order_no, "amount": amount, "eligible": True}
+        action_id = str(uuid.uuid4())
+        row = await asyncio.to_thread(
+            self._insert,
+            action_id,
+            conversation_id,
+            user_id,
+            ACTION_APPLY_REFUND,
+            payload,
+            snapshot,
+            summary,
+            expires_at,
+            trace_id,
+        )
+        logger.info(
+            "Agent refund action prepared action_id=%s user_id=%s conversation_id=%s "
+            "order_no=%s reason_code=%s expires_at=%s",
+            action_id,
+            user_id,
+            conversation_id,
+            order_no,
+            reason_code,
+            summary["expiresAt"],
+        )
+        return self._view(row)
+
     # ---------- confirm ----------
 
     async def confirm(
@@ -157,21 +246,55 @@ class ActionService:
             raise AgentError.not_found("操作不存在")
 
         status = row["status"]
+        action_type = row["action_type"]
+        if action_type not in ACTION_TYPES:
+            raise AgentError.conflict("不支持的操作类型")
         if status == STATUS_EXECUTED:
             return self._executed_result(row)
         if status == STATUS_CANCELLED:
             raise AgentError.conflict("该操作已取消，请重新发起")
         if status == STATUS_EXPIRED:
-            # 旧版本可能在 create 在途时把动作误标成 EXPIRED；先按 requestId 找回订单
-            recovered = await self._recover_expired(row, token)
-            if recovered is not None:
-                return recovered
+            if action_type == ACTION_CREATE_ORDER:
+                # 旧版本可能在 create 在途时把动作误标成 EXPIRED；先按 requestId 找回订单
+                recovered = await self._recover_expired(row, token)
+                if recovered is not None:
+                    return recovered
             raise AgentError.gone("操作已过期，请重新发起")
         if status == STATUS_CONFIRMING:
             if not _is_stale(row):
                 # 即使 TTL 已到，也不能在 create 可能已发出时把动作标成 EXPIRED；
                 # 这里返回 409，让在途请求先把订单结果写回。
                 raise AgentError.conflict("操作正在处理中，请稍后查看")
+            if action_type == ACTION_APPLY_REFUND:
+                # 退款 POST 可能已经发出：陈旧 CONFIRMING 绝不能重新认领再 POST。
+                if _is_expired(row):
+                    await asyncio.to_thread(
+                        self._mark_expired_stale, action_id, user_id
+                    )
+                    raise AgentError.gone("操作已过期，请重新发起")
+                payload = _json_object(row["payload_json"])
+                snapshot = _json_object(row["quote_json"])
+                order_no = payload.get("orderNo")
+                expected_amount = _valid_amount(snapshot.get("amount"))
+                if (
+                    isinstance(order_no, str)
+                    and _ORDER_NO_PATTERN.fullmatch(order_no)
+                    and snapshot.get("orderNo") == order_no
+                    and expected_amount is not None
+                ):
+                    recovered = await self._recover_refund_action(
+                        row,
+                        order_no,
+                        expected_amount,
+                        token,
+                        "stale_confirming",
+                    )
+                    if recovered is not None:
+                        return recovered
+                await asyncio.to_thread(
+                    self._fail_stale_refund_confirming, action_id, user_id
+                )
+                raise AgentError.conflict(UNKNOWN_REFUND_RESULT)
             if _is_expired(row):
                 recovered = await self._recover_expired(row, token)
                 if recovered is not None:
@@ -180,6 +303,13 @@ class ActionService:
                     self._mark_expired_stale, action_id, user_id
                 )
                 raise AgentError.gone("操作已过期，请重新发起")
+        elif action_type == ACTION_APPLY_REFUND and status == STATUS_FAILED:
+            # 退款 FAILED 不再认领重试，避免结果未知时重复 POST。
+            if _is_expired(row):
+                await asyncio.to_thread(self._mark_expired, action_id, user_id)
+                raise AgentError.gone("操作已过期，请重新发起")
+            message = _safe_error(row.get("error_message"), UNKNOWN_REFUND_RESULT)
+            raise AgentError.conflict(message)
         elif _is_expired(row):
             await asyncio.to_thread(self._mark_expired, action_id, user_id)
             raise AgentError.gone("操作已过期，请重新发起")
@@ -200,6 +330,17 @@ class ActionService:
         return await self._execute(row, token, started_at)
 
     async def _execute(
+        self, row: dict[str, Any], token: str, started_at: float
+    ) -> dict[str, Any]:
+        action_type = row["action_type"]
+        if action_type == ACTION_CREATE_ORDER:
+            return await self._execute_order(row, token, started_at)
+        if action_type == ACTION_APPLY_REFUND:
+            return await self._execute_refund(row, token, started_at)
+        await asyncio.to_thread(self._fail, row["id"], "不支持的操作类型")
+        raise AgentError.conflict("不支持的操作类型")
+
+    async def _execute_order(
         self, row: dict[str, Any], token: str, started_at: float
     ) -> dict[str, Any]:
         action_id = row["id"]
@@ -305,22 +446,150 @@ class ActionService:
             "payUrl": pay_url,
         }
 
+    async def _execute_refund(
+        self, row: dict[str, Any], token: str, started_at: float
+    ) -> dict[str, Any]:
+        action_id = row["id"]
+        payload = _json_object(row["payload_json"])
+        snapshot = _json_object(row["quote_json"])
+        order_no = payload.get("orderNo")
+        reason_code = payload.get("reasonCode")
+        expected_amount = _valid_amount(snapshot.get("amount"))
+        if (
+            not isinstance(order_no, str)
+            or not _ORDER_NO_PATTERN.fullmatch(order_no)
+            or not isinstance(reason_code, str)
+            or reason_code not in REFUND_REASONS
+            or snapshot.get("orderNo") != order_no
+            or expected_amount is None
+        ):
+            await asyncio.to_thread(
+                self._fail, action_id, "退款动作参数不完整，请重新发起"
+            )
+            raise AgentError.conflict("退款动作参数不完整，请重新发起")
+
+        # 1) 确认前必须重新查询预览：资格、订单号、金额任一变化都不允许 POST。
+        try:
+            preview = await self._refund_preview(token, order_no)
+        except BackendError:
+            await asyncio.to_thread(
+                self._fail, action_id, "退款预览服务暂时不可用，请重新发起"
+            )
+            logger.warning("Agent refund preview failed action_id=%s", action_id)
+            raise AgentError.conflict("暂时无法确认退款，请重新发起") from None
+        except PrepareRejected as exc:
+            await asyncio.to_thread(self._fail, action_id, exc.message)
+            logger.info(
+                "Agent refund preview changed action_id=%s reason=%s",
+                action_id,
+                exc.code,
+            )
+            raise AgentError.conflict("退款条件已变化，请重新发起") from None
+        if (
+            preview.get("orderNo") != order_no
+            or preview.get("eligible") is not True
+            or _money(preview.get("amount")) != _money(expected_amount)
+        ):
+            await asyncio.to_thread(
+                self._fail, action_id, "退款条件或金额已变化，请重新发起"
+            )
+            logger.info("Agent refund preview mismatch action_id=%s", action_id)
+            raise AgentError.conflict("退款条件或金额已变化，请重新发起")
+
+        # 2) 只提交 reasonCode；金额与用户身份都由 Java 从 token/订单决定。
+        try:
+            raw_refund = await self._backend.post(
+                f"/api/orders/{order_no}/refund",
+                token,
+                {"reasonCode": reason_code},
+            )
+        except BackendError as exc:
+            recovered = await self._recover_refund_action(
+                row, order_no, expected_amount, token, "refund_post_error"
+            )
+            if recovered is not None:
+                return recovered
+            await asyncio.to_thread(
+                self._fail, action_id, UNKNOWN_REFUND_RESULT
+            )
+            logger.warning(
+                "Agent refund result unknown action_id=%s user_id=%s reason=%s",
+                action_id,
+                row["user_id"],
+                _safe_error(exc.message, "backend_error"),
+            )
+            raise AgentError.conflict(UNKNOWN_REFUND_RESULT) from None
+
+        refund_status = _refund_snapshot_status(
+            raw_refund, order_no, expected_amount
+        )
+        if refund_status is None:
+            recovered = await self._recover_refund_action(
+                row, order_no, expected_amount, token, "refund_snapshot_abnormal"
+            )
+            if recovered is not None:
+                return recovered
+            await asyncio.to_thread(
+                self._fail, action_id, UNKNOWN_REFUND_RESULT
+            )
+            logger.warning("Agent refund snapshot invalid action_id=%s", action_id)
+            raise AgentError.conflict(UNKNOWN_REFUND_RESULT)
+
+        result = {
+            "orderNo": order_no,
+            "amount": expected_amount,
+            "refundStatus": refund_status,
+        }
+        await asyncio.to_thread(self._mark_executed, action_id, result)
+        elapsed_ms = int(
+            (asyncio.get_running_loop().time() - started_at) * 1000
+        )
+        logger.info(
+            "Agent refund action executed action_id=%s user_id=%s order_no=%s "
+            "refund_status=%s elapsed_ms=%d",
+            action_id,
+            row["user_id"],
+            order_no,
+            refund_status,
+            elapsed_ms,
+        )
+        return {
+            "actionId": action_id,
+            "status": STATUS_EXECUTED,
+            "orderNo": order_no,
+            "amount": expected_amount,
+            "refundStatus": refund_status,
+        }
+
     # ---------- cancel / get ----------
 
     async def cancel(self, user_id: int, action_id: str) -> dict[str, Any]:
         row = await asyncio.to_thread(self._load_owned, user_id, action_id)
         if row is None:
             raise AgentError.not_found("操作不存在")
+        if row["action_type"] not in ACTION_TYPES:
+            raise AgentError.conflict("不支持的操作类型")
         if row["status"] == STATUS_CANCELLED:
             return self._cancel_result(row)
         if row["status"] == STATUS_EXECUTED:
-            raise AgentError.conflict("订单已创建，不能取消")
+            raise AgentError.conflict(
+                "退款申请已提交，不能取消"
+                if row["action_type"] == ACTION_APPLY_REFUND
+                else "订单已创建，不能取消"
+            )
         if row["status"] == STATUS_CONFIRMING:
             # 可能已有 create 在途，不能取消，也不能标 EXPIRED
             raise AgentError.conflict("操作正在处理中，请稍后查看")
         if _is_expired(row):
             await asyncio.to_thread(self._mark_expired, action_id, user_id)
             raise AgentError.gone("操作已过期，请重新发起")
+        if (
+            row["action_type"] == ACTION_APPLY_REFUND
+            and row["status"] == STATUS_FAILED
+        ):
+            raise AgentError.conflict(
+                _safe_error(row.get("error_message"), UNKNOWN_REFUND_RESULT)
+            )
 
         cancelled = await asyncio.to_thread(self._cancel_pending, user_id, action_id)
         if not cancelled:
@@ -328,12 +597,23 @@ class ActionService:
             if row is None:
                 raise AgentError.not_found("操作不存在")
             if row["status"] == STATUS_EXECUTED:
-                raise AgentError.conflict("订单已创建，不能取消")
+                raise AgentError.conflict(
+                    "退款申请已提交，不能取消"
+                    if row["action_type"] == ACTION_APPLY_REFUND
+                    else "订单已创建，不能取消"
+                )
             if row["status"] == STATUS_CONFIRMING:
                 raise AgentError.conflict("操作正在处理中，请稍后查看")
             if _is_expired(row):
                 await asyncio.to_thread(self._mark_expired, action_id, user_id)
                 raise AgentError.gone("操作已过期，请重新发起")
+            if (
+                row["action_type"] == ACTION_APPLY_REFUND
+                and row["status"] == STATUS_FAILED
+            ):
+                raise AgentError.conflict(
+                    _safe_error(row.get("error_message"), UNKNOWN_REFUND_RESULT)
+                )
             raise AgentError.conflict("操作状态已变化，请刷新后重试")
 
         logger.info(
@@ -345,6 +625,8 @@ class ActionService:
         row = await asyncio.to_thread(self._load_owned, user_id, action_id)
         if row is None:
             raise AgentError.not_found("操作不存在")
+        if row["action_type"] not in ACTION_TYPES:
+            raise AgentError.conflict("不支持的操作类型")
         if row["status"] in (STATUS_PENDING, STATUS_FAILED) and _is_expired(row):
             await asyncio.to_thread(self._mark_expired, action_id, user_id)
             row = await asyncio.to_thread(self._load_owned, user_id, action_id)
@@ -355,7 +637,11 @@ class ActionService:
     # ---------- DB writes ----------
 
     def _find_pending(
-        self, conversation_id: int, user_id: int, payload: dict[str, Any]
+        self,
+        conversation_id: int,
+        user_id: int,
+        action_type: str,
+        payload: dict[str, Any],
     ) -> dict[str, Any] | None:
         with self._database.connection() as conn:
             with conn.cursor() as cursor:
@@ -364,11 +650,13 @@ class ActionService:
                     "WHERE conversation_id = %s AND user_id = %s AND action_type = %s "
                     "AND status = 'PENDING' AND expires_at > NOW() "
                     "ORDER BY created_at DESC, id DESC LIMIT 10",
-                    (conversation_id, user_id, ACTION_CREATE_ORDER),
+                    (conversation_id, user_id, action_type),
                 )
                 rows = list(cursor.fetchall())
         for row in rows:
-            if _payload_key(_json_object(row["payload_json"])) == _payload_key(payload):
+            if _same_payload(
+                action_type, _json_object(row["payload_json"]), payload
+            ):
                 return row
         return None
 
@@ -377,6 +665,7 @@ class ActionService:
         action_id: str,
         conversation_id: int,
         user_id: int,
+        action_type: str,
         payload: dict[str, Any],
         quote: dict[str, Any],
         summary: dict[str, Any],
@@ -395,7 +684,7 @@ class ActionService:
                             action_id,
                             conversation_id,
                             user_id,
-                            ACTION_CREATE_ORDER,
+                            action_type,
                             _json_text(payload),
                             _json_text(quote),
                             _json_text(summary),
@@ -422,9 +711,11 @@ class ActionService:
                         "SET status = 'CONFIRMING', error_message = NULL, "
                         "trace_id = %s, updated_at = NOW() "
                         "WHERE id = %s AND user_id = %s AND expires_at > NOW() "
-                        "AND (status IN ('PENDING', 'FAILED') OR (status = 'CONFIRMING' "
+                        "AND ((action_type = 'CREATE_ORDER' AND ("
+                        "status IN ('PENDING', 'FAILED') OR (status = 'CONFIRMING' "
                         "AND updated_at < DATE_SUB(NOW(), INTERVAL "
-                        f"{CONFIRMING_STALE_SECONDS} SECOND)))",
+                        f"{CONFIRMING_STALE_SECONDS} SECOND)))) "
+                        "OR (action_type = 'APPLY_REFUND' AND status = 'PENDING'))",
                         (trace_id_var.get()[:64], action_id, user_id),
                     )
                     claimed = cursor.rowcount == 1
@@ -507,6 +798,24 @@ class ActionService:
                 conn.rollback()
                 raise
 
+    def _fail_stale_refund_confirming(self, action_id: str, user_id: int) -> None:
+        """陈旧 CONFIRMING 的退款动作只收尾为未知失败，绝不重新认领再 POST。"""
+        with self._database.connection() as conn:
+            try:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE agent_pending_action SET status = 'FAILED', "
+                        "error_message = %s, updated_at = NOW() "
+                        "WHERE id = %s AND user_id = %s AND action_type = 'APPLY_REFUND' "
+                        "AND status = 'CONFIRMING' AND updated_at < DATE_SUB(NOW(), INTERVAL "
+                        f"{CONFIRMING_STALE_SECONDS} SECOND)",
+                        (_safe_error(UNKNOWN_REFUND_RESULT), action_id, user_id),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
     def _cancel_pending(self, user_id: int, action_id: str) -> bool:
         with self._database.connection() as conn:
             try:
@@ -514,7 +823,9 @@ class ActionService:
                     cursor.execute(
                         "UPDATE agent_pending_action SET status = 'CANCELLED', "
                         "updated_at = NOW() WHERE id = %s AND user_id = %s "
-                        "AND status IN ('PENDING', 'FAILED') AND expires_at > NOW()",
+                        "AND (status = 'PENDING' OR "
+                        "(status = 'FAILED' AND action_type = 'CREATE_ORDER')) "
+                        "AND expires_at > NOW()",
                         (action_id, user_id),
                     )
                     cancelled = cursor.rowcount == 1
@@ -544,12 +855,21 @@ class ActionService:
         row = self._load_owned(user_id, action_id)
         if row is None:
             raise AgentError.not_found("操作不存在")
+        if row["action_type"] not in ACTION_TYPES:
+            raise AgentError.conflict("不支持的操作类型")
         if row["status"] == STATUS_EXECUTED:
             # 并发确认里另一方刚好完成，返回同一张订单
             return self._executed_result(row)
         if row["status"] == STATUS_CONFIRMING:
             # 在途请求可能已经发出 create；这里不能标 EXPIRED，交回客户端稍后重试
             raise AgentError.conflict("操作正在处理中，请稍后查看")
+        if row["status"] == STATUS_FAILED and row["action_type"] == ACTION_APPLY_REFUND:
+            if _is_expired(row):
+                self._mark_expired(action_id, user_id)
+                raise AgentError.gone("操作已过期，请重新发起")
+            raise AgentError.conflict(
+                _safe_error(row.get("error_message"), UNKNOWN_REFUND_RESULT)
+            )
         if _is_expired(row):
             self._mark_expired(action_id, user_id)
             raise AgentError.gone("操作已过期，请重新发起")
@@ -560,6 +880,27 @@ class ActionService:
     @staticmethod
     def _executed_result(row: dict[str, Any]) -> dict[str, Any]:
         result = _json_object(row["result_json"])
+        action_type = row.get("action_type")
+        if action_type == ACTION_APPLY_REFUND:
+            order_no = result.get("orderNo")
+            amount = _valid_amount(result.get("amount"))
+            refund_status = _refund_status(result.get("refundStatus"))
+            if (
+                not isinstance(order_no, str)
+                or not order_no
+                or amount is None
+                or refund_status is None
+            ):
+                raise AgentError.conflict(UNKNOWN_REFUND_RESULT)
+            return {
+                "actionId": row["id"],
+                "status": STATUS_EXECUTED,
+                "orderNo": order_no,
+                "amount": amount,
+                "refundStatus": refund_status,
+            }
+        if action_type != ACTION_CREATE_ORDER:
+            raise AgentError.conflict("不支持的操作类型")
         order_no = result.get("orderNo")
         if not isinstance(order_no, str) or not order_no:
             raise AgentError.conflict("订单已创建，请到订单页查看")
@@ -578,19 +919,34 @@ class ActionService:
     def _view(row: dict[str, Any]) -> dict[str, Any]:
         """对 UI/API 的白名单视图：不返回 payload/quote 原文。"""
         status = row["status"]
+        action_type = row["action_type"]
+        if action_type not in ACTION_TYPES:
+            raise AgentError.conflict("不支持的操作类型")
         result = _json_object(row["result_json"]) if status == STATUS_EXECUTED else {}
-        return {
+        summary = _json_object(row["summary_json"])
+        view: dict[str, Any] = {
             "actionId": row["id"],
-            "type": row["action_type"],
+            "type": action_type,
             "status": status,
-            "summary": _json_object(row["summary_json"]),
+            "summary": summary,
             "expiresAt": _iso(row["expires_at"]),
             "createdAt": _iso(row["created_at"]),
             "executedAt": _iso(row["executed_at"]),
-            "orderNo": result.get("orderNo"),
-            "payUrl": result.get("payUrl"),
             "errorMessage": row["error_message"] if status == STATUS_FAILED else None,
         }
+        if action_type == ACTION_APPLY_REFUND:
+            if status == STATUS_EXECUTED:
+                view["orderNo"] = result.get("orderNo")
+                view["amount"] = result.get("amount")
+                view["refundStatus"] = _refund_status(result.get("refundStatus"))
+            else:
+                view["orderNo"] = summary.get("orderNo")
+                view["amount"] = summary.get("amount")
+                view["refundStatus"] = None
+            return view
+        view["orderNo"] = result.get("orderNo")
+        view["payUrl"] = result.get("payUrl")
+        return view
 
     # ---------- quote ----------
 
@@ -608,6 +964,82 @@ class ActionService:
         if not isinstance(data, dict):
             raise BackendError("后端返回异常")
         return quote_card(data)
+
+    async def _refund_preview(
+        self, token: str, order_no: str
+    ) -> dict[str, Any]:
+        data = await self._backend.get(
+            f"/api/orders/{order_no}/refund-preview", token
+        )
+        if not isinstance(data, dict) or data.get("orderNo") != order_no:
+            raise PrepareRejected("退款预览信息不匹配，请稍后重试", "invalid_preview")
+        if data.get("eligible") is not True:
+            reason = data.get("reason")
+            message = (
+                reason.strip()
+                if isinstance(reason, str) and reason.strip()
+                else "订单当前不符合退款条件"
+            )
+            raise PrepareRejected(message[:120], "refund_ineligible")
+        amount = _valid_amount(data.get("amount"))
+        if amount is None:
+            raise PrepareRejected("退款金额异常，请稍后重试", "invalid_amount")
+        return {"orderNo": order_no, "amount": amount, "eligible": True}
+
+    async def _recover_refund_action(
+        self,
+        row: dict[str, Any],
+        order_no: str,
+        expected_amount: float,
+        token: str,
+        reason: str,
+    ) -> dict[str, Any] | None:
+        """退款 POST 响应丢失/异常时只读反查售后；没有证据就保持未知，绝不重发 POST。"""
+        try:
+            data = await self._backend.get(
+                f"/api/orders/{order_no}/after-sale", token, quiet=True
+            )
+        except Exception as exc:  # noqa: BLE001 - 反查失败只能降级为结果未知
+            logger.warning(
+                "Agent refund after-sale lookup failed action_id=%s type=%s code=%s",
+                row["id"],
+                type(exc).__name__,
+                getattr(exc, "code", None),
+            )
+            return None
+        if not isinstance(data, dict) or data.get("orderNo") != order_no:
+            return None
+        refund = data.get("refund")
+        if not isinstance(refund, dict):
+            return None
+        refund_status = _refund_status(refund.get("status"))
+        amount = _valid_amount(refund.get("amount"))
+        if refund_status is None or amount is None:
+            return None
+        if _money(amount) != _money(expected_amount):
+            return None
+        result = {
+            "orderNo": order_no,
+            "amount": expected_amount,
+            "refundStatus": refund_status,
+        }
+        await asyncio.to_thread(self._mark_executed, row["id"], result)
+        logger.info(
+            "Agent refund action recovered action_id=%s user_id=%s order_no=%s "
+            "refund_status=%s reason=%s",
+            row["id"],
+            row["user_id"],
+            order_no,
+            refund_status,
+            reason,
+        )
+        return {
+            "actionId": row["id"],
+            "status": STATUS_EXECUTED,
+            "orderNo": order_no,
+            "amount": expected_amount,
+            "refundStatus": refund_status,
+        }
 
     async def _recover_if_created(
         self,
@@ -691,6 +1123,8 @@ class ActionService:
 
 def action_event(view: dict[str, Any]) -> dict[str, Any]:
     """SSE action_required 的唯一来源：由后端按动作记录生成，模型不能编造。"""
+    if view.get("type") not in ACTION_TYPES:
+        raise ValueError("不支持的操作类型")
     action_id = view["actionId"]
     return {
         "actionId": action_id,
@@ -750,6 +1184,51 @@ def _payload_key(payload: dict[str, Any]) -> tuple[int | None, int | None, int |
     )
 
 
+def _same_payload(
+    action_type: str,
+    left: dict[str, Any],
+    right: dict[str, Any],
+) -> bool:
+    if action_type == ACTION_APPLY_REFUND:
+        return (
+            left.get("orderNo") == right.get("orderNo")
+            and left.get("reasonCode") == right.get("reasonCode")
+        )
+    return _payload_key(left) == _payload_key(right)
+
+
+def _valid_amount(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number <= 0:
+        return None
+    return round(number, 2)
+
+
+def _refund_status(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value in REFUND_STATUSES else None
+
+
+def _refund_snapshot_status(
+    raw: Any, order_no: str, expected_amount: float
+) -> int | None:
+    if not isinstance(raw, dict) or raw.get("orderNo") != order_no:
+        return None
+    refund_status = _refund_status(raw.get("status"))
+    if refund_status is None:
+        return None
+    amount = _valid_amount(raw.get("amount"))
+    if amount is None or _money(amount) != _money(expected_amount):
+        return None
+    return refund_status
+
+
 def _money(value: Any) -> Decimal:
     if value is None:
         return Decimal("0.00")
@@ -796,6 +1275,6 @@ def _iso(value: Any) -> str | None:
     return None
 
 
-def _safe_error(message: str | None) -> str:
-    text = (message or "").strip() or "下单失败"
+def _safe_error(message: str | None, default: str = "下单失败") -> str:
+    text = (message or "").strip() or default
     return text[:255]
