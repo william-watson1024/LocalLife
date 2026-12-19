@@ -18,6 +18,7 @@ class ToolContext:
     conversation_id: int
     trace_id: str
     token: str = field(repr=False)
+    deadline: float | None = None
 
 
 @dataclass(frozen=True)

@@ -53,6 +53,12 @@ _SYSTEM_PROMPT_BASE = (
     "inStock=false 时明确告诉用户买不了及剩余库存。\n"
     "【订单状态】10 待支付，20 已支付，30 已取消，40 已超时关闭，50 异常，60 已核销，"
     "70 退款中，80 已退款。\n"
+    "【退款与售后】退款单状态：0 待退款，1 已退款，2 退款失败，3 退款中，4 需人工，"
+    "5 已人工处理；1/5 仅表示平台退款流程完成，不代表资金已实时到账，到账时间以渠道为准。"
+    "用户问售后进度/退款进度时用 get_after_sale；问某订单能否退款时用 get_order 且 "
+    "includeRefundPreview=true。refundPreview.eligible=false 才表示当前不符合退款条件，"
+    "eligible=null 表示资格未知，不能误报为不可退。查询不等于申请退款：Agent 不能申请、"
+    "撤回或修改退款，也不能操作资金；用户要申请退款时说明需本人在现有订单页/售后流程操作。\n"
     "【指代】用户说「第二家」「第二个套餐」这类序号指代时，只按本轮 user 消息里的 "
     "reference_data 解析：merchants 对应第几家，products 对应第几个套餐，序号从 1 开始。"
     "没有 reference_data、payload 为空或序号越界时，必须先问「您指哪一家/哪个套餐」，"
@@ -81,8 +87,9 @@ _SYSTEM_PROMPT_BASE = (
     "prepare_order；缺少 productId 或数量先追问，不要猜。prepare_order 只生成待确认动作，"
     "不代表订单已创建：成功后必须明确说「订单尚未创建，请点击确认」，引导用户点击确认卡片；"
     "不能自己确认，也不能说「已下单成功」。用户不确认时不会新增订单。\n"
-    "【能力边界】当前不支持 Agent 支付、退款、核销；用户要求时说明去现有订单/支付页面操作，"
-    "不要假装已经完成，也不要承诺替用户操作。\n"
+    "【能力边界】当前不支持 Agent 支付、申请或撤回退款、核销；仅支持只读查询退款资格与售后进度，"
+    "查询不等于申请退款。用户要求操作时说明去现有订单/支付页面操作，不要假装已经完成，"
+    "也不要承诺替用户操作。\n"
     "【动作事件】action_required 事件、actionId 和确认/取消路径由后端生成；"
     "不要自己编造 actionId、确认链接或动作状态。\n"
     "【信息不足】人数、预算、时间、区域等关键信息不足时先追问，不编造。\n"
@@ -106,7 +113,13 @@ def build_system_prompt(
 
 
 # 只有本轮涉及订单/到店券时才启用；不做通用脱敏
-_ORDER_TOOLS = {"list_my_orders", "get_order", "get_voucher_status", "show_voucher"}
+_ORDER_TOOLS = {
+    "list_my_orders",
+    "get_order",
+    "get_after_sale",
+    "get_voucher_status",
+    "show_voucher",
+}
 _VOUCHER_KEYWORDS = ("券码", "到店券", "核销码", "团购券")
 _VOUCHER_CODE = re.compile(r"(?<![\dA-Za-z])\d{8}(?![\dA-Za-z])")
 _VOUCHER_MASK = "（券码见到店券卡片）"
@@ -847,6 +860,7 @@ class ChatService:
             conversation_id=prepared.conversation_id,
             trace_id=prepared.trace_id,
             token=prepared.auth_token,
+            deadline=asyncio.get_running_loop().time() + timeout,
         )
         try:
             result = await self._await_with_disconnect(

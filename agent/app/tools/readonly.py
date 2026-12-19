@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime
 from typing import Any
@@ -20,6 +21,9 @@ from .base import (
 )
 from .cards import (
     ORDER_STATUS,
+    _amount,
+    _datetime,
+    _int,
     coupon_card,
     merchant_card,
     order_card,
@@ -34,6 +38,14 @@ ORDER_STATUSES = {10, 20, 30, 40, 50, 60, 70, 80}
 VOUCHER_VISIBLE_STATUSES = {20, 60}
 ORDER_NO_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 PRODUCT_SORTS = {"price-asc", "price-desc", "stock"}
+REFUND_STATUS = {
+    0: "待退款",
+    1: "已退款",
+    2: "退款失败",
+    3: "退款中",
+    4: "需人工",
+    5: "已人工处理",
+}
 
 
 def build_readonly_tools(backend: BackendClient) -> list[AgentTool]:
@@ -46,6 +58,7 @@ def build_readonly_tools(backend: BackendClient) -> list[AgentTool]:
         QuoteOrder(backend),
         ListMyOrders(backend),
         GetOrder(backend),
+        GetAfterSale(backend),
         GetVoucherStatus(backend),
         ShowVoucher(backend),
     ]
@@ -439,7 +452,92 @@ class GetOrder(_BackendTool):
     name = "get_order"
     description = (
         "按 orderNo 查当前用户的一笔订单。只返回订单白名单字段，不返回券码、userId、"
-        "优惠券 id 或内部字段。"
+        "优惠券 id 或内部字段。includeRefundPreview=true 时额外只读查询退款资格预览；"
+        "仅用于回答能否退款，不代表已申请退款，Agent 不能发起退款。"
+    )
+
+    def parameters(self) -> dict[str, Any]:
+        return _schema(
+            {
+                "orderNo": {"type": "string", "description": "订单号"},
+                "includeRefundPreview": {
+                    "type": "boolean",
+                    "description": "是否额外查询退款资格预览，默认 false；仅预览，不代表已申请退款",
+                },
+            },
+            ["orderNo"],
+        )
+
+    async def _execute(
+        self, arguments: dict[str, Any], context: ToolContext
+    ) -> ToolResult:
+        order_no = _order_no(arguments)
+        include_preview = False
+        if "includeRefundPreview" in arguments:
+            value = arguments["includeRefundPreview"]
+            if not isinstance(value, bool):
+                raise ToolArgumentError("includeRefundPreview 必须是布尔值")
+            include_preview = value
+        data = await self._backend.get(f"/api/orders/{order_no}", context.token)
+        raw_order = _dict(data)
+        if raw_order.get("orderNo") != order_no:
+            raise BackendError("订单信息不匹配")
+        order = order_card(raw_order)
+        preview: dict[str, Any] | None = None
+        if include_preview:
+            raw_preview: Any = None
+            deadline = getattr(context, "deadline", None)
+            try:
+                if deadline is None:
+                    raw_preview = await self._backend.get(
+                        f"/api/orders/{order_no}/refund-preview", context.token
+                    )
+                else:
+                    remaining = (
+                        deadline - asyncio.get_running_loop().time() - 0.05
+                    )
+                    if remaining > 0:
+                        raw_preview = await asyncio.wait_for(
+                            self._backend.get(
+                                f"/api/orders/{order_no}/refund-preview",
+                                context.token,
+                            ),
+                            timeout=remaining,
+                        )
+            except (asyncio.TimeoutError, BackendError):
+                raw_preview = None
+            preview = _refund_preview(order_no, raw_preview)
+
+        status_text = _order_status_text(order.get("status"))
+        if preview is None:
+            summary = f"订单 {order_no} 当前状态：{status_text}"
+        elif preview["eligible"] is True:
+            amount = preview.get("amount")
+            amount_text = f"，预计可退 ¥{amount:.2f}" if isinstance(amount, (int, float)) else ""
+            summary = f"订单 {order_no} 当前状态：{status_text}；符合退款条件{amount_text}（仅预览，未申请退款）"
+        elif preview["eligible"] is False:
+            reason = preview.get("reason")
+            summary = f"订单 {order_no} 当前状态：{status_text}；不符合退款条件"
+            if reason:
+                summary += f"：{reason}"
+        else:
+            summary = f"订单 {order_no} 当前状态：{status_text}；退款资格暂未知"
+        return success(
+            {"order": order, "refundPreview": preview},
+            summary,
+            {"type": "order", "item": order},
+        )
+
+
+class GetAfterSale(_BackendTool):
+    name = "get_after_sale"
+    description = (
+        "按 orderNo 只读查询当前用户的售后进度：订单状态、最新退款单状态/金额/时间、"
+        "申请原因枚举 code 和进度时间线。仅查询，不能申请、撤回或加速退款，也不能操作资金；"
+        "用户要申请退款时引导其去订单页/售后流程操作。"
+        "不返回内部 id、lastError、时间线错误文本、用户自由文本或券码。"
+        "退款状态：0 待退款，1 已退款，2 退款失败，3 退款中，4 需人工，5 已人工处理；"
+        "1/5 仅表示平台退款流程完成，不代表资金已实时到账。"
     )
 
     def parameters(self) -> dict[str, Any]:
@@ -452,12 +550,30 @@ class GetOrder(_BackendTool):
         self, arguments: dict[str, Any], context: ToolContext
     ) -> ToolResult:
         order_no = _order_no(arguments)
-        data = await self._backend.get(f"/api/orders/{order_no}", context.token)
-        order = order_card(_dict(data))
+        if arguments.get("orderNo") != order_no:
+            raise ToolArgumentError("orderNo 格式不正确")
+        data = await self._backend.get(
+            f"/api/orders/{order_no}/after-sale", context.token
+        )
+        raw = _dict(data)
+        if raw.get("orderNo") != order_no:
+            raise BackendError("订单信息不匹配")
+        after_sale = _after_sale_view(order_no, raw)
+        refund = after_sale["refund"]
+        status_text = after_sale["orderStatusText"]
+        if refund is None:
+            summary = f"订单 {order_no} 当前状态：{status_text}；未查到退款记录"
+        else:
+            summary = (
+                f"订单 {order_no} 当前状态：{status_text}；"
+                f"退款状态：{refund['statusText']}"
+            )
         return success(
-            {"order": order},
-            f"订单 {order_no} 当前状态：{_order_status_text(order.get('status'))}",
-            {"type": "order", "item": order},
+            {
+                "afterSale": after_sale,
+                "note": "仅查询售后进度，不能申请退款或修改退款状态；资金到账时间以渠道为准。",
+            },
+            summary,
         )
 
 
@@ -591,3 +707,78 @@ def _voucher_visible(status: int | None, raw: dict[str, Any]) -> bool:
 
 def _order_status_text(status: Any) -> str:
     return ORDER_STATUS.get(status, "未知")
+
+
+def _refund_status_text(status: Any) -> str:
+    if status is None:
+        return "未知状态"
+    return REFUND_STATUS.get(status, f"未知状态（{status}）")
+
+
+def _refund_preview(order_no: str, raw: Any) -> dict[str, Any]:
+    unknown = {
+        "orderNo": order_no,
+        "eligible": None,
+        "amount": None,
+        "reason": None,
+    }
+    if not isinstance(raw, dict) or raw.get("orderNo") != order_no:
+        return unknown
+    eligible = raw.get("eligible")
+    if not isinstance(eligible, bool):
+        return unknown
+    reason = raw.get("reason")
+    return {
+        "orderNo": order_no,
+        "eligible": eligible,
+        "amount": _amount(raw.get("amount")),
+        "reason": reason if isinstance(reason, str) else None,
+    }
+
+
+def _after_sale_view(order_no: str, raw: dict[str, Any]) -> dict[str, Any]:
+    order_status = _int(raw.get("orderStatus"))
+    return {
+        "orderNo": order_no,
+        "orderStatus": order_status,
+        "orderStatusText": _order_status_text(order_status),
+        "refund": _refund_view(raw.get("refund")),
+        "userReason": _user_reason(raw.get("userReason")),
+        "timeline": _timeline(raw.get("timeline")),
+    }
+
+
+def _refund_view(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    status = _int(raw.get("status"))
+    return {
+        "status": status,
+        "statusText": _refund_status_text(status),
+        "amount": _amount(raw.get("amount")),
+        "createdAt": _datetime(raw.get("createdAt")),
+        "refundedAt": _datetime(raw.get("refundedAt")),
+    }
+
+
+def _user_reason(raw: Any) -> dict[str, str] | None:
+    if not isinstance(raw, dict):
+        return None
+    code = raw.get("code")
+    if not isinstance(code, str) or not code.strip():
+        return None
+    return {"code": code.strip()}
+
+
+def _timeline(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    items: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("key")
+        if not isinstance(key, str) or not key:
+            continue
+        items.append({"key": key, "time": _datetime(item.get("time"))})
+    return items

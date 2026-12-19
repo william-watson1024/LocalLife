@@ -38,6 +38,7 @@ const TOOL_LABELS = {
   quote_order: '正在算价…',
   list_my_orders: '正在查订单…',
   get_order: '正在查订单详情…',
+  get_after_sale: '正在查售后进度…',
   get_voucher_status: '正在查券状态…',
   show_voucher: '正在调出到店券…',
   prepare_order: '正在准备下单…'
